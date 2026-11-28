@@ -8,6 +8,7 @@ import { gaveVerdict, withoutStopMarks, costOf, openVerdictLines, readFindings, 
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
 import { log } from './log'
+import { addSpend } from './backstops'
 import { saveResume } from './resume'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
@@ -65,6 +66,8 @@ export const registerTurn: Register = on => {
       const finished = await read($, reviewNext)
       const fixing = s?.phase === 'fixing' ? s : null
       const ticket = building?.id ?? finished ?? fixing?.ticket
+      // The unattended spend and the time limit are judged at every main-loop turn end (TCK-99).
+      await addSpend($, e.usage === undefined ? undefined : costOf(e.usage.model, { input: e.usage.input_tokens, output: e.usage.output_tokens, cacheRead: e.usage.cache_read_input_tokens, cacheWrite: e.usage.cache_creation_input_tokens }))
       if (ticket !== undefined && e.usage !== undefined) {
         const usage: ReviewUsage = {
           input: e.usage.input_tokens,
@@ -256,6 +259,8 @@ export const registerTurn: Register = on => {
             cacheWrite: e.usage.cache_creation_input_tokens,
           }
     const model = e.usage?.model ?? run.model
+    // A review run counts toward the unattended spend (TCK-99).
+    if (usage !== undefined) await addSpend($, costOf(model, usage))
     const found = readFindings(e.answer)
     const verdicts = run.earlier === undefined ? [] : readVerdicts(e.answer, run.earlier)
     const held = verdicts.filter(v => v.verdict === 'open')

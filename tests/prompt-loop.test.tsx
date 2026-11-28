@@ -14,6 +14,7 @@ const tick = ($: Ctx, n: number) => $.tool.call({ tool: TICK, tool_use_id: `tu-$
 
 /** A session Tick-it started on TCK-143, its ticket taken. */
 const begin = async ($: Ctx, on: On, net: Net = {}, diff: { lines: number; remoteHead?: string } = { lines: 10 }) => {
+  net.skip ??= 30_000 // the gaps between the mod's own prompts (TCK-99) pass
   const seen = engine(on, diff, true, {}, net)
   await start($)
   await $.prompt.submit(typed(STARTED.replace('TCK-151', 'TCK-143')))
@@ -22,6 +23,7 @@ const begin = async ($: Ctx, on: On, net: Net = {}, diff: { lines: number; remot
 
 /** A session whose ticket is In review: its turn ends check in with Tick-it, whose answer can hand over a `next` instruction every time. */
 const beginS = async ($: Ctx, on: On, net: Net = {}, diff: { lines: number; headNow?: string } = { lines: 10 }) => {
+  net.skip ??= 30_000 // the gaps between the mod's own prompts (TCK-99) pass
   const seen = engine(on, diff, true, PRINCIPAL_ONLY, net)
   await start($)
   await $.prompt.submit(typed(STARTED.replace('TCK-151', 'TCK-143')))

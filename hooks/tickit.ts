@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { AttachmentRef, MemoryRef, Ticket, TicketSize } from '../types'
 
+import { heardHalt, setLimits } from './backstops'
 import { brief, servedConfig, storeServed } from './board'
 import type { BriefLines } from './board'
 import type { Design, PictureRule, RequiredPictures } from './ui-evidence'
@@ -65,6 +66,13 @@ export const textOf = (result: { content: readonly { type: string; text?: string
 
 /** Calls one of Tick-it's tools over the session's MCP connection: its structured answer, or why not. */
 export async function callTickit($: EngineInterface, tool: string, args: Record<string, unknown>): Promise<Called> {
+  const called = await callRaw($, tool, args)
+  // Any answer that carries `halt` stops the session (TCK-99).
+  if (called.ok) await heardHalt($, called.value)
+  return called
+}
+
+async function callRaw($: EngineInterface, tool: string, args: Record<string, unknown>): Promise<Called> {
   const sent = await sendTickit($, tool, args)
   if (!sent.ok) return { ok: false, why: sent.why }
   const result = sent.result
@@ -212,6 +220,7 @@ export async function fetchModConfig($: EngineInterface, ticket: string): Promis
   const repository = await repositoryHere($)
   const got = await callTickit($, 'get_mod_config', { ...(repository === undefined ? {} : { repository }), key: ticket, modVersion: MOD_VERSION }).catch(() => ({ ok: false as const, why: 'unreachable' }))
   if (!got.ok) return
+  await setLimits($, (got.value as { limits?: unknown }).limits)
   const v = got.value as { sizeBudgets?: Record<string, unknown>; defaultReviewRounds?: Record<string, unknown>; briefLines?: Record<string, unknown>; notice?: unknown; reviewRounds?: unknown; reviewBudget?: unknown }
   // The server's word for a mod older than its minModVersion (null otherwise): shown before the rest is checked, since an old mod may not be able to read the rest.
   if (typeof v.notice === 'string' && v.notice.trim() !== '') $.ui.toast(`tick-it: ${v.notice.trim()}`)

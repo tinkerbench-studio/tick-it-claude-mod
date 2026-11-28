@@ -14,6 +14,7 @@ import { TESTABLE_UI_FILE } from '../scripts/ui-paths.mjs'
 import { runCopiesCheck, copiesRefusal, copiesNote } from './copies-check'
 import { log } from './log'
 import { saveResume } from './resume'
+import { admit, noteSent, stoppedBy, typedPrompt } from './backstops'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
@@ -413,7 +414,25 @@ export async function submitPrompt($: EngineInterface, text: string, opts: { per
     await update($, promptLoop, () => ({ count: 0, stopped: false }))
     await update($, lastPrompt, () => null)
     await update($, haltAfterNotice, () => false)
+    await typedPrompt($)
   } else {
+    // The runaway backstops (TCK-99): a stop, the hour's limit, the spend ceiling and the time limit hold every prompt of the mod's own; the gap since the last one waits.
+    const gate = await admit($, opts.bounded === true)
+    if (gate !== 'ok') {
+      await log($, 'info', 'prompt-held', { why: gate === 'held' ? 'backstop' : 'gap' })
+      if (gate !== 'held') {
+        // The prompt waits out the gap and is offered to the gate again, which judges it as any other.
+        try {
+          const timer = $.clock.every(gate, async () => {
+            timer.cancel()
+            await submitPrompt($, text, opts)
+          })
+        } catch {
+          // No timer: the next turn end offers it again.
+        }
+      }
+      return 'held'
+    }
     // A bounded prompt is one a review round's limit already bounds (a fix round, the ticking prompt): it is never held, or the steward would wait for a turn that does not start.
     if ((await read($, promptLoop)).stopped && opts.allowStopped !== true && opts.bounded !== true) {
       await log($, 'info', 'prompt-held', { why: 'stopped' })
@@ -426,6 +445,7 @@ export async function submitPrompt($: EngineInterface, text: string, opts: { per
     }
     await update($, pluginPrompt, () => ({ text, head, lines }))
     await update($, lastPrompt, () => ({ text, head, lines }))
+    if (opts.bounded !== true) await noteSent($)
   }
   await log($, 'debug', 'prompt-submitted', { person: opts.person === true, length: text.length })
   await $.prompt.submit({ text })
@@ -444,6 +464,8 @@ export async function submitPrompt($: EngineInterface, text: string, opts: { per
 export async function report($: EngineInterface, status: StartedSession['status'], summary?: string, force = false, stop?: StopReport): Promise<Called | undefined> {
   const s = await read($, startedSession)
   if (s === null) return undefined
+  // Stopped by a backstop (TCK-99): the stop report itself goes, nothing after it until a person types.
+  if (stop === undefined && (await stoppedBy($)) !== null) return undefined
   const now = await $.clock.now()
   if (!force && s.status === status && now - s.reportedAt < REPORT_EVERY_MS) return undefined
   const args = {

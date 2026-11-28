@@ -8,6 +8,7 @@ import { reportsForItself, instructionsOf, take, resume, report, stopWatching, w
 import { reportAgents, flush } from './outbox'
 import { failRuns } from './reviews'
 import { log } from './log'
+import { typedPrompt } from './backstops'
 import { restoreResume, resumedUntaken } from './resume'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
@@ -145,6 +146,7 @@ export const registerSession: Register = on => {
         await update($, pluginPrompt, () => null)
         await update($, lastPrompt, () => null)
         await update($, promptLoop, () => ({ count: 0, stopped: false }))
+        await typedPrompt($)
       } else await update($, pluginPrompt, () => ({ ...mine, started: true }))
       const answers = await read($, approvalAnswers)
       if (answers.length > 0) {
