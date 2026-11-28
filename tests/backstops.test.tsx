@@ -161,7 +161,12 @@ test('the stewarding pane shows the auto-prompts of the last hour and the unatte
   await turn($, net, 1)
   const text = async () => {
     const pane = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
-    const found = (await pane.find({ key: 'steward' }))?.text ?? ''
+    // The pane's lines are read asynchronously: look again until the section has the line, so the read is not a race.
+    let found = ''
+    for (let tries = 0; tries < 40 && !found.includes('Auto-prompts'); tries++) {
+      found = (await pane.find({ key: 'steward' }))?.text ?? ''
+      if (!found.includes('Auto-prompts')) await new Promise(resolve => setTimeout(resolve, 25))
+    }
     await pane.unmount()
     return found
   }
