@@ -25,7 +25,8 @@ export async function setLimits($: EngineInterface, value: unknown): Promise<voi
   const given: Partial<Limits> = {}
   for (const key of ['promptsPerHour', 'spendCeilingUsd', 'mergeOnlyMs', 'buildMs'] as const) {
     const n = v[key]
-    if (typeof n === 'number' && Number.isFinite(n) && n > 0) given[key] = n
+    // No more than ten times the default, so a served value cannot switch a backstop off.
+    if (typeof n === 'number' && Number.isFinite(n) && n > 0) given[key] = Math.min(n, LIMITS[key] * 10)
   }
   await update($, overrides, () => given)
 }

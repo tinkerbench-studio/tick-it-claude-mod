@@ -860,7 +860,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
 }
 
 /** The stewarding pane's r: the next round starts when the current turn ends, even after the rounds ran out or stewarding stopped. */
-export async function reviewAgain($: EngineInterface): Promise<string> {
+export async function reviewAgain($: EngineInterface, byTickit = false): Promise<string> {
   const s = await read($, steward)
   if (s === null) return 'Nothing is being stewarded.'
   // Stopping does not end the reviewers already running: the next round waits for them. A reviewer whose agent is gone does not count.
@@ -875,7 +875,7 @@ export async function reviewAgain($: EngineInterface): Promise<string> {
   const note = `Round ${s.round + 1} starts when this turn ends.`
   await setSteward($, { ...withoutStopMarks(s), phase: 'fixing', ticking: false, maxRounds: Math.max(s.maxRounds, s.round + 1), note })
   // With no fix turn running, nothing would end: a turn of nothing to fix carries the next round in.
-  if (idle) await submitPrompt($, `tick-it: ${s.ticket} is reviewed again. There is nothing to fix; stop, and round ${s.round + 1} starts when you finish.`, { person: true })
+  if (idle) await submitPrompt($, `tick-it: ${s.ticket} is reviewed again. There is nothing to fix; stop, and round ${s.round + 1} starts when you finish.`, byTickit ? { bounded: true } : { person: true })
 
   return `tick-it: ${note}`
 }
@@ -1291,7 +1291,8 @@ export async function checkIn($: EngineInterface): Promise<CheckIn> {
     const now = await read($, steward)
     if (now?.phase === 'stopped' && now.stoppedBy === 'mod') {
       await log($, 'debug', 'resumed-by-tickit', { ticket: now.ticket, round: now.round })
-      await reviewAgain($)
+      // Tick-it's resume is not a person typing: a backstop's stop (TCK-99) stays, and the prompt waits for it.
+      await reviewAgain($, true)
       return { resumed: true, resumeAsked: true }
     }
     if (now?.phase === 'stopped') {
