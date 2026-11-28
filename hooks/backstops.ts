@@ -14,7 +14,9 @@ const state = atom({ plugin: 'tick-it', key: 'backstop' } as const, FRESH as Sta
 /** The limits get_mod_config gave (`limits`), over the defaults in limits.ts. */
 const overrides = atom({ plugin: 'tick-it', key: 'backstopLimits' } as const, {} as Partial<Limits>)
 
-export const limitsOf = async ($: EngineInterface): Promise<Limits> => ({ ...LIMITS, ...(await read($, overrides)) })
+export async function limitsOf($: EngineInterface): Promise<Limits> {
+  return { ...LIMITS, ...(await read($, overrides)) }
+}
 
 /** Keeps the numbers of a `limits` field that are usable (a positive number each), and nothing else. */
 export async function setLimits($: EngineInterface, value: unknown): Promise<void> {
