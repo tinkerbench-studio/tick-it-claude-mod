@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { LIMITS } from '../hooks/limits'
-import { PRINCIPAL_ONLY, RUN, STARTED, engine, finishTurn, reports, start, typed } from './helpers'
+import { PANE, PRINCIPAL_ONLY, RUN, STARTED, engine, finishTurn, reports, start, typed } from './helpers'
 import type { Net } from './helpers'
 
 // TCK-99: the runaway backstops on the one gate for the mod's own prompts.
@@ -131,4 +131,23 @@ test('200 turn ends with mixed Tick-it answers submit at most the hourly limit a
   }
   expect(seen.submitted.length - before).toBeLessThanOrEqual(LIMITS.promptsPerHour)
   expect(reports(seen).at(-1)).toMatchObject({ status: 'stopped' })
+})
+
+test('the stewarding pane shows the auto-prompts of the last hour and the unattended spend against the ceiling, and the stop', async ($, on) => {
+  const net: Net = {}
+  const seen = await begin($, on, net)
+  await turn($, net, 1)
+  const text = async () => {
+    const pane = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+    const found = (await pane.find({ key: 'backstop' }))?.text ?? ''
+    await pane.unmount()
+    return found
+  }
+  // One prompt of its own, and the first turn's cost ($0.23) so far.
+  expect(await text()).toContain(`Auto-prompts in the last hour: 1/${LIMITS.promptsPerHour} · unattended spend $0.`)
+  expect(await text()).toContain(`/$${LIMITS.spendCeilingUsd.toFixed(2)}`)
+  expect(await text()).not.toContain('stopped')
+  seen.advance(LIMITS.buildMs + MIN)
+  await turn($, net, 2)
+  expect(await text()).toContain('stopped (time-limit)')
 })
