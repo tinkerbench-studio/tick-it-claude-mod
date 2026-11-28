@@ -161,7 +161,7 @@ test('the stewarding pane shows the auto-prompts of the last hour and the unatte
   await turn($, net, 1)
   const text = async () => {
     const pane = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
-    const found = (await pane.find({ key: 'backstop' }))?.text ?? ''
+    const found = (await pane.find({ key: 'steward' }))?.text ?? ''
     await pane.unmount()
     return found
   }
