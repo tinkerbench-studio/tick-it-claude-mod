@@ -242,7 +242,9 @@ export const registerTurn: Register = on => {
         if (pending.length > 0 || checked.next !== undefined) {
           const sent = await submitPrompt($, [...pending, ...(checked.next === undefined ? [] : [checked.next])].join('\n\n'))
           // Held (stopped): the instructions wait. Repeated: they were handed over for this head already.
-          if (sent !== 'held' && pending.length > 0) await update($, pendingInstructions, () => [])
+          if ((sent === 'sent' || sent === 'repeated') && pending.length > 0) await update($, pendingInstructions, () => [])
+          // Waiting out the gap: Tick-it's next is kept with the instructions for the next turn end.
+          if (sent === 'waits' && checked.next !== undefined) await update($, pendingInstructions, kept => (kept.includes(checked.next ?? '') ? kept : [...kept, checked.next ?? '']))
         }
       }
       return done

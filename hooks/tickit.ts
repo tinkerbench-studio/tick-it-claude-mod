@@ -68,7 +68,8 @@ export const textOf = (result: { content: readonly { type: string; text?: string
 export async function callTickit($: EngineInterface, tool: string, args: Record<string, unknown>): Promise<Called> {
   const called = await callRaw($, tool, args)
   // Any answer that carries `halt` stops the session (TCK-99).
-  if (called.ok) await heardHalt($, called.value)
+  // (A report_session answer is judged where report() finishes, not inside its own call.)
+  if (called.ok && tool !== REPORT_TOOL) await heardHalt($, called.value)
   return called
 }
 
