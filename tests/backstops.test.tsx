@@ -74,6 +74,28 @@ test('a session Tick-it started stops with time-limit after the build limit sinc
   expect(seen.submitted.filter(t => t.startsWith('Do thing'))).toEqual([])
 })
 
+test('a backstop stop Tick-it did not take is kept and sent again with its need', async ($, on) => {
+  const net: Net = {}
+  const seen = await begin($, on, net)
+  seen.advance(LIMITS.buildMs + MIN)
+  net.reportFails = 1
+  await turn($, net, 1)
+  expect(stops(seen)).toHaveLength(1)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'sync' })
+  expect(stops(seen)).toHaveLength(2)
+  expect(stops(seen)[1]).toMatchObject({ stop: { code: 'time-limit' }, needsHuman: { kind: 'session-stopped' } })
+})
+
+test('a halt answered to a report leaves the session stopped, not working, once the report is done', async ($, on) => {
+  const net: Net = {}
+  const seen = await begin($, on, net)
+  net.reportAnswers = [{ halt: true }]
+  await edit($, 1)
+  await $.turn.complete(finishTurn(undefined, 'Turn 1.'))
+  expect(stops(seen)).toHaveLength(1)
+  expect(reports(seen).at(-1)).toMatchObject({ status: 'stopped', stop: { code: 'halted' } })
+})
+
 test('a session within the build limit is not stopped', async ($, on) => {
   const net: Net = {}
   const seen = await begin($, on, net)
