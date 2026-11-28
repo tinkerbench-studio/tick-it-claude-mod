@@ -107,6 +107,7 @@ test('a turn that changed the diff resets the count', async ($, on) => {
   const seen = await beginS($, on, net, diff)
   for (let i = 1; i <= 8; i++) {
     diff.lines += 5
+    seen.advance(5 * 60_000) // past the gap before the mod's next prompt (TCK-99)
     await turn($, net, i)
   }
   expect(reports(seen).filter(r => r.status === 'stopped' && r.stop !== undefined)).toEqual([])
@@ -142,6 +143,7 @@ test('an answer that asks to resume ends the stop, so prompts follow again', asy
   expect(sent(seen)).toHaveLength(3)
   // The check-in's answer says to resume.
   net.reportAnswers = [{ resume: true, waitingOn: 'session', next: 'Do thing 5.' }]
+  seen.advance(5 * 60_000)
   await $.turn.complete(finishTurn(undefined, 'Nothing has changed 5.'))
   expect(sent(seen).length).toBeGreaterThan(3)
 })

@@ -201,6 +201,7 @@ test('the check-in submits the same next once in a row, and a different one agai
   await $.turn.complete(finishTurn(undefined, 'Could not again.'))
   expect(sent(seen)).toEqual(['Do the thing.'])
   net.reportAnswers = [{ waitingOn: 'session', next: 'Do another thing.' }]
+  seen.advance(5 * 60_000) // past the gap before the mod's next prompt (TCK-99)
   await $.turn.complete(finishTurn(undefined, 'Done that.'))
   expect(sent(seen)).toEqual(['Do the thing.', 'Do another thing.'])
 })
