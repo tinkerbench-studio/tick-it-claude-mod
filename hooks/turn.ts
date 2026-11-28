@@ -8,6 +8,7 @@ import { gaveVerdict, withoutStopMarks, costOf, openVerdictLines, readFindings, 
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
 import { log } from './log'
+import { addSpend } from './backstops'
 import { saveResume } from './resume'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
@@ -65,6 +66,8 @@ export const registerTurn: Register = on => {
       const finished = await read($, reviewNext)
       const fixing = s?.phase === 'fixing' ? s : null
       const ticket = building?.id ?? finished ?? fixing?.ticket
+      // The unattended spend and the time limit are judged at every main-loop turn end (TCK-99).
+      await addSpend($, e.usage === undefined ? undefined : costOf(e.usage.model, { input: e.usage.input_tokens, output: e.usage.output_tokens, cacheRead: e.usage.cache_read_input_tokens, cacheWrite: e.usage.cache_creation_input_tokens }))
       if (ticket !== undefined && e.usage !== undefined) {
         const usage: ReviewUsage = {
           input: e.usage.input_tokens,
@@ -194,8 +197,9 @@ export const registerTurn: Register = on => {
         const note = `Breakdown suggested for ${fixingNow.ticket} after ${fixingNow.round} rounds; it stays In review until you decide (r starts round ${fixingNow.round + 1}).`
         // The offer is a turn of its own: fixing stays true while it runs, as for the stop button, so r then waits for its end rather than queueing a turn of nothing to fix.
         await setSteward($, { ...withoutStopMarks(fixingNow), phase: 'stopped', note, fixing: true })
-        await update($, pendingInstructions, pending => pending.filter(i => !i.startsWith(BREAKDOWN_SUGGESTION)))
-        await submitPrompt($, suggested.join('\n\n'), { allowStopped: true })
+        // Bounded, so the gap never holds the offer; only a backstop's stop does, and the suggestion then stays queued (TCK-99).
+        const offered = await submitPrompt($, suggested.join('\n\n'), { allowStopped: true, bounded: true })
+        if (offered !== 'held' && offered !== 'waits') await update($, pendingInstructions, pending => pending.filter(i => !i.startsWith(BREAKDOWN_SUGGESTION)))
       } else if (fixingNow?.phase === 'fixing') {
         const t = (await read($, tickets)).find(one => one.id === fixingNow.ticket)
         if (t !== undefined) await startRound($, t, fixingNow.round + 1, fixingNow.ticking, fixingNow.afterStop === true ? 'after-stop' : 'after-fix')
@@ -239,7 +243,9 @@ export const registerTurn: Register = on => {
         if (pending.length > 0 || checked.next !== undefined) {
           const sent = await submitPrompt($, [...pending, ...(checked.next === undefined ? [] : [checked.next])].join('\n\n'))
           // Held (stopped): the instructions wait. Repeated: they were handed over for this head already.
-          if (sent !== 'held' && pending.length > 0) await update($, pendingInstructions, () => [])
+          if ((sent === 'sent' || sent === 'repeated') && pending.length > 0) await update($, pendingInstructions, () => [])
+          // Waiting out the gap: Tick-it's next is kept with the instructions for the next turn end.
+          if (sent === 'waits' && checked.next !== undefined) await update($, pendingInstructions, kept => (kept.includes(checked.next ?? '') ? kept : [...kept, checked.next ?? '']))
         }
       }
       return done
@@ -256,6 +262,8 @@ export const registerTurn: Register = on => {
             cacheWrite: e.usage.cache_creation_input_tokens,
           }
     const model = e.usage?.model ?? run.model
+    // A review run counts toward the unattended spend (TCK-99).
+    if (usage !== undefined) await addSpend($, costOf(model, usage))
     const found = readFindings(e.answer)
     const verdicts = run.earlier === undefined ? [] : readVerdicts(e.answer, run.earlier)
     const held = verdicts.filter(v => v.verdict === 'open')

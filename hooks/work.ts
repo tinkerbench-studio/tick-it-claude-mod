@@ -14,6 +14,7 @@ import { TESTABLE_UI_FILE } from '../scripts/ui-paths.mjs'
 import { runCopiesCheck, copiesRefusal, copiesNote } from './copies-check'
 import { log } from './log'
 import { saveResume } from './resume'
+import { admit, enforce, heardHalt, noteSent, stoppedBy, typedPrompt } from './backstops'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
@@ -355,7 +356,7 @@ export async function sendWaitingStops($: EngineInterface): Promise<void> {
     if (repository === undefined || !sameRepository(stop.repository, repository)) continue
     // A session of this Claude session resumed since the stop is not stopped any more: the stale report is dropped, never sent. A stop kept by an earlier Claude session has no steward here to judge it by, and is sent.
     const mine = (await read($, startedSession))?.id === stop.session
-    if (mine && (await read($, steward))?.phase !== 'stopped') {
+    if (mine && (await read($, steward))?.phase !== 'stopped' && (await stoppedBy($)) === null) {
       await saveStops($, (await read($, unsentStops)).filter(w => w.session !== stop.session))
       continue
     }
@@ -406,14 +407,23 @@ export async function heardSessionStopped($: EngineInterface, value: unknown): P
 /**
  * The one way the mod submits a prompt of its own (TCK-98): every other call of `$.prompt.submit` is a test failure (checks/submit-gate.test.mjs). It submits nothing while the session is stopped (the loop breaker, or any stopped report) until a person types or Tick-it asks to resume, and nothing identical to the last prompt while the head and the changed lines are as they were. A prompt for something a person did (`person`, a pane key) is always submitted and ends the stop. Returns whether it was submitted, or why not.
  */
-export async function submitPrompt($: EngineInterface, text: string, opts: { person?: boolean; allowStopped?: boolean; bounded?: boolean } = {}): Promise<'sent' | 'held' | 'repeated'> {
+export async function submitPrompt($: EngineInterface, text: string, opts: { person?: boolean; allowStopped?: boolean; bounded?: boolean } = {}): Promise<'sent' | 'held' | 'repeated' | 'waits'> {
   const head = (await $.process.run(['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
   const lines = await read($, diffLines)
   if (opts.person === true) {
     await update($, promptLoop, () => ({ count: 0, stopped: false }))
     await update($, lastPrompt, () => null)
     await update($, haltAfterNotice, () => false)
+    await typedPrompt($)
   } else {
+    // The runaway backstops (TCK-99): a stop, the hour's limit, the spend ceiling and the time limit hold every prompt of the mod's own; the gap since the last one waits.
+    const gate = await admit($, opts.bounded === true)
+    if (gate !== 'ok') {
+      await log($, 'info', 'prompt-held', { why: gate === 'held' ? 'backstop' : 'gap' })
+      // A gap is not a stop: the caller keeps what it meant to say and offers it again at the next turn end.
+      if (gate !== 'held') return 'waits'
+      return 'held'
+    }
     // A bounded prompt is one a review round's limit already bounds (a fix round, the ticking prompt): it is never held, or the steward would wait for a turn that does not start.
     if ((await read($, promptLoop)).stopped && opts.allowStopped !== true && opts.bounded !== true) {
       await log($, 'info', 'prompt-held', { why: 'stopped' })
@@ -426,6 +436,7 @@ export async function submitPrompt($: EngineInterface, text: string, opts: { per
     }
     await update($, pluginPrompt, () => ({ text, head, lines }))
     await update($, lastPrompt, () => ({ text, head, lines }))
+    if (opts.bounded !== true) await noteSent($)
   }
   await log($, 'debug', 'prompt-submitted', { person: opts.person === true, length: text.length })
   await $.prompt.submit({ text })
@@ -444,6 +455,8 @@ export async function submitPrompt($: EngineInterface, text: string, opts: { per
 export async function report($: EngineInterface, status: StartedSession['status'], summary?: string, force = false, stop?: StopReport): Promise<Called | undefined> {
   const s = await read($, startedSession)
   if (s === null) return undefined
+  // Stopped by a backstop (TCK-99): the stop report itself goes, nothing after it until a person types.
+  if (stop === undefined && (await stoppedBy($)) !== null) return undefined
   const now = await $.clock.now()
   if (!force && s.status === status && now - s.reportedAt < REPORT_EVERY_MS) return undefined
   const args = {
@@ -466,8 +479,12 @@ export async function report($: EngineInterface, status: StartedSession['status'
   if (stop !== undefined && !sent.ok) await saveStops($, [...waiting, { repository: s.repository, session: s.id, args }])
   else if ((stop !== undefined || status !== 'stopped') && sent.ok) await saveStops($, waiting)
   await takeAnswer($, sent, status)
+  // A halt in the answer is applied once this report is finished, so its own stop report does not run inside it (TCK-99).
+  if (sent.ok) await heardHalt($, sent.value)
+  // The time limit's clock stops while the session waits on an approval and starts again where it stopped, so the status change is seen here.
+  await enforce($)
   // A waiting session asks Tick-it for its answer once a minute while idle; any other status ends that.
-  if (status === 'waiting') watchApproval($)
+  if (status === 'waiting' && (await stoppedBy($)) === null) watchApproval($)
   else stopWatching()
   // A done report Tick-it refused (behind, conflicting) was only logged: its refusal text is handed to Claude, once for the head (TCK-94).
   if (!sent.ok && status === 'done' && sent.refused === true) {
@@ -495,7 +512,8 @@ async function handOverAnswer($: EngineInterface): Promise<void> {
   const answers = await read($, approvalAnswers)
   if (answers.length === 0) return
   // Held (the session is stopped): the answers stay, and a prompt a person types carries them.
-  if ((await submitPrompt($, answers.join('\n\n'))) === 'held') return
+  const handed = await submitPrompt($, answers.join('\n\n'))
+  if (handed === 'held' || handed === 'waits') return
   await update($, approvalAnswers, () => [])
   await update($, approvalsTaken, taken => [...taken, ...answeredIds(answers)])
   await report($, 'working', 'The approval was answered; continuing.', true)

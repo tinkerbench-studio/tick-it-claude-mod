@@ -57,6 +57,8 @@ export type Seen = {
   /** Agents the agent list does not show (gone), and agents it shows running that this session did not spawn. */
   unlisted?: string[]
   listedExtra?: string[]
+  /** Moves the engine's clock on by this many milliseconds, so a test spaces its turns (the gaps, the hour, the time limit). */
+  advance: (ms: number) => void
 }
 
 /**
@@ -139,7 +141,7 @@ export const engine = (
   net: Net = {},
 ): Seen => {
   let lastKey = 'TCK-143'
-  const seen: Seen = { spawned: [], submitted: [], toasts: [], opened: [], recorded: [], server: SAMPLE(), ticketCalls: [], processes: [] }
+  const seen: Seen = { spawned: [], submitted: [], toasts: [], opened: [], advance: () => undefined, recorded: [], server: SAMPLE(), ticketCalls: [], processes: [] }
   const answer = (value: Record<string, unknown>) => ({
     // As $.mcp.call hands a plugin a reply: the content blocks only, never structuredContent.
     value: { isError: false, content: [{ type: 'text', text: JSON.stringify(value) }] },
@@ -250,6 +252,9 @@ export const engine = (
     }
   })
   let clock = 1_000
+  seen.advance = ms => {
+    clock += ms
+  }
   if (diff.kept === undefined) mock.store(on, diff.stored)
   else {
     // A store the test can read: what the mod wrote, as a later session would find it.
