@@ -14,7 +14,7 @@ import { TESTABLE_UI_FILE } from '../scripts/ui-paths.mjs'
 import { runCopiesCheck, copiesRefusal, copiesNote } from './copies-check'
 import { log } from './log'
 import { saveResume } from './resume'
-import { admit, heardHalt, noteSent, stoppedBy, typedPrompt } from './backstops'
+import { admit, enforce, heardHalt, noteSent, stoppedBy, typedPrompt } from './backstops'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
@@ -481,8 +481,10 @@ export async function report($: EngineInterface, status: StartedSession['status'
   await takeAnswer($, sent, status)
   // A halt in the answer is applied once this report is finished, so its own stop report does not run inside it (TCK-99).
   if (sent.ok) await heardHalt($, sent.value)
+  // The time limit's clock stops while the session waits on an approval and starts again where it stopped, so the status change is seen here.
+  await enforce($)
   // A waiting session asks Tick-it for its answer once a minute while idle; any other status ends that.
-  if (status === 'waiting') watchApproval($)
+  if (status === 'waiting' && (await stoppedBy($)) === null) watchApproval($)
   else stopWatching()
   // A done report Tick-it refused (behind, conflicting) was only logged: its refusal text is handed to Claude, once for the head (TCK-94).
   if (!sent.ok && status === 'done' && sent.refused === true) {

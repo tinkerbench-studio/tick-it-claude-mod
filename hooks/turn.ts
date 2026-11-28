@@ -197,8 +197,9 @@ export const registerTurn: Register = on => {
         const note = `Breakdown suggested for ${fixingNow.ticket} after ${fixingNow.round} rounds; it stays In review until you decide (r starts round ${fixingNow.round + 1}).`
         // The offer is a turn of its own: fixing stays true while it runs, as for the stop button, so r then waits for its end rather than queueing a turn of nothing to fix.
         await setSteward($, { ...withoutStopMarks(fixingNow), phase: 'stopped', note, fixing: true })
-        await update($, pendingInstructions, pending => pending.filter(i => !i.startsWith(BREAKDOWN_SUGGESTION)))
-        await submitPrompt($, suggested.join('\n\n'), { allowStopped: true })
+        // Bounded, so the gap never holds the offer; only a backstop's stop does, and the suggestion then stays queued (TCK-99).
+        const offered = await submitPrompt($, suggested.join('\n\n'), { allowStopped: true, bounded: true })
+        if (offered !== 'held' && offered !== 'waits') await update($, pendingInstructions, pending => pending.filter(i => !i.startsWith(BREAKDOWN_SUGGESTION)))
       } else if (fixingNow?.phase === 'fixing') {
         const t = (await read($, tickets)).find(one => one.id === fixingNow.ticket)
         if (t !== undefined) await startRound($, t, fixingNow.round + 1, fixingNow.ticking, fixingNow.afterStop === true ? 'after-stop' : 'after-fix')
