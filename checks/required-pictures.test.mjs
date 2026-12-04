@@ -74,3 +74,10 @@ test('the command may run for 60 seconds by default', async () => {
   const { REQUIRED_TIMEOUT_MS } = await import('../scripts/required-pictures.mjs')
   assert.equal(REQUIRED_TIMEOUT_MS, 60_000)
 })
+
+test('an entry marked unchanged needs no picture, an unmarked one does, and unchanged must be a boolean', () => {
+  const required = [{ for: 'board', name: 'board-dark', unchanged: true }, { for: 'buttons', name: 'buttons-dark' }]
+  assert.deepEqual(uncovered(required, []).map(r => r.name), ['buttons-dark'])
+  assert.deepEqual(parseRequired(JSON.stringify({ touched: [], required })).required, required)
+  assert.throws(() => parseRequired(JSON.stringify({ touched: [], required: [{ for: 'a', name: 'n', unchanged: 'yes' }] })), /unchanged/)
+})
