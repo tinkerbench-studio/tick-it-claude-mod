@@ -247,6 +247,20 @@ test('one half of a -before and -after pair does not cover a required name', asy
   expect(half.deny).toContain('needs story-pages-buttons--plain-dark)')
 })
 
+test('a listed story that compare reports unchanged needs no picture, and a listed story that changed still does', async ($, on) => {
+  const required = { ...REQUIRED, required: REQUIRED.required.map(r => (r.for === 'pages-buttons--plain' ? { ...r, unchanged: true } : r)) }
+  // The page has its pictures; the unchanged story has none and is not refused.
+  expect((await gate($ as never, on as never, answer(required), BASE)).moved.deny).toBeUndefined()
+})
+
+test('a listed story that changed is refused for its missing picture while an unchanged one beside it is not named', async ($, on) => {
+  const required = { ...REQUIRED, required: REQUIRED.required.map(r => (r.for === 'board' ? { ...r, unchanged: true } : r)) }
+  const { moved, seen } = await gate($ as never, on as never, answer(required), [])
+  expect(moved.deny).toContain('story pages-buttons--plain (apps/web/src/design/buttons.stories.tsx) has no confirmed picture')
+  expect(moved.deny).not.toContain('page board')
+  expect(inReview(seen)).toBe(false)
+})
+
 test('with no requiredPictures command the design.pictures rules apply unchanged and no command runs', async ($, on) => {
   const ran: { argv: string[]; stdin: unknown; timeoutMs?: unknown }[] = []
   const seen = engine(on, { lines: 5, numstatZ: UI_FILES, pictures: [], required: answer(REQUIRED), ran }, true, {}, DESIGNED)
