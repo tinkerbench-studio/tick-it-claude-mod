@@ -3,6 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { TicketSize } from '../types'
 import { SIZES, REQUEST_REVIEW_TOOL } from './state'
 import { areaNudge, touchedAreas } from './security-areas'
+import { ruleFor } from './rules'
 import { repositoryHere, freshBriefOf, sameRepository } from './tickit'
 import { budgetOf, changedLines, nextSize, findCurrent, save, showStatus } from './board'
 import { heardSessionStopped, measureDiff, refreshDiff, take, finishedByClaude, editEffect, applyEdit, editCount, report } from './work'
@@ -86,6 +87,18 @@ export const registerTools: Register = on => {
     const nudge = await nudgeFor($, t.id, e.file_path, e.tool === 'Write' ? e.content : edits.map(x => `${x.old_string}\n${x.new_string}`).join('\n')).catch(() => undefined)
 
     return nudge === undefined || !('result' in ran) || ran.isError === true ? ran : { ...ran, context: [...(ran.context ?? []), nudge] }
+  }).catch(($, e, next) => next(e))
+
+  // The rule a repository's map (.tick-it/rules.json) gives for an edited path, once per path per session (TCK-101). With no map it does nothing.
+  on('tool.call', { tool: /^(Edit|Write)$/ }, async ($, e, next) => {
+    const ran = await next(e)
+    if (!('result' in ran) || ran.isError === true) return ran
+    const file = (e as unknown as { file_path?: unknown }).file_path
+    if (typeof file !== 'string') return ran
+    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'])
+    const root = top.exitCode === 0 ? top.stdout.trim() : ''
+    const rule = await ruleFor($, root !== '' && file.startsWith(`${root}/`) ? file.slice(root.length + 1) : file)
+    return rule === undefined ? ran : { ...ran, context: [...(ran.context ?? []), rule] }
   }).catch(($, e, next) => next(e))
 
   // Claude asking for an approval on the ticket taken: once Tick-it has the request the session is waiting, and says so. Claude's record_approval is not touched here: Tick-it answers it (a refusal for want of approvals:answer) and Claude sees that as it is.
