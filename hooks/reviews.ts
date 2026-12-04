@@ -355,6 +355,39 @@ export async function findSkills($: EngineInterface): Promise<{ folder: string; 
   return found.sort((a, b) => a.folder.localeCompare(b.folder))
 }
 
+/** The words of a text that look like repository paths (a "/" or a file extension): the paths a ticket says it will touch. */
+const pathsNamedIn = (text: string): string[] =>
+  text.split(/[\s"'`()[\],;<>]+/).map(w => w.replace(/^\.\//, '').replace(/[.:]+$/, '')).filter(w => /[/]|\.\w{1,5}$/.test(w))
+
+/** A skill's Build rules section (a heading "Build rules" to the next heading of its level or higher), else the lines of its BLOCKING list; empty when it has neither. */
+export const buildRulesOf = (body: string): string[] => {
+  const lines = body.split(/\r?\n/)
+  const at = lines.findIndex(l => /^#{1,6}\s+build rules\s*$/i.test(l.trim()))
+  if (at >= 0) {
+    const level = /^#+/.exec(lines[at]!.trim())![0].length
+    const end = lines.findIndex((l, i) => i > at && new RegExp(`^#{1,${level}}\\s`).test(l.trim()))
+    return lines.slice(at + 1, end < 0 ? undefined : end).map(l => l.trimEnd()).filter(l => l.trim() !== '')
+  }
+  return lines.map(l => l.trim()).filter(l => /^(?:[-*]\s+)?\**BLOCKING\**:/.test(l))
+}
+
+/**
+ * The brief's rules from the repository's review skills (TCK-100): under one heading, each skill whose sizes include the
+ * ticket's size and whose paths the ticket names (a ticket that names no path keeps every skill of its size), with its
+ * Build rules section or, without one, its BLOCKING list. No skills, or none with rules, add nothing.
+ */
+export const buildRulesLines = (t: Ticket, skills: { folder: string; skill: ReviewSkill }[]): string[] => {
+  const named = pathsNamedIn([t.title, t.description ?? '', ...t.acceptance].join('\n'))
+  const parts = skills
+    .filter(({ skill }) => skill.sizes === undefined || skill.sizes.includes(t.size))
+    .filter(({ skill }) => skill.paths === undefined || named.length === 0 || named.some(f => (skill.paths ?? []).some(g => globMatches(g, f))))
+    .flatMap(({ folder, skill }) => {
+      const rules = buildRulesOf(`${skill.baseBody ?? ''}\n${skill.body}`)
+      return rules.length === 0 ? [] : [`From the ${folder} review skill (${SKILLS_DIR}/${folder}):`, ...rules]
+    })
+  return parts.length === 0 ? [] : ["Build rules from this repository's review skills (the reviewers check the change against them; follow them as you build):", ...parts]
+}
+
 /** The skill with its base read from the plugin's own folder; unchanged when it names none, or one the plugin does not have. */
 async function readBase($: EngineInterface, skill: ReviewSkill): Promise<ReviewSkill> {
   if (skill.base === undefined || !BASE_NAME.test(skill.base)) return skill
