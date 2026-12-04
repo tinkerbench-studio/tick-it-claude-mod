@@ -41,3 +41,24 @@ test('a repository with no .tick-it/skills gets no rules section and no error', 
   expect(text).toContain('You are working on ticket TCK-151')
   expect(text).not.toContain('Build rules')
 })
+
+const withPaths = { '.tick-it/skills/tests/SKILL.md': skill('sizes: S\npaths: hooks/**\n', '## Build rules\n- Test each criterion.') }
+const taking = async ($: Parameters<typeof start>[0], on: Parameters<typeof engine>[0], description: string | null) => {
+  const seen = engine(on, { lines: 10 }, true, withPaths)
+  Object.assign(seen.server.find(t => t.key === 'TCK-151')!, { description })
+  await start($)
+  const said = await $.command.run({ ...RUN, command: 'tick-it', args: 'take tck-151' })
+  return said.context?.[0] ?? ''
+}
+
+test('a skill with paths is left out when the ticket names paths and none match', async ($, on) => {
+  expect(await taking($, on, 'Change docs/guide.md')).not.toContain('Test each criterion.')
+})
+
+test('a skill with paths is kept when a path the ticket names matches, or it names none', async ($, on) => {
+  expect(await taking($, on, 'Change hooks/board.ts')).toContain('Test each criterion.')
+})
+
+test('a skill with paths is kept for a ticket that names no path', async ($, on) => {
+  expect(await taking($, on, null)).toContain('Test each criterion.')
+})
