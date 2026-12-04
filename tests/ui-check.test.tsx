@@ -253,6 +253,16 @@ test('a listed story that compare reports unchanged needs no picture, and a list
   expect((await gate($ as never, on as never, answer(required), BASE)).moved.deny).toBeUndefined()
 })
 
+test('a ticket with no picture at all is not refused when every listed entry is unchanged, and is when one is not', async ($, on) => {
+  const all = { ...REQUIRED, required: REQUIRED.required.map(r => ({ ...r, unchanged: true })) }
+  expect((await gate($ as never, on as never, answer(all), [])).moved.deny).toBeUndefined()
+})
+
+test('a ticket with no picture is still refused for having none when the listed entries are not all unchanged', async ($, on) => {
+  const some = { ...REQUIRED, required: REQUIRED.required.map(r => (r.for === 'board' ? { ...r, unchanged: true } : r)) }
+  expect((await gate($ as never, on as never, answer(some), [])).moved.deny).toContain('TCK-151 has no confirmed picture in Tick-it')
+})
+
 test('a listed story that changed is refused for its missing picture while an unchanged one beside it is not named', async ($, on) => {
   const required = { ...REQUIRED, required: REQUIRED.required.map(r => (r.for === 'board' ? { ...r, unchanged: true } : r)) }
   const { moved, seen } = await gate($ as never, on as never, answer(required), [])

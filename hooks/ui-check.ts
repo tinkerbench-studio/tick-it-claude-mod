@@ -18,12 +18,13 @@ const fileName = (p: Picture): string => p.name || p.key.split('/').pop() || ''
  * repository's design workflow doc, never the mod's. The pictures are the ticket's confirmed ones in Tick-it; the
  * repository and the pull request description are never read.
  */
-export function uiEvidenceProblems(input: { ticket: string; changed: readonly string[]; pictures: readonly Picture[]; design?: Design | null; requiredLines?: readonly string[] }): string[] {
+export function uiEvidenceProblems(input: { ticket: string; changed: readonly string[]; pictures: readonly Picture[]; design?: Design | null; requiredLines?: readonly string[]; allUnchanged?: boolean }): string[] {
   const design = input.design ?? null
   if (design === null || !touchesUi(input.changed.join('\n'), design)) return []
   const how = `${design.workflow ? `This repository's design workflow (${design.workflow}) says how to make them` : "This repository's ux-evidence review skill says what they show"}. If a step cannot run, report the command and its error on the ticket rather than writing a screenshot script of your own`
   const problems: string[] = []
-  if (input.pictures.length === 0)
+  // When the design command listed entries and ui:compare reports every one as no visible change, no picture is needed at all.
+  if (input.pictures.length === 0 && input.allUnchanged !== true)
     problems.push(`${input.ticket} has no confirmed picture in Tick-it (list_screenshots). Upload the before/after pictures of what changed with presign_screenshot_upload and confirm_screenshot: pictures are uploaded, never committed. ${how}.`)
   for (const rule of design.pictures) {
     const whens = rule.when.map(globToRegExp)
@@ -54,9 +55,9 @@ export function picturesOf(value: Record<string, unknown>): Picture[] | null {
  * as an argument list with no shell, the changed paths one per line on stdin. A command that cannot run (non-zero exit, no
  * answer in 60 seconds, output that is not the contract) is a line saying so: it never lets the move through silently.
  */
-export async function requiredLines($: EngineInterface, command: readonly string[], changed: readonly string[], pictures: readonly Picture[]): Promise<string[]> {
+export async function requiredLines($: EngineInterface, command: readonly string[], changed: readonly string[], pictures: readonly Picture[]): Promise<{ lines: string[]; allUnchanged: boolean }> {
   const named = commandText(command)
-  const unable = (why: string) => [`The repository's design.requiredPictures command (${named}) could not say which pictures are required: ${why}. Fix the command, or ask its owner, then move the ticket to In review again.`]
+  const unable = (why: string) => ({ lines: [`The repository's design.requiredPictures command (${named}) could not say which pictures are required: ${why}. Fix the command, or ask its owner, then move the ticket to In review again.`], allUnchanged: false })
   try {
     let set = NaN
     try {
@@ -83,7 +84,7 @@ export async function requiredLines($: EngineInterface, command: readonly string
       // Its own fixed wording: it names no value the command printed.
       return unable((error as Error).message)
     }
-    return uncoveredLines(uncovered(found.required, pictures.map(fileName)), found.touched)
+    return { lines: uncoveredLines(uncovered(found.required, pictures.map(fileName)), found.touched), allUnchanged: found.required.length > 0 && found.required.every(r => r.unchanged === true) }
   } catch (error) {
     return unable(plain(error instanceof Error ? error.message : String(error)))
   }
@@ -122,7 +123,8 @@ export async function uiEvidenceRefusal($: EngineInterface, ticket: string, allC
     return stop('the check itself failed', error instanceof Error ? error.message : String(error))
   }
   const required = design?.requiredPictures?.command
-  const problems = uiEvidenceProblems({ ticket, changed, pictures, design, requiredLines: required === undefined ? [] : await requiredLines($, required, changed, pictures) })
+  const listed = required === undefined ? { lines: [], allUnchanged: false } : await requiredLines($, required, changed, pictures)
+  const problems = uiEvidenceProblems({ ticket, changed, pictures, design, requiredLines: listed.lines, allUnchanged: listed.allUnchanged })
   if (problems.length === 0) return undefined
 
   return `${ticket} changes the UI, so it is not ready for review. Fix ${problems.length === 1 ? 'this' : 'these'}, then move it to In review again:\n${problems.map(p => `- ${p}`).join('\n')}`
