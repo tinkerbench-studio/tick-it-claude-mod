@@ -3,6 +3,7 @@ import type { EngineInterface } from 'claude-code'
 import type { AttachmentRef, MemoryRef, Ticket, TicketSize } from '../types'
 
 import { heardHalt, setLimits } from './backstops'
+import { buildRulesLines, findSkills } from './reviews'
 import { brief, servedConfig, storeServed } from './board'
 import type { BriefLines } from './board'
 import type { Design, PictureRule, RequiredPictures } from './ui-evidence'
@@ -265,7 +266,16 @@ export async function hasModLimits($: EngineInterface, ticket: string): Promise<
 /** A ticket's brief with the repository's instructions, as of the last fetch. */
 export async function briefOf($: EngineInterface, t: Ticket): Promise<string> {
   const held = await read($, attachments)
-  return brief(t, await read($, tickets), await read($, instructions), held.ticket === t.id ? held.files : [], held.ticket === t.id ? held.memories : [], await servedConfig($), await heldDesign($), await reviewBudgetOf($, t.id), await roundLimit($, t.size, t.id))
+  return brief(t, await read($, tickets), await read($, instructions), held.ticket === t.id ? held.files : [], held.ticket === t.id ? held.memories : [], await servedConfig($), await heldDesign($), await reviewBudgetOf($, t.id), await roundLimit($, t.size, t.id), await rulesOf($, t))
+}
+
+/** The review skills' build rules for the brief (TCK-100); none when the skills cannot be read. */
+async function rulesOf($: EngineInterface, t: Ticket): Promise<string[]> {
+  try {
+    return buildRulesLines(t, await findSkills($))
+  } catch {
+    return []
+  }
 }
 
 /** Fetches the ticket's attachments (get_ticket) into the mod's state; none when Tick-it cannot say. */
