@@ -43,6 +43,25 @@ Tests: `claude plugin test .` runs the hook tests in `tests/`, and `node --test 
 
 Shared settings: the size budgets, default review rounds and the brief's instruction lines come from Tick-it's `get_mod_config` tool when a ticket is taken (`hooks/tickit.ts`, `fetchModConfig`). The copies in `hooks/state.ts` and `hooks/board.ts` are only the fallback for when Tick-it cannot answer. The call also sends `repository`, so the answer carries `reviewRounds` and `reviewBudget` for the ticket's size: `reviewRounds` is that ticket's round limit when it is a whole number of 1 or more (otherwise the limit is the repository's `reviewRounds` setting and the defaults, as before), and `reviewBudget` (whole dollars, or null) is the review budget the steward and the brief use ("Review spend budget and the stopping rule" below); both are kept as they were when Tick-it cannot say. Three more brief lines come from `get_mod_config` too, with no local copy: `briefLines.wake` (one line, put in the brief after the `beforeReview` lines: it tells the session to subscribe to its pull request's activity with `subscribe_pr_activity` for Tick-it's wake comments, and what such a comment means; an older Tick-it that does not serve it leaves it out), `briefLines.beforeReview` (an array of lines, put in the brief before the line that says how to finish) and `briefLines.afterFix` (one line, added at the end of the fix prompt in `hooks/reviews.ts`). When Tick-it serves none of the keys, the brief and the fix prompt are the same as without them. The call also sends `modVersion` (`MOD_VERSION` in `hooks/state.ts`), which the server requires; `checks/contract-fixtures.test.mjs` fails when it differs from `version` in `.claude-plugin/plugin.json`. When the mod is older than the server's `minModVersion`, the answer carries a `notice`, and the mod shows that text to you as a toast each time a ticket is taken; a null notice shows nothing. Every `report_session` call the mod makes (taking a ticket, progress, each status change, the typed stop) sends the same `modVersion` too, added where the mod sends the call (`sendTickit` in `hooks/tickit.ts`), so a session shows which mod release reported it; `tests/session-hooks.reports.test.tsx` asserts it equals `MOD_VERSION`.
 
+## Rules for the files a review rule covers
+
+Rules read at session start fade by the time the edit that needs them comes. A repository can keep a map in `.tick-it/rules.json`; after each `Edit` or `Write` the mod matches the edited path (relative to the repository root) against it and adds the matching rule to the tool result as context. With no map, or one that is not valid JSON, the hook does nothing (`hooks/rules.ts`).
+
+The map is a JSON array of entries:
+
+```json
+[
+  { "glob": "apps/mcp/src/tools*.ts", "rule": "a changed tool output: update every README and docs/tools-*.md row that names the tool", "skill": "tick-it:build-rules" },
+  { "glob": "store.ts", "rule": "a changed tool output: update every README and docs/tools-*.md row that names the tool" }
+]
+```
+
+- `glob` (required): `*` matches within a folder, `**` across folders, `?` one character. A glob with no `/` matches a file of that name in any folder.
+- `rule` (required): the text added as context.
+- `skill` (optional): the skill the rule comes from, named in the reminder.
+
+An entry missing `glob` or `rule` is skipped. Each entry is given once per path per session; a path matching nothing adds nothing.
+
 ## Logging
 
 The mod logs the decisions it makes, so a cause can be read afterwards: whether a start line matched, which ticket it took, why a review round started or did not, why a tool call was denied, and each report to Tick-it and each send of review runs from the outbox.
