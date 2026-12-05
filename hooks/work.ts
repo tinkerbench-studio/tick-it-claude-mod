@@ -90,6 +90,74 @@ export async function attachFile($: EngineInterface, ticket: string, note: strin
   return sent.ok ? `Attached ${name} (${type}, ${size} bytes) to note ${note} on ${ticket}.` : `Could not attach ${name}: ${sent.why}.`
 }
 
+const PICTURE_TYPES = ['png', 'jpg', 'jpeg', 'gif', 'webp']
+const MAX_PICTURE_BYTES = 4 * 1024 * 1024
+
+/**
+ * Uploads the picture files directly in a folder to a ticket in one step: presign_screenshot_upload for each, a PUT of
+ * the file to the url it gave (with its headers), then confirm_screenshot. A picture that fails at any step is named
+ * with the step and is not confirmed; the others go on. What happened, as lines.
+ */
+export async function uploadPictures($: EngineInterface, ticket: string, dir: string): Promise<string> {
+  const repository = await repositoryHere($)
+  if (repository === undefined) return 'This folder has no GitHub origin remote, so tick-it does not know where to upload to.'
+  let names: string[]
+  try {
+    names = (await $.fs.list(dir)).filter(f => f.kind === 'file' && !f.isLink && PICTURE_TYPES.includes(f.name.split('.').pop()?.toLowerCase() ?? '')).map(f => f.name).sort()
+  } catch (error) {
+    return `Could not read ${dir}: ${error instanceof Error ? error.message : 'it cannot be listed'}.`
+  }
+  if (names.length === 0) return `No picture files (png, jpg, gif, webp) in ${dir}.`
+  const lines: string[] = []
+  let done = 0
+  for (const name of names) {
+    const failed = (why: string) => lines.push(`${name}: not uploaded, ${why}.`)
+    const type = FILE_TYPES[name.split('.').pop()?.toLowerCase() ?? ''] ?? 'application/octet-stream'
+    let content: string
+    try {
+      content = (await $.fs.read(`${dir.replace(/\/+$/, '')}/${name}`, { as: 'bytes' })).base64
+    } catch (error) {
+      failed(error instanceof Error ? error.message : 'it cannot be read')
+      continue
+    }
+    if (content === '') {
+      failed('it is empty')
+      continue
+    }
+    if ((content.length * 3) / 4 > MAX_PICTURE_BYTES) {
+      failed('it is over 4 MB')
+      continue
+    }
+    const presigned = await callTickit($, 'presign_screenshot_upload', { repository, ticket, name, type })
+    if (!presigned.ok) {
+      failed(`presign_screenshot_upload: ${presigned.why}`)
+      continue
+    }
+    const { url, headers } = presigned.value as { url?: unknown; headers?: unknown }
+    if (typeof url !== 'string' || !/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/])/.test(url)) {
+      failed('presign_screenshot_upload gave no https url')
+      continue
+    }
+    const sent = await $.http.fetch(url, { method: 'PUT', headers: typeof headers === 'object' && headers !== null ? (headers as Record<string, string>) : {}, body: { base64: content } }).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))))
+    if (sent instanceof Error) {
+      failed(`the PUT failed: ${sent.message}`)
+      continue
+    }
+    if (!sent.ok) {
+      failed(`the PUT answered ${sent.status}`)
+      continue
+    }
+    const confirmed = await callTickit($, 'confirm_screenshot', { repository, ticket, name })
+    if (!confirmed.ok) {
+      failed(`confirm_screenshot: ${confirmed.why}`)
+      continue
+    }
+    done++
+    lines.push(`${name}: uploaded and confirmed.`)
+  }
+  return `Uploaded ${done} of ${names.length} pictures to ${ticket}.\n${lines.join('\n')}`
+}
+
 /** Lines in a text, as wc -l counts them, and a last line with no newline too. */
 export const lineCount = (text: string) => (text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0))
 
