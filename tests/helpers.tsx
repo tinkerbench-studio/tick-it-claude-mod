@@ -184,6 +184,8 @@ export const engine = (
         // The last page leaves nextCursor out; the pages before it name the next.
         return answer({ tickets: seen.server.slice(from, to).map(row), ...(net.loop === true ? { nextCursor: '2' } : to < seen.server.length ? { nextCursor: String(to) } : {}) })
       }
+      if (e.tool === 'presign_screenshot_upload') return String(a.name).startsWith('bad') ? refuse('No such picture type') : answer({ url: `https://store.example/${String(a.name)}`, headers: { 'content-type': String(a.type) } })
+      if (e.tool === 'confirm_screenshot') return answer({ ok: true })
       if (e.tool === 'list_screenshots') {
         if (diff.pictures === 'unreachable') return refuse('Tick-it is down')
         if (diff.pictures === 'throws') throw new Error('connection refused')
@@ -276,6 +278,9 @@ export const engine = (
       if (diff.siblings === 'unlistable') throw new Error('EACCES')
       return { value: Object.keys(diff.siblings).map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }
     }
+    // A folder of the binary fixtures (`shots/after.png` lists as `after.png` in `shots`).
+    const listed = Object.keys(diff.binary ?? {}).filter(path => path.startsWith(`${e.path.split('/').pop() ?? ''}/`))
+    if (listed.length > 0) return { value: listed.map(path => ({ name: path.split('/').pop() ?? '', kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) }
     return {
     value: [
       ...new Set(
