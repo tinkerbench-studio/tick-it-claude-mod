@@ -53,8 +53,17 @@ const parse = (text: string): AuditEntry[] =>
     }
   })
 
+/** Audit writes run one at a time: each reads the whole file and writes it back, so two at once (three Tick-it calls made together) would lose an entry or repeat a seq. */
+let writing: Promise<unknown> = Promise.resolve()
+
 /** Appends one entry to the session's audit file, keeping its newest entries and the repository's newest session files. Answers the entry's seq. */
-async function audit($: EngineInterface, at: number, level: Level, event: string, fields: Record<string, unknown>, cause: number | undefined): Promise<number> {
+function audit($: EngineInterface, at: number, level: Level, event: string, fields: Record<string, unknown>, cause: number | undefined): Promise<number> {
+  const turn = writing.then(() => append($, at, level, event, fields, cause))
+  writing = turn.catch(() => undefined)
+  return turn
+}
+
+async function append($: EngineInterface, at: number, level: Level, event: string, fields: Record<string, unknown>, cause: number | undefined): Promise<number> {
   const home = await $.env.get('HOME')
   const session = await $.session.id()
   if (!home || !session) return 0

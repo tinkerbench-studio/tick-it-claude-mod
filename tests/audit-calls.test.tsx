@@ -81,6 +81,27 @@ test('a turn end that changed nothing sends no working report and logs report sk
   expect(ended).toMatchObject({ why: { report: 'skipped', reportWhy: 'no-progress', prompt: 'none' } })
 })
 
+const edit = ($: Ctx, n: number) => $.tool.call({ tool: 'NotebookEdit', tool_use_id: `w${n}`, notebook_path: '/repo/a.ipynb' } as never)
+const lastEnded = (seen: ReturnType<typeof engine>) => entries(seen).filter(e => e.event === 'turn-ended').at(-1)
+
+test('a turn that made progress inside the report interval logs report skipped with why throttled', async ($, on) => {
+  const seen = await begin($, on)
+  await $.turn.complete(finishTurn(undefined, 'One.'))
+  await edit($, 1)
+  await $.turn.complete(finishTurn(undefined, 'Two.'))
+  expect(lastEnded(seen)).toMatchObject({ why: { report: 'skipped', reportWhy: 'throttled', status: 'working' } })
+})
+
+test('a turn end after Tick-it halted the session logs report skipped with why stopped', async ($, on) => {
+  const net: Net = {}
+  const seen = await begin($, on, net)
+  net.reportAnswers = [{ halt: { reason: 'released' } }]
+  await $.turn.complete(finishTurn(undefined, 'One.'))
+  await edit($, 1)
+  await $.turn.complete(finishTurn(undefined, 'Two.'))
+  expect(lastEnded(seen)).toMatchObject({ why: { report: 'skipped', reportWhy: 'stopped' } })
+})
+
 test('a prompt the gate holds back logs prompt-held with its kind and why, never its text', async ($, on) => {
   const net: Net = { skip: 1_000 }
   on('env.get', (_$, e) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
