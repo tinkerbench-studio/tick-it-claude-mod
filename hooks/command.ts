@@ -8,6 +8,7 @@ import type { RemoteTicket } from './board'
 import { attachFile, uploadPictures, recordPullRequest, take, finish, uiRefusal, copiesGate } from './work'
 import { startRound, reviewReport } from './reviews'
 import { flush, syncLine } from './outbox'
+import { logCommand } from './trail'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
@@ -91,6 +92,8 @@ export const registerCommand: Register = on => {
         if (given === null) return { text: 'Usage: /tick-it attach <id> <note> <file>' }
         return { text: await attachFile($, (given[1] ?? '').toUpperCase(), given[2] ?? '', given[3] ?? '') }
       }
+      case 'log':
+        return { text: await logCommand($, rest) }
       case 'upload': {
         // The folder is the rest of the line as typed, spaces and all.
         const given = /^upload\s+(\S+)\s+(.+)$/i.exec(e.args.trim())
