@@ -43,7 +43,7 @@ export type AuditEntry = { at: string; seq: number; level: Level; event: string;
 /** What a caller may add: `cause`, the seq of the entry that led to this one, and `detail`, an entry written only at TICK_IT_LOG=debug, and `auditOnly`, an entry that gets no TICK_IT_LOG_FILE line. */
 export type LogOptions = { cause?: number; detail?: boolean; auditOnly?: boolean }
 
-const parse = (text: string): AuditEntry[] =>
+export const parse = (text: string): AuditEntry[] =>
   text.split('\n').flatMap(line => {
     try {
       const entry: unknown = JSON.parse(line)
@@ -59,6 +59,16 @@ let writing: Promise<unknown> = Promise.resolve()
 /** The last file this mod wrote: its text, its entry lines and its highest seq. A write whose file still reads as that text adds one line to it instead of parsing and stringifying every entry again (a session logs on every Tick-it call). */
 let written: { file: string; text: string; lines: string[]; seq: number } | undefined
 
+/** This session's audit folder (the repository's) and file; undefined with no home folder or no session id. */
+export async function auditPlace($: EngineInterface): Promise<{ dir: string; file: string } | undefined> {
+  const home = await $.env.get('HOME')
+  const session = await $.session.id()
+  if (!home || !session) return undefined
+  const repository = (await repositoryHere($)) ?? 'no-repository'
+  const dir = `${home}/${AUDIT_DIR}/${repository.toLowerCase().replace('/', '__')}`
+  return { dir, file: `${dir}/${cleanField(session) === '<omitted>' ? 'session' : session}.jsonl` }
+}
+
 /** Appends one entry to the session's audit file, keeping its newest entries and the repository's newest session files. Answers the entry's seq. */
 function audit($: EngineInterface, at: number, level: Level, event: string, fields: Record<string, unknown>, cause: number | undefined): Promise<number> {
   const turn = writing.then(() => append($, at, level, event, fields, cause))
@@ -67,12 +77,9 @@ function audit($: EngineInterface, at: number, level: Level, event: string, fiel
 }
 
 async function append($: EngineInterface, at: number, level: Level, event: string, fields: Record<string, unknown>, cause: number | undefined): Promise<number> {
-  const home = await $.env.get('HOME')
-  const session = await $.session.id()
-  if (!home || !session) return 0
-  const repository = (await repositoryHere($)) ?? 'no-repository'
-  const dir = `${home}/${AUDIT_DIR}/${repository.toLowerCase().replace('/', '__')}`
-  const file = `${dir}/${cleanField(session) === '<omitted>' ? 'session' : session}.jsonl`
+  const where = await auditPlace($)
+  if (where === undefined) return 0
+  const { dir, file } = where
   const held = await read($, startedSession)
   const { ticket, ...rest } = fields
   const existed = await $.fs.exists(file)
