@@ -87,7 +87,7 @@ export const registerSession: Register = on => {
     await $.command.register({
       name: 'tick-it',
       description: 'Tick-it: board, take a ticket, finish it',
-      argumentHint: 'board | take <id> | done | drop | add <size> <title> | attach <id> <note> <file>',
+      argumentHint: 'board | take <id> | done | drop | add <size> <title> | attach <id> <note> <file> | upload <id> <folder>',
     })
     await showStatus($)
     const started = await next(e)

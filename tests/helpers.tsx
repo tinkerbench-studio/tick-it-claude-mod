@@ -184,7 +184,7 @@ export const engine = (
         // The last page leaves nextCursor out; the pages before it name the next.
         return answer({ tickets: seen.server.slice(from, to).map(row), ...(net.loop === true ? { nextCursor: '2' } : to < seen.server.length ? { nextCursor: String(to) } : {}) })
       }
-      if (e.tool === 'presign_screenshot_upload') return String(a.name).startsWith('bad') ? refuse('No such picture type') : answer({ url: `https://store.example/${String(a.name)}`, headers: { 'content-type': String(a.type) } })
+      if (e.tool === 'presign_screenshot_upload') return String(a.name).startsWith('bad') ? refuse('No such picture type') : answer({ url: `${String(a.name).startsWith('plain') ? 'http' : 'https'}://store.example/${String(a.name)}`, headers: { 'content-type': String(a.type) } })
       if (e.tool === 'confirm_screenshot') return answer({ ok: true })
       if (e.tool === 'list_screenshots') {
         if (diff.pictures === 'unreachable') return refuse('Tick-it is down')

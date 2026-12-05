@@ -103,7 +103,7 @@ export async function uploadPictures($: EngineInterface, ticket: string, dir: st
   if (repository === undefined) return 'This folder has no GitHub origin remote, so tick-it does not know where to upload to.'
   let names: string[]
   try {
-    names = (await $.fs.list(dir)).filter(f => f.kind === 'file' && PICTURE_TYPES.includes(f.name.split('.').pop()?.toLowerCase() ?? '')).map(f => f.name).sort()
+    names = (await $.fs.list(dir)).filter(f => f.kind === 'file' && !f.isLink && PICTURE_TYPES.includes(f.name.split('.').pop()?.toLowerCase() ?? '')).map(f => f.name).sort()
   } catch (error) {
     return `Could not read ${dir}: ${error instanceof Error ? error.message : 'it cannot be listed'}.`
   }
@@ -134,8 +134,8 @@ export async function uploadPictures($: EngineInterface, ticket: string, dir: st
       continue
     }
     const { url, headers } = presigned.value as { url?: unknown; headers?: unknown }
-    if (typeof url !== 'string' || !/^https?:\/\//.test(url)) {
-      failed('presign_screenshot_upload gave no url')
+    if (typeof url !== 'string' || !/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/])/.test(url)) {
+      failed('presign_screenshot_upload gave no https url')
       continue
     }
     const sent = await $.http.fetch(url, { method: 'PUT', headers: typeof headers === 'object' && headers !== null ? (headers as Record<string, string>) : {}, body: { base64: content } }).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))))
