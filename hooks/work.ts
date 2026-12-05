@@ -804,7 +804,11 @@ export async function finishedByClaude($: EngineInterface, e: ToolCallInput, nex
   try {
     await recordPullRequest($, t.id)
     const moved = await finish($, 'In review')
-    if ((await read($, current)) !== null) return { deny: `tick-it: ${moved}` }
+    if ((await read($, current)) !== null) {
+      // TCK-111: Claude's own move to In review is refused because the mod has done it.
+      await log($, 'debug', 'tool-denied', { tool: e.tool, why: 'in-review-is-the-mods', ticket: t.id })
+      return { deny: `tick-it: ${moved}` }
+    }
     unrun = moved.split('\n').find(line => line.includes('could not run'))
   } catch (error) {
     // The turn's end looks again: Tick-it will have the ticket In review once Claude's own call runs.

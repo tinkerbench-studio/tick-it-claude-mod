@@ -104,12 +104,12 @@ export const registerSession: Register = on => {
     const isTickit = /tick-?it/i.test(e.tool)
     // A resumed session whose started session came back with no taken ticket or stewarding: as for a start line the mod could not take, its own calls are let through.
     if (isTickit && next.origin.plugin === 'engine' && (await resumedUntaken($)) && [RECORD_TOOL, REPORT_TOOL, AGENTS_TOOL].some(t => e.tool.endsWith(`__${t}`))) {
-      await log($, 'warn', 'tool-allowed-untaken', { tool: e.tool, why: 'resumed' })
+      await log($, 'warn', 'tool-allowed-untaken', { tool: e.tool, rule: 'resumed-untaken', why: 'resumed' })
       return next(e)
     }
     // A session Tick-it started whose ticket the mod could not take (the take was refused, or the start line named another repository): nothing is recorded or reported for it, so it reports for itself and these calls are its own.
     if (isTickit && next.origin.plugin === 'engine' && (await read($, takeFailed)) !== null && (await read($, current)) === null && (await read($, startedSession)) === null && [RECORD_TOOL, REPORT_TOOL, AGENTS_TOOL].some(t => e.tool.endsWith(`__${t}`))) {
-      await log($, 'warn', 'tool-allowed-untaken', { tool: e.tool })
+      await log($, 'warn', 'tool-allowed-untaken', { tool: e.tool, rule: 'take-failed-untaken' })
       return next(e)
     }
     // With no ticket taken the mod records and reports nothing, so say that: the model must not assume reviews are being recorded.
@@ -128,6 +128,9 @@ export const registerSession: Register = on => {
     if (isTickit && e.tool.endsWith(`__${REPORT_TOOL}`) && next.origin.plugin === 'engine' && !(await reportsForItself($, e.input))) {
       return denied('reports-are-the-mods', 'tick-it reports the session’s progress itself.')
     }
+    // TCK-111: a call to one of the mod's own tools that the guard let through, with the rule that let it.
+    const own = [RECORD_TOOL, REPORT_TOOL, AGENTS_TOOL].find(t => e.tool.endsWith(`__${t}`))
+    if (isTickit && own !== undefined) await log($, 'debug', 'tool-allowed', { tool: e.tool, rule: next.origin.plugin === 'engine' ? 'reports-for-itself' : 'not-from-the-model' })
     return next(e)
   })
 
