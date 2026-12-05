@@ -270,7 +270,8 @@ test('the README says a reviewer reviews the ticket’s whole change against the
 
 test('the version-raise skill says a pull request leaves the version and the release job raises it after the merge', () => {
   const skill = read('.claude/skills/version-raise/SKILL.md')
-  for (const words of ['A pull request never changes the plugin version', '`.claude-plugin/plugin.json`', '`hooks/state.ts`', '`tests/contract-fixtures.json`', '`version-raise` action', 'tags that commit `v<version>`']) expect(skill).toContain(words, `the version-raise skill no longer says "${words}"`)
+  for (const words of ['A pull request never changes the plugin version', '`.claude-plugin/plugin.json`', '`hooks/state.ts`', '`tests/contract-fixtures.json`', '`version-raise` action', 'tags that commit `v<version>`', 'prerelease mode', '`v<version>-pre.<n>`', 'pushes the tag only', 'cut on demand, with a part (patch, minor or major)']) expect(skill).toContain(words, `the version-raise skill no longer says "${words}"`)
+  for (const words of ['raises the three copies to the next patch', 'raises it by hand']) assert.ok(!skill.includes(words), `the version-raise skill still says "${words}"`)
   assert.ok(!skill.includes('Act only when Tick-it reports'), 'the version-raise skill still waits for a failing check')
 })
 
