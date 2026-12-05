@@ -229,6 +229,7 @@ export const engine = (
         if (held?.notBefore != null && Date.parse(held.notBefore) > Date.now()) return refuse(`${String(a.key)} is held until ${held.notBefore}: it cannot be started before then.`)
       }
       if (e.tool === 'start_session') return answer({ session: { id: 's_new1234567' }, local: { link: `claude-cli://open?q=work+on+${String(a.key)}` } })
+      if (e.tool === 'add_attachment' && a.ticket === 'TCK-404') return refuse('No ticket TCK-404 in acme/web-app.')
       if (e.tool === 'add_attachment') return answer({ attachment: { id: 'att1', name: a.name, type: a.type } })
       if (e.tool === 'create_ticket') {
         const ticket: Remote = { key: `TCK-${200 + seen.server.length}`, title: String(a.title), epic: null, size: a.size as Remote['size'], status: 'Ready', acceptance: [], assignee: null }
@@ -317,7 +318,10 @@ export const engine = (
   const untracked = (path: string) => Object.entries(diff.untracked ?? {}).find(([name]) => path === name || path.endsWith(`/${name}`))?.[1]
   const binary = (path: string) => Object.entries(diff.binary ?? {}).find(([name]) => path === name || path.endsWith(`/${name}`))?.[1]
   on('fs.read', (_$, e) => {
-    if (e.path.includes(AUDIT)) return { value: seen.audit.files.get(e.path)?.text ?? '' }
+    if (e.path.includes(AUDIT)) {
+      const text = seen.audit.files.get(e.path)?.text ?? ''
+      return { value: e.as === 'bytes' ? { base64: btoa(text) } : text }
+    }
     if (e.as !== 'bytes') return { value: skills[rel(e.path)] ?? diff.files?.[e.path] ?? untracked(e.path) ?? '' }
     const text = untracked(e.path)
     const base64 = binary(e.path) ?? (text === undefined ? undefined : btoa(String.fromCharCode(...new TextEncoder().encode(text))))
