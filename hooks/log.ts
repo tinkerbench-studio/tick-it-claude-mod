@@ -43,7 +43,7 @@ export type AuditEntry = { at: string; seq: number; level: Level; event: string;
 /** What a caller may add: `cause`, the seq of the entry that led to this one, and `detail`, an entry written only at TICK_IT_LOG=debug. */
 export type LogOptions = { cause?: number; detail?: boolean }
 
-const parse = (text: string): AuditEntry[] =>
+export const parse = (text: string): AuditEntry[] =>
   text.split('\n').flatMap(line => {
     try {
       const entry: unknown = JSON.parse(line)
@@ -53,14 +53,21 @@ const parse = (text: string): AuditEntry[] =>
     }
   })
 
-/** Appends one entry to the session's audit file, keeping its newest entries and the repository's newest session files. Answers the entry's seq. */
-async function audit($: EngineInterface, at: number, level: Level, event: string, fields: Record<string, unknown>, cause: number | undefined): Promise<number> {
+/** This session's audit folder (the repository's) and file; undefined with no home folder or no session id. */
+export async function auditPlace($: EngineInterface): Promise<{ dir: string; file: string } | undefined> {
   const home = await $.env.get('HOME')
   const session = await $.session.id()
-  if (!home || !session) return 0
+  if (!home || !session) return undefined
   const repository = (await repositoryHere($)) ?? 'no-repository'
   const dir = `${home}/${AUDIT_DIR}/${repository.toLowerCase().replace('/', '__')}`
-  const file = `${dir}/${cleanField(session) === '<omitted>' ? 'session' : session}.jsonl`
+  return { dir, file: `${dir}/${cleanField(session) === '<omitted>' ? 'session' : session}.jsonl` }
+}
+
+/** Appends one entry to the session's audit file, keeping its newest entries and the repository's newest session files. Answers the entry's seq. */
+async function audit($: EngineInterface, at: number, level: Level, event: string, fields: Record<string, unknown>, cause: number | undefined): Promise<number> {
+  const where = await auditPlace($)
+  if (where === undefined) return 0
+  const { dir, file } = where
   const held = await read($, startedSession)
   const { ticket, ...rest } = fields
   const existed = await $.fs.exists(file)
