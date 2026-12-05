@@ -3,6 +3,7 @@ import type { EngineInterface } from 'claude-code'
 import type { AttachmentRef, MemoryRef, Ticket, TicketSize } from '../types'
 
 import { heardHalt, setLimits } from './backstops'
+import { log, noteTurn } from './log'
 import { buildRulesLines, findSkills } from './reviews'
 import { brief, servedConfig, storeServed } from './board'
 import type { BriefLines } from './board'
@@ -72,9 +73,30 @@ export const textOf = (result: { content: readonly { type: string; text?: string
     .trim()
     .slice(0, 300)
 
-/** Calls one of Tick-it's tools over the session's MCP connection: its structured answer, or why not. */
+/** The decision fields of an answer, as short tokens for the audit trail: its status, whether it named a next step (never its text), a stopped session's code, whether the review carries over and the round verdict. */
+function decisionOf(value: Record<string, unknown>): Record<string, unknown> {
+  const ticket = typeof value.ticket === 'object' && value.ticket !== null ? (value.ticket as Record<string, unknown>) : {}
+  const pr = Array.isArray(value.pullRequests) ? (value.pullRequests[0] as Record<string, unknown> | undefined) : undefined
+  const raw = value.status ?? ticket.status
+  // A status is words (In review): written with hyphens, so it is a token.
+  const status = typeof raw === 'string' ? raw.trim().replace(/\s+/g, '-') : raw
+  const stopped = value.sessionStopped
+  const carried = value.reviewCarriedOver ?? pr?.reviewCarriedOver
+  return {
+    ...(status === undefined ? {} : { status }),
+    ...(value.next === undefined ? {} : { next: 'given' }),
+    ...(stopped === undefined || stopped === null || stopped === false ? {} : { sessionStopped: typeof stopped === 'object' && typeof (stopped as { code?: unknown }).code === 'string' ? (stopped as { code: string }).code : true }),
+    ...(typeof carried === 'boolean' ? { reviewCarriedOver: carried } : {}),
+    ...(value.roundVerdict === undefined ? {} : { roundVerdict: value.roundVerdict }),
+  }
+}
+
+/** Calls one of Tick-it's tools over the session's MCP connection: its structured answer, or why not. Each call is logged (TCK-112): the tool, `ok` (true, `refused` or `unreached`), the milliseconds and the answer's decision fields; never the arguments or the answer's text. */
 export async function callTickit($: EngineInterface, tool: string, args: Record<string, unknown>): Promise<Called> {
+  const began = await $.clock.now()
   const called = await callRaw($, tool, args)
+  const seq = await log($, called.ok ? 'info' : 'warn', 'tickit-call', { tool, ok: called.ok ? true : called.refused === true ? 'refused' : 'unreached', ms: Math.max(0, (await $.clock.now()) - began), ...(called.ok ? decisionOf(called.value) : {}) }, { auditOnly: true })
+  if (seq > 0) await noteTurn($, { answer: seq })
   // Any answer that carries `halt` stops the session (TCK-99).
   // (A report_session answer is judged where report() finishes, not inside its own call.)
   if (called.ok && tool !== REPORT_TOOL) await heardHalt($, called.value)

@@ -1,4 +1,4 @@
-import { atom, read } from 'claude-code'
+import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import { repositoryHere } from './tickit'
@@ -40,8 +40,8 @@ const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null
 /** One audit entry as the file holds it: a line of JSON. */
 export type AuditEntry = { at: string; seq: number; level: Level; event: string; ticket?: string | number | boolean; tickitSession?: string | number | boolean; cause?: number; why: Record<string, string | number | boolean> }
 
-/** What a caller may add: `cause`, the seq of the entry that led to this one, and `detail`, an entry written only at TICK_IT_LOG=debug. */
-export type LogOptions = { cause?: number; detail?: boolean }
+/** What a caller may add: `cause`, the seq of the entry that led to this one, and `detail`, an entry written only at TICK_IT_LOG=debug, and `auditOnly`, an entry that gets no TICK_IT_LOG_FILE line. */
+export type LogOptions = { cause?: number; detail?: boolean; auditOnly?: boolean }
 
 export const parse = (text: string): AuditEntry[] =>
   text.split('\n').flatMap(line => {
@@ -52,6 +52,12 @@ export const parse = (text: string): AuditEntry[] =>
       return [] // A corrupt line is skipped, never the whole file.
     }
   })
+
+/** Audit writes run one at a time: each reads the whole file and writes it back, so two at once (three Tick-it calls made together) would lose an entry or repeat a seq. */
+let writing: Promise<unknown> = Promise.resolve()
+
+/** The last file this mod wrote: its text, its entry lines and its highest seq. A write whose file still reads as that text adds one line to it instead of parsing and stringifying every entry again (a session logs on every Tick-it call). */
+let written: { file: string; text: string; lines: string[]; seq: number } | undefined
 
 /** This session's audit folder (the repository's) and file; undefined with no home folder or no session id. */
 export async function auditPlace($: EngineInterface): Promise<{ dir: string; file: string } | undefined> {
@@ -64,20 +70,34 @@ export async function auditPlace($: EngineInterface): Promise<{ dir: string; fil
 }
 
 /** Appends one entry to the session's audit file, keeping its newest entries and the repository's newest session files. Answers the entry's seq. */
-async function audit($: EngineInterface, at: number, level: Level, event: string, fields: Record<string, unknown>, cause: number | undefined): Promise<number> {
+function audit($: EngineInterface, at: number, level: Level, event: string, fields: Record<string, unknown>, cause: number | undefined): Promise<number> {
+  const turn = writing.then(() => append($, at, level, event, fields, cause))
+  writing = turn.catch(() => undefined)
+  return turn
+}
+
+async function append($: EngineInterface, at: number, level: Level, event: string, fields: Record<string, unknown>, cause: number | undefined): Promise<number> {
   const where = await auditPlace($)
   if (where === undefined) return 0
   const { dir, file } = where
   const held = await read($, startedSession)
   const { ticket, ...rest } = fields
   const existed = await $.fs.exists(file)
-  const seen = existed ? parse(await $.fs.read(file)) : []
-  const seq = Math.max(0, ...seen.map(e => e.seq)) + 1
+  const text = existed ? await $.fs.read(file) : ''
+  let before = written !== undefined && written.file === file && written.text === text ? written : undefined
+  if (before === undefined) {
+    const seen = parse(text)
+    before = { file, text, lines: seen.map(e => JSON.stringify(e)), seq: Math.max(0, ...seen.map(e => e.seq)) }
+  }
+  const seq = before.seq + 1
   const why = Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, cleanField(v)]))
   const top = ticket ?? held?.ticket
   const entry: AuditEntry = { at: new Date(at).toISOString(), seq, level, event: String(cleanField(event)), ...(top === undefined ? {} : { ticket: cleanField(top) }), ...(held?.id === undefined ? {} : { tickitSession: cleanField(held.id) }), ...(cause === undefined ? {} : { cause }), why }
   if (!existed) await prune($, dir)
-  await $.fs.write(file, `${[...seen, entry].slice(-KEEP_ENTRIES).map(e => JSON.stringify(e)).join('\n')}\n`)
+  const lines = [...before.lines, JSON.stringify(entry)].slice(-KEEP_ENTRIES)
+  const next = `${lines.join('\n')}\n`
+  await $.fs.write(file, next)
+  written = { file, text: next, lines, seq }
   return seq
 }
 
@@ -98,7 +118,7 @@ export async function log($: EngineInterface, level: Level, event: string, field
     const at = await $.clock.now()
     if (options.detail !== true || set === 'debug') seq = await audit($, at, level, event, fields, options.cause).catch(() => 0)
     const file = await $.env.get('TICK_IT_LOG_FILE')
-    if (file && LEVELS.indexOf(level) <= LEVELS.indexOf(set)) {
+    if (file && options.auditOnly !== true && LEVELS.indexOf(level) <= LEVELS.indexOf(set)) {
       // The engine writes whole files: the file's last lines are kept, and this one added.
       const before = (await $.fs.exists(file)) ? (await $.fs.read(file)).split('\n').filter(l => l !== '') : []
       await $.fs.write(file, `${[...before, lineOf(at, level, event, fields)].slice(-KEEP_LINES).join('\n')}\n`)
@@ -107,4 +127,20 @@ export async function log($: EngineInterface, level: Level, event: string, field
     // Nothing to tell: the log is how the mod tells.
   }
   return seq
+}
+
+/** What a turn end has decided so far (TCK-112): the seq of the latest Tick-it answer (`answer`), the report it sent or skipped and why, and the prompt it submitted or held. */
+export type TurnFacts = { answer?: number; report?: string; reportWhy?: string; status?: string; prompt?: string; promptResult?: string }
+const turnFacts = atom({ plugin: 'tick-it', key: 'turnFacts' } as const, {} as TurnFacts)
+
+/** Notes a turn end's decision. `soft` keeps what is already noted: a report skipped later does not overwrite one sent. */
+export async function noteTurn($: EngineInterface, facts: TurnFacts, soft = false): Promise<void> {
+  await update($, turnFacts, v => (soft ? { ...facts, ...v } : { ...v, ...facts })).catch(() => undefined)
+}
+
+/** The decisions noted since the last take, which clears them. */
+export async function takeTurn($: EngineInterface): Promise<TurnFacts> {
+  const facts = await read($, turnFacts)
+  await update($, turnFacts, () => ({}))
+  return facts
 }
