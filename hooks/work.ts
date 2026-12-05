@@ -12,7 +12,7 @@ import { findSkills, setSteward } from './reviews'
 import { uiEvidenceRefusal } from './ui-check'
 import { TESTABLE_UI_FILE } from '../scripts/ui-paths.mjs'
 import { runCopiesCheck, copiesRefusal, copiesNote } from './copies-check'
-import { log } from './log'
+import { log, noteTurn } from './log'
 import { saveResume } from './resume'
 import { admit, enforce, heardHalt, noteSent, stoppedBy, typedPrompt } from './backstops'
 
@@ -472,10 +472,19 @@ export async function heardSessionStopped($: EngineInterface, value: unknown): P
   $.ui.toast(`tick-it: Tick-it says its session${started === null ? '' : ` on ${started.ticket}`} is stopped (${facts.why}).`)
 }
 
+/** What a prompt of the mod's own is for (TCK-112): the audit trail names it, never the text. */
+export type PromptKind = 'turn-end' | 'fix-round' | 'ticking' | 'approval' | 'breakdown' | 'pane-r' | 'pane-f'
+
+/** A prompt the gate held back: logged with its kind and why, and noted for the turn end's entry. */
+async function holdPrompt($: EngineInterface, kind: PromptKind, why: string): Promise<void> {
+  await log($, 'info', 'prompt-held', { kind, why }, { auditOnly: true })
+  await noteTurn($, { prompt: kind, promptResult: `held-${why}` })
+}
+
 /**
  * The one way the mod submits a prompt of its own (TCK-98): every other call of `$.prompt.submit` is a test failure (checks/submit-gate.test.mjs). It submits nothing while the session is stopped (the loop breaker, or any stopped report) until a person types or Tick-it asks to resume, and nothing identical to the last prompt while the head and the changed lines are as they were. A prompt for something a person did (`person`, a pane key) is always submitted and ends the stop. Returns whether it was submitted, or why not.
  */
-export async function submitPrompt($: EngineInterface, text: string, opts: { person?: boolean; allowStopped?: boolean; bounded?: boolean } = {}): Promise<'sent' | 'held' | 'repeated' | 'waits'> {
+export async function submitPrompt($: EngineInterface, text: string, opts: { kind: PromptKind; person?: boolean; allowStopped?: boolean; bounded?: boolean }): Promise<'sent' | 'held' | 'repeated' | 'waits'> {
   const head = (await $.process.run(['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
   const lines = await read($, diffLines)
   if (opts.person === true) {
@@ -487,26 +496,28 @@ export async function submitPrompt($: EngineInterface, text: string, opts: { per
     // The runaway backstops (TCK-99): a stop, the hour's limit, the spend ceiling and the time limit hold every prompt of the mod's own; the gap since the last one waits.
     const gate = await admit($, opts.bounded === true)
     if (gate !== 'ok') {
-      await log($, 'info', 'prompt-held', { why: gate === 'held' ? 'backstop' : 'gap' })
+      await holdPrompt($, opts.kind, gate === 'held' ? 'backstop' : 'gap')
       // A gap is not a stop: the caller keeps what it meant to say and offers it again at the next turn end.
       if (gate !== 'held') return 'waits'
       return 'held'
     }
     // A bounded prompt is one a review round's limit already bounds (a fix round, the ticking prompt): it is never held, or the steward would wait for a turn that does not start.
     if ((await read($, promptLoop)).stopped && opts.allowStopped !== true && opts.bounded !== true) {
-      await log($, 'info', 'prompt-held', { why: 'stopped' })
+      await holdPrompt($, opts.kind, 'stopped')
       return 'held'
     }
     const last = await read($, lastPrompt)
     if (opts.bounded !== true && last !== null && last.text === text && last.head === head && last.lines === lines) {
-      await log($, 'info', 'prompt-held', { why: 'repeated' })
+      await holdPrompt($, opts.kind, 'repeated')
       return 'repeated'
     }
     await update($, pluginPrompt, () => ({ text, head, lines }))
     await update($, lastPrompt, () => ({ text, head, lines }))
     if (opts.bounded !== true) await noteSent($)
   }
-  await log($, 'debug', 'prompt-submitted', { person: opts.person === true, length: text.length }, { detail: true })
+  // The kind and why only: the prompt's text is never logged.
+  await log($, 'info', 'prompt-submitted', { kind: opts.kind, why: opts.person === true ? 'person' : opts.bounded === true ? 'bounded' : 'gate-open' }, { auditOnly: true })
+  await noteTurn($, { prompt: opts.kind, promptResult: 'sent' })
   await $.prompt.submit({ text })
   if (opts.person !== true && (await read($, haltAfterNotice))) {
     await update($, haltAfterNotice, () => false)
@@ -524,9 +535,9 @@ export async function report($: EngineInterface, status: StartedSession['status'
   const s = await read($, startedSession)
   if (s === null) return undefined
   // Stopped by a backstop (TCK-99): the stop report itself goes, nothing after it until a person types.
-  if (stop === undefined && (await stoppedBy($)) !== null) return undefined
+  if (stop === undefined && (await stoppedBy($)) !== null) return void (await noteTurn($, { report: 'skipped', reportWhy: 'stopped' }, true))
   const now = await $.clock.now()
-  if (!force && s.status === status && now - s.reportedAt < REPORT_EVERY_MS) return undefined
+  if (!force && s.status === status && now - s.reportedAt < REPORT_EVERY_MS) return void (await noteTurn($, { report: 'skipped', reportWhy: 'throttled', status }, true))
   const args = {
     repository: s.repository,
     session: s.id,
@@ -536,6 +547,7 @@ export async function report($: EngineInterface, status: StartedSession['status'
     ...(stop === undefined ? {} : { stop: { code: stop.code, ...(stop.skills === undefined ? {} : { skills: stop.skills }), ...(stop.round === undefined ? {} : { round: stop.round }), ...(stop.head === undefined ? {} : { head: stop.head }) }, needsHuman: { kind: stop.need.kind, note: stop.need.note.slice(0, 200) } }),
   }
   const sent = await callTickit($, REPORT_TOOL, args).catch(() => ({ ok: false as const, why: 'unreachable' }))
+  await noteTurn($, { report: sent.ok ? 'sent' : 'failed', status })
   await log($, sent.ok ? 'info' : 'warn', 'report', { ticket: s.ticket, session: s.id, claudeSession: s.claudeSession, status, sent: sent.ok, ...(stop === undefined ? {} : { stop: stop.code }) })
   // A stopped session is final until a person types a prompt or Tick-it asks to resume: no prompt of the mod's own follows (TCK-98).
   if (status === 'stopped') await update($, promptLoop, v => ({ ...v, stopped: true }))
@@ -580,7 +592,7 @@ async function handOverAnswer($: EngineInterface): Promise<void> {
   const answers = await read($, approvalAnswers)
   if (answers.length === 0) return
   // Held (the session is stopped): the answers stay, and a prompt a person types carries them.
-  const handed = await submitPrompt($, answers.join('\n\n'))
+  const handed = await submitPrompt($, answers.join('\n\n'), { kind: 'approval' })
   if (handed === 'held' || handed === 'waits') return
   await update($, approvalAnswers, () => [])
   await update($, approvalsTaken, taken => [...taken, ...answeredIds(answers)])

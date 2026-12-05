@@ -1,4 +1,4 @@
-import { atom, read } from 'claude-code'
+import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import { repositoryHere } from './tickit'
@@ -40,8 +40,8 @@ const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null
 /** One audit entry as the file holds it: a line of JSON. */
 export type AuditEntry = { at: string; seq: number; level: Level; event: string; ticket?: string | number | boolean; tickitSession?: string | number | boolean; cause?: number; why: Record<string, string | number | boolean> }
 
-/** What a caller may add: `cause`, the seq of the entry that led to this one, and `detail`, an entry written only at TICK_IT_LOG=debug. */
-export type LogOptions = { cause?: number; detail?: boolean }
+/** What a caller may add: `cause`, the seq of the entry that led to this one, and `detail`, an entry written only at TICK_IT_LOG=debug, and `auditOnly`, an entry that gets no TICK_IT_LOG_FILE line. */
+export type LogOptions = { cause?: number; detail?: boolean; auditOnly?: boolean }
 
 const parse = (text: string): AuditEntry[] =>
   text.split('\n').flatMap(line => {
@@ -91,7 +91,7 @@ export async function log($: EngineInterface, level: Level, event: string, field
     const at = await $.clock.now()
     if (options.detail !== true || set === 'debug') seq = await audit($, at, level, event, fields, options.cause).catch(() => 0)
     const file = await $.env.get('TICK_IT_LOG_FILE')
-    if (file && LEVELS.indexOf(level) <= LEVELS.indexOf(set)) {
+    if (file && options.auditOnly !== true && LEVELS.indexOf(level) <= LEVELS.indexOf(set)) {
       // The engine writes whole files: the file's last lines are kept, and this one added.
       const before = (await $.fs.exists(file)) ? (await $.fs.read(file)).split('\n').filter(l => l !== '') : []
       await $.fs.write(file, `${[...before, lineOf(at, level, event, fields)].slice(-KEEP_LINES).join('\n')}\n`)
@@ -100,4 +100,20 @@ export async function log($: EngineInterface, level: Level, event: string, field
     // Nothing to tell: the log is how the mod tells.
   }
   return seq
+}
+
+/** What a turn end has decided so far (TCK-112): the seq of the latest Tick-it answer (`answer`), the report it sent or skipped and why, and the prompt it submitted or held. */
+export type TurnFacts = { answer?: number; report?: string; reportWhy?: string; status?: string; prompt?: string; promptResult?: string }
+const turnFacts = atom({ plugin: 'tick-it', key: 'turnFacts' } as const, {} as TurnFacts)
+
+/** Notes a turn end's decision. `soft` keeps what is already noted: a report skipped later does not overwrite one sent. */
+export async function noteTurn($: EngineInterface, facts: TurnFacts, soft = false): Promise<void> {
+  await update($, turnFacts, v => (soft ? { ...facts, ...v } : { ...v, ...facts })).catch(() => undefined)
+}
+
+/** The decisions noted since the last take, which clears them. */
+export async function takeTurn($: EngineInterface): Promise<TurnFacts> {
+  const facts = await read($, turnFacts)
+  await update($, turnFacts, () => ({}))
+  return facts
 }

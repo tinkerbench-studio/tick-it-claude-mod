@@ -144,8 +144,8 @@ test('with TICK_IT_LOG_FILE set the plain-text line is also written there, as to
 test('a write that fails never throws and never stops the hook', async ($, on) => {
   const seen = engine(on, { lines: 10 }, true, SKILLS)
   settings(on, { TICK_IT_LOG_FILE: '/var/log/tick-it.log' })
-  await start($)
   seen.failWrites = true
+  await start($)
   await $.prompt.submit(typed(STARTED))
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
   expect(seen.spawned.length).toBeGreaterThan(0)
