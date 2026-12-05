@@ -56,6 +56,9 @@ const parse = (text: string): AuditEntry[] =>
 /** Audit writes run one at a time: each reads the whole file and writes it back, so two at once (three Tick-it calls made together) would lose an entry or repeat a seq. */
 let writing: Promise<unknown> = Promise.resolve()
 
+/** The last file this mod wrote: its text, its entry lines and its highest seq. A write whose file still reads as that text adds one line to it instead of parsing and stringifying every entry again (a session logs on every Tick-it call). */
+let written: { file: string; text: string; lines: string[]; seq: number } | undefined
+
 /** Appends one entry to the session's audit file, keeping its newest entries and the repository's newest session files. Answers the entry's seq. */
 function audit($: EngineInterface, at: number, level: Level, event: string, fields: Record<string, unknown>, cause: number | undefined): Promise<number> {
   const turn = writing.then(() => append($, at, level, event, fields, cause))
@@ -73,13 +76,21 @@ async function append($: EngineInterface, at: number, level: Level, event: strin
   const held = await read($, startedSession)
   const { ticket, ...rest } = fields
   const existed = await $.fs.exists(file)
-  const seen = existed ? parse(await $.fs.read(file)) : []
-  const seq = Math.max(0, ...seen.map(e => e.seq)) + 1
+  const text = existed ? await $.fs.read(file) : ''
+  let before = written !== undefined && written.file === file && written.text === text ? written : undefined
+  if (before === undefined) {
+    const seen = parse(text)
+    before = { file, text, lines: seen.map(e => JSON.stringify(e)), seq: Math.max(0, ...seen.map(e => e.seq)) }
+  }
+  const seq = before.seq + 1
   const why = Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, cleanField(v)]))
   const top = ticket ?? held?.ticket
   const entry: AuditEntry = { at: new Date(at).toISOString(), seq, level, event: String(cleanField(event)), ...(top === undefined ? {} : { ticket: cleanField(top) }), ...(held?.id === undefined ? {} : { tickitSession: cleanField(held.id) }), ...(cause === undefined ? {} : { cause }), why }
   if (!existed) await prune($, dir)
-  await $.fs.write(file, `${[...seen, entry].slice(-KEEP_ENTRIES).map(e => JSON.stringify(e)).join('\n')}\n`)
+  const lines = [...before.lines, JSON.stringify(entry)].slice(-KEEP_ENTRIES)
+  const next = `${lines.join('\n')}\n`
+  await $.fs.write(file, next)
+  written = { file, text: next, lines, seq }
   return seq
 }
 
