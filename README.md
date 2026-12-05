@@ -78,14 +78,17 @@ The mod logs the decisions it makes, so a cause can be read afterwards: whether 
 
 ## Releases
 
-The marketplace (`tinkerbench-studio/marketplace`) pins this plugin to a git tag, `v<version>`, so an install gets a release and not whatever is on `main`. To release:
+A pull request never changes the version, a merge publishes a prerelease tag, and a release is cut on demand with a part (patch, minor or major). The marketplace (`tinkerbench-studio/marketplace`) pins this plugin to a git tag, `v<version>`, and only ever a full release, so an install gets a release and not whatever is on `main`.
 
 1. A pull request leaves `version` as it is. The `Plugin version` check (the shared `version-check` action of tinkerbench-studio/github-actions) fails a pull request that changes `version` in `plugin.json`, `MOD_VERSION` in `hooks/state.ts` or `modVersion` in `tests/contract-fixtures.json`, and passes one that changes `hooks/`, `skills/`, `types/` or `plugin.json` without it.
 2. Merge it. When the merge changed one of those paths, the release job (`.github/workflows/release.yml`) commits `<next patch of the last full release>-pre.<n>` on top of the merge in those three files (the shared `version-raise` action's prerelease mode, `.claude/skills/version-raise`; `n` is one more than the highest prerelease tag of that version, 1 for the first), tags that commit `v<version>-pre.<n>`, pushes the tag and nothing else, and creates a GitHub release marked prerelease and not latest. main keeps the last full release's version, so a session running that prerelease sends its own version (`0.50.44-pre.2`, say) as `modVersion`. A merge that changed none of those paths tags nothing.
    After `v0.50.43`, `v0.50.44-pre.1` and `v0.50.44-pre.2`, a dispatched release with part `patch` releases `0.50.44` and with part `minor` releases `0.51.0`.
-3. In the marketplace, set `ref` of the `tick-it` entry to `v<version>` and merge that.
+3. To cut a release, run the Release workflow (`.github/workflows/release.yml`) on main with a part: from Tick-it, which dispatches it with the part you pick, or by hand with `gh workflow run Release -f part=patch` (or `minor`, `major`). It raises main's three copies from the last full release, commits that and tags it `v<version>`.
+4. In the marketplace, set `ref` of the `tick-it` entry to `v<version>` and merge that. Installed copies update only after this, and only when `version` changed.
 
-Installed copies update only after step 3, and only when `version` changed.
+### Prereleases
+
+A prerelease tag, `v<version>-pre.<n>`, is a build of one merge, published before the release it leads to. It is a GitHub prerelease, not the latest release, and the marketplace never pins one. To try one, pin a project to the tag: in the marketplace entry the project installs `tick-it` from (its own copy of the marketplace, not the shared one), set `ref` to the tag, say `v0.50.44-pre.2`, and update the plugin; or run `claude --plugin-dir .` in a clone checked out at the tag. Go back by pinning the full release again.
 
 **0.44.0 is the first release that sends ids.** The board matches a ticket to its milestone by epic id (`epicId` of `list_tickets`, `create_ticket` and `update_ticket`, `id` of each epic in `list_milestones`), so two epics with the same title under different owners stay apart, and no hook sends an epic or milestone title to a Tick-it tool (a review run is recorded without its epic). The size guard's new-ticket choice tells Claude to give `create_ticket` the epic's `epicId`. Tick-it can raise `MIN_MOD_VERSION` to 0.44.0.
 
