@@ -41,14 +41,22 @@ test("the push job checks main's head is the merge after the push and fails when
   assert.match(release.slice(check), /FETCH_HEAD\)" != "\$MERGE"[\s\S]*exit 1/)
 })
 
-test('the version patterns capture a prerelease version, as in a prerelease build', () => {
-  const samples = { '.claude-plugin/plugin.json': '{\n  "version": "0.50.44-pre.2"\n}\n', 'hooks/state.ts': "export const MOD_VERSION = '0.50.44-pre.2'\n", 'tests/contract-fixtures.json': '{ "modVersion": "0.50.44-pre.2" }\n' }
-  for (const line of copiesOf(check)) {
+test('a prerelease build: its three copies, written by the release job, agree, and get_mod_config sends that version as modVersion', () => {
+  // Build the prerelease tree in memory: each copy of the real files, rewritten to 0.50.44-pre.2 by the pattern release.yml names.
+  const version = '0.50.44-pre.2'
+  const built = Object.fromEntries(copiesOf(check).map(line => {
     const [file, pattern] = line.split(/\s+(.*)/s)
-    const text = samples[file]
-    const got = pattern ? new RegExp(pattern).exec(text)?.[1] : JSON.parse(text).version
-    assert.equal(got, '0.50.44-pre.2', `${file} does not carry a prerelease version`)
-  }
+    const text = read(file)
+    if (!pattern) return [file, JSON.parse(text).version === undefined ? text : { ...JSON.parse(text), version }]
+    const found = new RegExp(pattern).exec(text)
+    return [file, text.replace(found[0], found[0].replace(found[1], version))]
+  }))
+  const plugin = built['.claude-plugin/plugin.json']
+  const state = /MOD_VERSION = '([^']+)'/.exec(built['hooks/state.ts'])[1]
+  const fixture = JSON.parse(built['tests/contract-fixtures.json']).calls.find(c => c.tool === 'get_mod_config')
+  assert.deepEqual([plugin.version, state, fixture.args.modVersion], [version, version, version])
+  // The mod sends MOD_VERSION, whatever it holds, as modVersion to get_mod_config.
+  assert.match(read('hooks/tickit.ts'), /'get_mod_config', .*modVersion: MOD_VERSION\b/)
 })
 
 test('the scripts the shared actions replaced are gone', () => {

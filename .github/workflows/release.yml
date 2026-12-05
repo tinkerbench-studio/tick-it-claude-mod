@@ -86,6 +86,7 @@ jobs:
           git tag "v$VERSION"
           git push origin "refs/tags/v$VERSION"
           gh release create "v$VERSION" --target "$(git rev-parse HEAD)" --title "v$VERSION" --generate-notes --prerelease --latest=false
+      # The tag and the release stay when this fails: they are on a commit under no branch, and the failed job says a later merge landed first.
       - name: Check main's head is still the merge
         if: steps.raise.outputs.raised == 'true'
         env:
