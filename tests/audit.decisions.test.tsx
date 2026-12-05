@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import { LIMITS } from '../hooks/limits'
-import { PRINCIPAL_ONLY, RUN, SKILLS, STARTED, engine, finishTurn, start, typed } from './helpers'
+import { PANE, PRINCIPAL_ONLY, RUN, SKILLS, STARTED, engine, finishTurn, start, typed } from './helpers'
 import type { Net } from './helpers'
 
 // TCK-111: the audit trail records the steward's changes, each backstop check and the guards' decisions.
@@ -43,6 +43,45 @@ for (const [name, change] of CHANGES) {
     const found = entries(seen, 'steward-changed').filter(e => e.why.from === change.from && e.why.to === change.to && e.why.fromRound === change.fromRound && e.why.toRound === change.toRound)
     expect(found.length).toBeGreaterThan(0)
     expect(found[0]?.ticket).toBe('TCK-143')
+  })
+}
+
+// The changes the first table does not reach: a person's stop (no cause), and a clean round with a check unticked (asks Claude to tick it, then waits for a person).
+test('steward-changed: a person stopping stewarding after a round started has no cause', async ($, on) => {
+  home(on)
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL_ONLY)
+  await start($)
+  await $.prompt.submit(typed(STARTED.replace('TCK-151', 'TCK-143')))
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: wrong'))
+  await $.turn.complete(finishTurn(undefined, 'Fixed.'))
+  const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+  await ui.press({ key: 'stop-stewarding' })
+  await ui.unmount()
+  const stop = entries(seen, 'steward-changed').find(e => e.why.to === 'stopped')
+  expect(stop?.why).toMatchObject({ from: 'reviewing', to: 'stopped', stop: 'person-stopped' })
+  expect(stop?.cause).toBeUndefined()
+})
+
+for (const [name, steps, change] of [
+  ['a clean round with a check unticked asks Claude to tick it', 1, { from: 'reviewing', to: 'fixing' }],
+  ['the ticking turn ends and the unticked check is left to a person', 2, { from: 'reviewing', to: 'done' }],
+] as const) {
+  test(`steward-changed: ${name}`, async ($, on) => {
+    home(on)
+    const seen = engine(on, { lines: 10 }, true, PRINCIPAL_ONLY)
+    Object.assign(seen.server.find(t => t.key === 'TCK-143') ?? {}, { acceptanceItems: [{ id: 'c1', text: 'It saves', checked: false }] })
+    await start($)
+    await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+    await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+    await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+    if (steps === 2) {
+      await $.turn.complete(finishTurn(undefined, 'It saves is not met.'))
+      await $.turn.complete(finishTurn('agent-2', 'VERDICT: clean'))
+    }
+    const found = entries(seen, 'steward-changed').filter(e => e.why.from === change.from && e.why.to === change.to)
+    expect(found.length).toBeGreaterThan(0)
+    expect(all(seen).find(e => e.seq === found.at(-1)?.cause)?.event).toBe('round-settled')
   })
 }
 
@@ -140,3 +179,20 @@ test('the size guard logs its decision with the lines added and the budget', asy
   expect(decision?.why).toMatchObject({ rule: 'size-budget', decision: 'denied', linesAdded: 40, budget: 100, size: 'XS' })
 })
 
+
+// The changes that follow a decision the mod logged just before: each names it as its cause.
+for (const [name, skills, change, event] of [
+  ['a round starts', PRINCIPAL_ONLY, { from: 'none', to: 'reviewing' }, 'round-starting'],
+  ['no reviewer applies, so the round settles done', {}, { from: 'none', to: 'done' }, 'round-not-started'],
+] as const) {
+  test(`steward-changed names its cause: ${name}`, async ($, on) => {
+    home(on)
+    const seen = engine(on, { lines: 10 }, true, skills)
+    await start($)
+    await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+    await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+    const found = entries(seen, 'steward-changed').find(e => e.why.from === change.from && e.why.to === change.to)
+    expect(found).toBeDefined()
+    expect(all(seen).find(e => e.seq === found?.cause)?.event).toBe(event)
+  })
+}
