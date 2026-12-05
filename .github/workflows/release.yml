@@ -23,7 +23,7 @@ on:
         required: false
 
 jobs:
-  # A pull request never changes the plugin version: the release job below raises it after the merge
+  # A pull request never changes the plugin version: a release on demand (the dispatch job below) raises it
   # (.claude/skills/version-raise). This check fails a pull request that does, so a raise cannot clash with main.
   plugin-version:
     name: Plugin version
@@ -40,13 +40,14 @@ jobs:
             hooks/state.ts MOD_VERSION = '([^']+)'
             tests/contract-fixtures.json "modVersion": "([^"]+)"
 
-  # Merged to main: when the merge changed hooks/, skills/, types/ or plugin.json, raise the version in plugin.json,
-  # MOD_VERSION and modVersion (the shared version-raise action), commit that to main, tag that commit v<version> and cut a release.
-  # The raise commit is skipped by this job itself, and a push made with GITHUB_TOKEN starts no workflow.
+  # Merged to main: when the merge changed hooks/, skills/, types/ or plugin.json, publish a prerelease (TCK-104). The shared version-raise action
+  # (its prerelease mode) writes <next patch of the last full release>-pre.<n> in the three copies; that is committed on top of the merge, tagged
+  # v<version>-pre.<n> and released as a prerelease, and only the tag is pushed. main keeps the last full release's version, so no push to main
+  # starts another run. A release on demand (the dispatch job below) is what raises main's version.
   release:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    # One raise at a time, each on the latest main, so no merge ships without its raise.
+    # One run at a time, so the numbers of the prereleases do not clash.
     concurrency:
       group: release
       cancel-in-progress: false
@@ -55,19 +56,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
-      - name: Skip the raise commit
-        id: skip
-        run: |
-          if git log -1 --format=%s "$GITHUB_SHA" | grep -q '^Raise the plugin version to '; then
-            echo "This is the raise commit."
-            echo "raise=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Raise the version
+          fetch-tags: true
+      - name: Write the prerelease version
         id: raise
-        if: steps.skip.outputs.raise != 'false'
-        uses: tinkerbench-studio/github-actions/version-raise@3b62017c96ef699ebedcd21924707f313a96e8f0 # v1.3.0
+        uses: tinkerbench-studio/github-actions/version-raise@cd518020986828e67199a61aa47e24069967cc26 # v1.5.0
         with:
           copies: |
             .claude-plugin/plugin.json
@@ -79,7 +73,8 @@ jobs:
             /types/**
             /.claude-plugin/plugin.json
           before: ${{ github.event.before }}
-      - name: Commit, tag v<version> and release it
+          prerelease: pre
+      - name: Commit on the merge, tag v<version>-pre.<n>, push the tag and release it as a prerelease
         if: steps.raise.outputs.raised == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -87,9 +82,21 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "Raise the plugin version to $VERSION"
-          git push origin HEAD:main
-          gh release create "v$VERSION" --target "$(git rev-parse HEAD)" --title "v$VERSION" --generate-notes
+          git commit -am "Prerelease v$VERSION"
+          git tag "v$VERSION"
+          git push origin "refs/tags/v$VERSION"
+          gh release create "v$VERSION" --target "$(git rev-parse HEAD)" --title "v$VERSION" --generate-notes --prerelease --latest=false
+      # The tag and the release stay when this fails: they are on a commit under no branch, and the failed job says a later merge landed first.
+      - name: Check main's head is still the merge
+        if: steps.raise.outputs.raised == 'true'
+        env:
+          MERGE: ${{ github.sha }}
+        run: |
+          git fetch origin main
+          if [ "$(git rev-parse FETCH_HEAD)" != "$MERGE" ]; then
+            echo "::error::main's head $(git rev-parse FETCH_HEAD) is not the merge $MERGE."
+            exit 1
+          fi
 
   # A release on demand (TCK-103): raise by the part from the last full release, commit, tag and release it. Every refusal comes
   # before anything is committed, tagged or pushed. The inputs reach the steps only through env, never inside a command line.
