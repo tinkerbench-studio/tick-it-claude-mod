@@ -3,14 +3,13 @@ import type { On } from 'claude-code'
 
 import { DEFAULT_LEVEL, LEVELS, cleanField, levelOf, lineOf } from '../hooks/log'
 import { PANE, RUN, SKILLS, engine, finishTurn, start, STARTED, typed } from './helpers'
-import type { Net } from './helpers'
+import type { Net, Seen } from './helpers'
 
-/** The mod's log as the engine was asked to write it: the environment it reads and each line it writes, with the file named. */
-const logging = (on: On, env: Record<string, string>) => {
-  const wrote: { path: string; text: string }[] = []
+/** The mod's text log as the engine was asked to write it: the environment it reads and each line it writes, with the file named (TICK_IT_LOG_FILE, here /tmp/tick-it-mod.log unless a test sets one). The audit files go to `audit`, not into `wrote`. */
+const logging = (on: On, env: Record<string, string>, seen: Seen) => {
+  const wrote = seen.written
   const asked: string[] = []
-  on('env.get', (_$, e) => (asked.push(e.name), { value: env[e.name] }))
-  on('fs.write', (_$, e) => (wrote.push({ path: e.path, text: e.text }), { value: undefined }))
+  on('env.get', (_$, e) => (asked.push(e.name), { value: { TICK_IT_LOG_FILE: '/tmp/tick-it-mod.log', ...env }[e.name] }))
   return { wrote, asked, lines: () => wrote.map(w => w.text.trim()), levels: () => wrote.map(w => w.text.split(' ')[1]) }
 }
 
@@ -31,8 +30,8 @@ for (const [value, levels] of [
   ['loud', []],
 ] as const) {
   test(`TICK_IT_LOG=${String(value)} logs ${levels.length === 0 ? 'nothing' : levels.join(', ')} of a taken ticket`, async ($, on) => {
-    engine(on, { lines: 0 })
-    const log = logging(on, value === undefined ? {} : { TICK_IT_LOG: value })
+    const seen = engine(on, { lines: 0 })
+    const log = logging(on, value === undefined ? {} : { TICK_IT_LOG: value }, seen)
     await start($)
     await $.prompt.submit(typed(STARTED))
     expect(log.levels()).toEqual(levels)
@@ -42,8 +41,8 @@ for (const [value, levels] of [
 
 for (const [value, shown] of [[undefined, true], ['warn', true], ['error', false]] as const) {
   test(`a ticket that cannot be taken logs a warning: TICK_IT_LOG=${String(value)} ${shown ? 'shows' : 'hides'} it`, async ($, on) => {
-    const log = logging(on, value === undefined ? {} : { TICK_IT_LOG: value })
     const seen = engine(on, { lines: 0 })
+    const log = logging(on, value === undefined ? {} : { TICK_IT_LOG: value }, seen)
     seen.server.length = 0
     await start($)
     await $.prompt.submit(typed(STARTED))
@@ -54,8 +53,8 @@ for (const [value, shown] of [[undefined, true], ['warn', true], ['error', false
 
 test('an error shows at the quietest level: runs Tick-it rejects', async ($, on) => {
   const net: Net = { answer: args => ({ rejected: args.runs.map(r => ({ agentId: String(r.agentId), reason: 'model: not a model' })) }) }
-  engine(on, { lines: 10 }, true, SKILLS, net)
-  const log = logging(on, { TICK_IT_LOG: 'error' })
+  const seen = engine(on, { lines: 10 }, true, SKILLS, net)
+  const log = logging(on, { TICK_IT_LOG: 'error' }, seen)
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
@@ -65,8 +64,8 @@ test('an error shows at the quietest level: runs Tick-it rejects', async ($, on)
 })
 
 test('at debug: the round-started line lists a reviewer that could not be started', async ($, on) => {
-  engine(on, { lines: 10, refuse: (_model, description) => (description.includes(' security ') ? 'background tasks are off' : undefined) }, true, SKILLS)
-  const log = logging(on, { TICK_IT_LOG: 'debug' })
+  const seen = engine(on, { lines: 10, refuse: (_model, description) => (description.includes(' security ') ? 'background tasks are off' : undefined) }, true, SKILLS)
+  const log = logging(on, { TICK_IT_LOG: 'debug' }, seen)
   await start($)
   await $.prompt.submit(typed(STARTED))
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
@@ -74,8 +73,8 @@ test('at debug: the round-started line lists a reviewer that could not be starte
 })
 
 test('at debug: a start line matched or not, which ticket it took, why a round started or not, why a call was denied', async ($, on) => {
-  engine(on, { lines: 10 }, true, SKILLS)
-  const log = logging(on, { TICK_IT_LOG: 'debug' })
+  const seen = engine(on, { lines: 10 }, true, SKILLS)
+  const log = logging(on, { TICK_IT_LOG: 'debug' }, seen)
   on('tool.check', () => ({ decision: 'allow' as const }))
   await start($)
   await $.prompt.submit(typed('hello, just a question'))
@@ -97,8 +96,8 @@ test('at debug: a start line matched or not, which ticket it took, why a round s
 })
 
 test('at debug: a start line ignored names the ticket and why, and a resend of the started line says nothing', async ($, on) => {
-  engine(on, { lines: 10 })
-  const log = logging(on, { TICK_IT_LOG: 'debug' })
+  const seen = engine(on, { lines: 10 })
+  const log = logging(on, { TICK_IT_LOG: 'debug' }, seen)
   await start($)
   await $.prompt.submit(typed(STARTED))
   await $.prompt.submit(typed(STARTED))
@@ -108,8 +107,8 @@ test('at debug: a start line ignored names the ticket and why, and a resend of t
 })
 
 test('at debug: a round that did not start says why', async ($, on) => {
-  engine(on, { lines: 10 })
-  const log = logging(on, { TICK_IT_LOG: 'debug' })
+  const seen = engine(on, { lines: 10 })
+  const log = logging(on, { TICK_IT_LOG: 'debug' }, seen)
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-147' })
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
@@ -129,7 +128,7 @@ test('a log line carries no token, ticket text, comment, file content or environ
   // The whole of a stewarded ticket at debug, with a secret in the environment, the ticket's text and a reviewer's finding.
   const net: Net = { instructions: 'Never print SECRET-INSTRUCTION' }
   const seen = engine(on, { lines: 10 }, true, { '.tick-it/skills/principal/SKILL.md': `---\nname: principal\n---\nBODY-OF-SKILL ${secret}` }, net)
-  const log = logging(on, { TICK_IT_LOG: 'debug', API_TOKEN: secret, TICK_IT_LOG_FILE: '/var/log/tick-it.log' })
+  const log = logging(on, { TICK_IT_LOG: 'debug', API_TOKEN: secret, TICK_IT_LOG_FILE: '/var/log/tick-it.log' }, seen)
   await start($)
   await $.prompt.submit(typed(STARTED))
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
@@ -145,8 +144,8 @@ test('a log line carries no token, ticket text, comment, file content or environ
 const principal = { '.tick-it/skills/principal/SKILL.md': SKILLS['.tick-it/skills/principal/SKILL.md'] ?? '' }
 
 test('at debug: ticket-taken and report carry the Claude Code session id beside the Tick-it one', async ($, on) => {
-  engine(on, { lines: 10 }, true, SKILLS)
-  const log = logging(on, { TICK_IT_LOG: 'debug' })
+  const seen = engine(on, { lines: 10 }, true, SKILLS)
+  const log = logging(on, { TICK_IT_LOG: 'debug' }, seen)
   await start($)
   await $.prompt.submit(typed(STARTED))
   const text = log.lines().join('\n')
@@ -160,8 +159,8 @@ test('at debug: ticket-taken and report carry the Claude Code session id beside 
 for (const reject of [false, true]) {
   test(`at debug: outbox-send logs the session sent and each run with its agentId, skill, round, headSha and whether Tick-it took it (${reject ? 'rejected' : 'accepted'}), and no token`, async ($, on) => {
     const net: Net = reject ? { answer: args => ({ rejected: args.runs.map(r => ({ agentId: String(r.agentId), reason: 'model: not a model' })) }) } : {}
-    engine(on, { lines: 10 }, true, principal, net)
-    const log = logging(on, { TICK_IT_LOG: 'debug', TICK_IT_TOKEN: 'ghp_SECRET', Authorization: 'Bearer ghp_SECRET' })
+    const seen = engine(on, { lines: 10 }, true, principal, net)
+    const log = logging(on, { TICK_IT_LOG: 'debug', TICK_IT_TOKEN: 'ghp_SECRET', Authorization: 'Bearer ghp_SECRET' }, seen)
     await start($)
     await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
     await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
@@ -178,7 +177,7 @@ for (const reject of [false, true]) {
 test('after a clean round the mod reads the ticket once and warns held-back-after-clean with Tick-it\'s reason when it is still held back', async ($, on) => {
   const seen = engine(on, { lines: 10 }, true, principal)
   Object.assign(seen.server.find(t => t.key === 'TCK-143') ?? {}, { reviewState: { heldBack: 'No review has been recorded' } })
-  const log = logging(on, { TICK_IT_LOG: 'warn' })
+  const log = logging(on, { TICK_IT_LOG: 'warn' }, seen)
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
@@ -195,7 +194,7 @@ test('after a clean round the mod reads the ticket once and warns held-back-afte
 test('heldBack and queueHold as Tick-it sends them, plain strings, are the reason', async ($, on) => {
   const seen = engine(on, { lines: 10 }, true, principal)
   Object.assign(seen.server.find(t => t.key === 'TCK-143') ?? {}, { reviewState: { heldBack: 'No review has been recorded' } })
-  const log = logging(on, { TICK_IT_LOG: 'warn' })
+  const log = logging(on, { TICK_IT_LOG: 'warn' }, seen)
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
@@ -206,7 +205,7 @@ test('heldBack and queueHold as Tick-it sends them, plain strings, are the reaso
 test('a queue hold is its reason too', async ($, on) => {
   const seen = engine(on, { lines: 10 }, true, principal)
   Object.assign(seen.server.find(t => t.key === 'TCK-143') ?? {}, { queueHold: 'Waiting on TCK-9' })
-  const log = logging(on, { TICK_IT_LOG: 'warn' })
+  const log = logging(on, { TICK_IT_LOG: 'warn' }, seen)
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
@@ -215,9 +214,9 @@ test('a queue hold is its reason too', async ($, on) => {
 })
 
 test('a ticket that is not held back logs nothing extra after a clean round', async ($, on) => {
-  const free = engine(on, { lines: 10 }, true, principal)
-  Object.assign(free.server.find(t => t.key === 'TCK-143') ?? {}, { reviewState: { heldBack: false }, queueHold: null })
-  const quiet = logging(on, { TICK_IT_LOG: 'debug' })
+  const seen = engine(on, { lines: 10 }, true, principal)
+  Object.assign(seen.server.find(t => t.key === 'TCK-143') ?? {}, { reviewState: { heldBack: false }, queueHold: null })
+  const quiet = logging(on, { TICK_IT_LOG: 'debug' }, seen)
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
@@ -227,8 +226,8 @@ test('a ticket that is not held back logs nothing extra after a clean round', as
 })
 
 test('at debug: a build turn has no commit of its own, so its outbox-send line says headSha=none', async ($, on) => {
-  engine(on, { lines: 10 }, true, principal)
-  const log = logging(on, { TICK_IT_LOG: 'debug' })
+  const seen = engine(on, { lines: 10 }, true, principal)
+  const log = logging(on, { TICK_IT_LOG: 'debug' }, seen)
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
   await $.turn.complete(finishTurn(undefined, 'Built it.'))
@@ -241,8 +240,8 @@ const noVerdict = (agentId: string) => finishTurn(agentId, 'Every criterion is m
 
 test('at debug: a run with no VERDICT that cannot be run again logs why, with the spawn error text', async ($, on) => {
   let refuse: string | undefined
-  engine(on, { lines: 10, refuse: () => refuse }, true, ONLY_PRINCIPAL)
-  const log = logging(on, { TICK_IT_LOG: 'debug' })
+  const seen = engine(on, { lines: 10, refuse: () => refuse }, true, ONLY_PRINCIPAL)
+  const log = logging(on, { TICK_IT_LOG: 'debug' }, seen)
   await start($)
   await $.prompt.submit(typed(STARTED))
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
@@ -252,8 +251,8 @@ test('at debug: a run with no VERDICT that cannot be run again logs why, with th
 })
 
 test('at debug: a second run with no VERDICT logs that it was already run again', async ($, on) => {
-  engine(on, { lines: 10 }, true, ONLY_PRINCIPAL)
-  const log = logging(on, { TICK_IT_LOG: 'debug' })
+  const seen = engine(on, { lines: 10 }, true, ONLY_PRINCIPAL)
+  const log = logging(on, { TICK_IT_LOG: 'debug' }, seen)
   await start($)
   await $.prompt.submit(typed(STARTED))
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
@@ -264,8 +263,8 @@ test('at debug: a second run with no VERDICT logs that it was already run again'
 })
 
 test('at debug: a run with no VERDICT whose steward is no longer reviewing logs the steward phase', async ($, on) => {
-  engine(on, { lines: 10 }, true, ONLY_PRINCIPAL)
-  const log = logging(on, { TICK_IT_LOG: 'debug' })
+  const seen = engine(on, { lines: 10 }, true, ONLY_PRINCIPAL)
+  const log = logging(on, { TICK_IT_LOG: 'debug' }, seen)
   await start($)
   await $.prompt.submit(typed(STARTED))
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
@@ -279,8 +278,8 @@ test('at debug: a run with no VERDICT whose steward is no longer reviewing logs 
 test('at debug: a run with no VERDICT and no saved prompt logs no-saved-prompt', async ($, on) => {
   // A run restored from older state, saved before prompts were kept.
   const run = { agentId: 'agent-1', ticket: 'TCK-143', epic: 'One-page checkout', round: 1, skill: 'principal', model: 'm', startedAt: 1, status: 'running', claudeSession: 'session-1' }
-  engine(on, { lines: 10, stored: { reviews: [run] } }, true, ONLY_PRINCIPAL)
-  const log = logging(on, { TICK_IT_LOG: 'debug' })
+  const seen = engine(on, { lines: 10, stored: { reviews: [run] } }, true, ONLY_PRINCIPAL)
+  const log = logging(on, { TICK_IT_LOG: 'debug' }, seen)
   await start($)
   await $.turn.complete(noVerdict('agent-1'))
   expect(log.lines().join('\n')).toMatch(/run-not-run-again ticket=TCK-143 round=1 skill=principal why=no-saved-prompt/)

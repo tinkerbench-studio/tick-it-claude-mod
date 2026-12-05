@@ -506,7 +506,7 @@ export async function submitPrompt($: EngineInterface, text: string, opts: { per
     await update($, lastPrompt, () => ({ text, head, lines }))
     if (opts.bounded !== true) await noteSent($)
   }
-  await log($, 'debug', 'prompt-submitted', { person: opts.person === true, length: text.length })
+  await log($, 'debug', 'prompt-submitted', { person: opts.person === true, length: text.length }, { detail: true })
   await $.prompt.submit({ text })
   if (opts.person !== true && (await read($, haltAfterNotice))) {
     await update($, haltAfterNotice, () => false)

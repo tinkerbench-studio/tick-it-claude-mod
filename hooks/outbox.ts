@@ -200,7 +200,7 @@ export async function flush($: EngineInterface): Promise<string> {
     for (const run of waiting) {
       const refusal = refused.find(d => d.run.agentId === run.agentId)
       const sha = 'headSha' in run ? run.headSha : undefined
-      await log($, 'debug', 'outbox-send', { claudeSession: session, tickitSession, agentId: run.agentId, skill: 'skill' in run ? run.skill : run.kind, round: run.round ?? 'none', headSha: sha ?? 'none', result: accepted.has(run.agentId) ? 'accepted' : refusal !== undefined ? 'rejected' : 'unanswered' })
+      await log($, 'debug', 'outbox-send', { claudeSession: session, tickitSession, agentId: run.agentId, skill: 'skill' in run ? run.skill : run.kind, round: run.round ?? 'none', headSha: sha ?? 'none', result: accepted.has(run.agentId) ? 'accepted' : refusal !== undefined ? 'rejected' : 'unanswered' }, { detail: true })
     }
   }
   const sentCount = waiting.filter(r => accepted.has(r.agentId)).length

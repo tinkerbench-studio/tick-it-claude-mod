@@ -17,14 +17,12 @@ const stops = (seen: ReturnType<typeof engine>) => reports(seen).filter(r => r.s
 /** TCK-143 taken, its first round clean: the steward is done and the ticket is In review. */
 const reviewed = async ($: Ctx, on: On, net: Net) => {
   const seen = engine(on, { lines: 10 }, true, PRINCIPAL, net)
-  const wrote: string[] = []
-  on('fs.write', (_$, e) => (wrote.push(e.text), { value: undefined }))
-  on('env.get', (_$, e) => ({ value: e.name === 'TICK_IT_LOG' ? 'debug' : undefined }))
+  on('env.get', (_$, e) => ({ value: e.name === 'TICK_IT_LOG' ? 'debug' : e.name === 'TICK_IT_LOG_FILE' ? '/tmp/tick-it-mod.log' : undefined }))
   await start($)
   await $.prompt.submit(typed(STARTED.replace('TCK-151', 'TCK-143')))
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
   await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
-  return { seen, wrote }
+  return { seen, wrote: seen.written }
 }
 
 const check = (name: string, run: Run) => test(name, run)
@@ -37,7 +35,7 @@ check('Tick-it answering a done report with the unseen-head instruction starts a
   await $.turn.complete(finishTurn(undefined, 'Merged main and pushed.'))
   expect(seen.spawned).toHaveLength(2)
   expect(seen.spawned[1]?.description).toContain('round 2')
-  expect(wrote.join('')).toMatch(/round-started ticket=TCK-143 round=2 why=head-unseen/)
+  expect(wrote.map(w => w.text).join('')).toMatch(/round-started ticket=TCK-143 round=2 why=head-unseen/)
   // The instruction asks for what the session may not do (record_runs): it is not handed to Claude.
   expect(sent(seen).join('\n')).not.toContain('no review has seen')
 })

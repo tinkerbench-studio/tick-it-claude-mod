@@ -42,10 +42,9 @@ test('when the folders cannot be listed, the context line is as it was and nothi
 })
 
 test('the start-not-taken log entry names the checkout found', async ($, on) => {
-  const wrote: string[] = []
-  on('env.get', () => ({ value: 'debug' }))
-  on('fs.write', (_$, e) => (wrote.push(e.text), { value: undefined }))
-  await wrongFolder(on, $, { other: 'git@github.com:acme/other.git' })
+  on('env.get', (_$, e) => ({ value: e.name === 'TICK_IT_LOG' ? 'debug' : e.name === 'TICK_IT_LOG_FILE' ? '/tmp/tick-it-mod.log' : undefined }))
+  const { seen } = await wrongFolder(on, $, { other: 'git@github.com:acme/other.git' })
+  const wrote = seen.written.map(w => w.text)
   expect(wrote.at(-1)).toContain('start-not-taken')
   expect(wrote.at(-1)).toContain('/other')
 })
