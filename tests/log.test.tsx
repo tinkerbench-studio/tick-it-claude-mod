@@ -22,7 +22,7 @@ test('a value is a level or the default, and the default logs only errors and wa
 
 // A run that decides at debug (start line, ticket taken) and info (report sent).
 for (const [value, levels] of [
-  ['debug', ['debug', 'debug', 'info']],
+  ['debug', ['debug', 'debug', 'info', 'debug', 'debug']],
   ['info', ['info']],
   ['warn', []],
   ['error', []],
