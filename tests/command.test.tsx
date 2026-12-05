@@ -55,3 +55,45 @@ test('/tick-it with no known command lists the upload-screenshots skill beside t
   expect(usage.text).toContain('/tick-it:upload-screenshots <id> <dir>')
   expect(usage.text).toContain('/tick-it:review-agents')
 })
+
+test('/tick-it upload presigns, PUTs and confirms each picture in a folder, and names one that fails', async ($, on) => {
+  const png = btoa('\x89PNG\r\n\x1a\n')
+  const seen = engine(on, { lines: 0, binary: { 'shots/after.png': png, 'shots/before.png': png, 'shots/bad.png': png, 'shots/gone.png': png } })
+  const puts: { url: string; method?: string; headers?: Record<string, string>; body: unknown }[] = []
+  on('http.fetch', (_$, e) => {
+    puts.push({ url: e.url, method: e.init?.method, headers: e.init?.headers, body: e.init?.body })
+    return { value: { status: e.url.endsWith('gone.png') ? 403 : 200, ok: !e.url.endsWith('gone.png'), headers: {}, text: '' } }
+  })
+  await start($)
+  const text = (await $.command.run({ ...RUN, command: 'tick-it', args: 'upload tck-143 shots' })).text
+  expect(text).toContain('Uploaded 2 of 4 pictures to TCK-143.')
+  expect(text).toContain('after.png: uploaded and confirmed.')
+  expect(text).toContain('bad.png: not uploaded, presign_screenshot_upload: No such picture type.')
+  expect(text).toContain('gone.png: not uploaded, the PUT answered 403.')
+  expect(puts.map(p => p.url)).toEqual(['https://store.example/after.png', 'https://store.example/before.png', 'https://store.example/gone.png'])
+  expect(puts[0]).toMatchObject({ method: 'PUT', headers: { 'content-type': 'image/png' }, body: { base64: png } })
+  const calls = seen.ticketCalls.map(c => `${c.tool} ${String(c.args.name)}`)
+  expect(calls.filter(c => /^(presign|confirm)/.test(c))).toEqual(['presign_screenshot_upload after.png', 'confirm_screenshot after.png', 'presign_screenshot_upload bad.png', 'presign_screenshot_upload before.png', 'confirm_screenshot before.png', 'presign_screenshot_upload gone.png'])
+})
+
+test('/tick-it upload refuses a plain http url from a remote host, putting nothing', async ($, on) => {
+  const png = btoa('\x89PNG\r\n\x1a\n')
+  const seen = engine(on, { lines: 0, binary: { 'shots/plain.png': png } })
+  const puts: string[] = []
+  on('http.fetch', (_$, e) => {
+    puts.push(e.url)
+    return { value: { status: 200, ok: true, headers: {}, text: '' } }
+  })
+  await start($)
+  expect((await $.command.run({ ...RUN, command: 'tick-it', args: 'upload TCK-143 shots' })).text).toContain('plain.png: not uploaded, presign_screenshot_upload gave no https url.')
+  expect(puts).toEqual([])
+  expect(seen.ticketCalls.some(c => c.tool === 'confirm_screenshot')).toBe(false)
+})
+
+test('/tick-it upload with no folder, or a folder with no pictures, uploads nothing', async ($, on) => {
+  const seen = engine(on, { lines: 0 })
+  await start($)
+  expect((await $.command.run({ ...RUN, command: 'tick-it', args: 'upload TCK-143' })).text).toBe('Usage: /tick-it upload <id> <picture folder>')
+  expect((await $.command.run({ ...RUN, command: 'tick-it', args: 'upload TCK-143 shots' })).text).toBe('No picture files (png, jpg, gif, webp) in shots.')
+  expect(seen.ticketCalls.filter(c => /screenshot/.test(c.tool))).toEqual([])
+})

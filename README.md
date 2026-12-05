@@ -2,7 +2,7 @@
 
 Tick-it in your Claude session. The board comes from Tick-it's MCP server for the repository you are in, read from its GitHub `origin` remote. `/tick-it take <id>` works on a ticket (a Backlog or Ready ticket held until a `notBefore` date that is still ahead (as on Tick-it, a ticket already In progress or In review is not refused) is refused with that date, and nothing is moved or assigned; a Done, Superseded or Dropped ticket is refused as finished, and `take` with no key prints its usage line, calling no Tick-it tool), and `/tick-it done` moves it to In review, with the lines its change touched since it was taken, and **stewards it to completion**.
 
-Every move happens on Tick-it first: take, done, drop, Done after a clean review round with every acceptance check ticked (a check flagged after-deploy is left out), and `/tick-it add`. `/tick-it attach <id> <note> <file>` moves nothing: it attaches a file, such as a log or screenshot, to a note on a ticket's acceptance check (the mod reads it as bytes, so any type up to 3 MB). The board is cached with the repository it was read for, so when Tick-it can't be reached `/tick-it board` shows the last board read for this repository and says why, and nothing moves (a board cached for another repository is not shown).
+Every move happens on Tick-it first: take, done, drop, Done after a clean review round with every acceptance check ticked (a check flagged after-deploy is left out), and `/tick-it add`. `/tick-it attach <id> <note> <file>` moves nothing: it attaches a file, such as a log or screenshot, to a note on a ticket's acceptance check (the mod reads it as bytes, so any type up to 3 MB). `/tick-it upload <id> <folder>` uploads the picture files (PNG, JPEG, GIF, WebP, up to 4 MB each) directly in a folder to a ticket in one step: `presign_screenshot_upload`, a PUT of the file to the url it gives, then `confirm_screenshot`; a picture that fails at a step is named and not confirmed. The board is cached with the repository it was read for, so when Tick-it can't be reached `/tick-it board` shows the last board read for this repository and says why, and nothing moves (a board cached for another repository is not shown).
 
 The manifest points at Tick-it on `https://mcp.tick-it.dev/mcp`. To use a Tick-it running on your own machine instead, see [Using a Tick-it on your own machine](#using-a-tick-it-on-your-own-machine).
 
@@ -78,14 +78,17 @@ The mod logs the decisions it makes, so a cause can be read afterwards: whether 
 
 ## Releases
 
-The marketplace (`tinkerbench-studio/marketplace`) pins this plugin to a git tag, `v<version>`, so an install gets a release and not whatever is on `main`. To release:
+A pull request never changes the version, a merge publishes a prerelease tag, and a release is cut on demand with a part (patch, minor or major). The marketplace (`tinkerbench-studio/marketplace`) pins this plugin to a git tag, `v<version>`, and only ever a full release, so an install gets a release and not whatever is on `main`.
 
 1. A pull request leaves `version` as it is. The `Plugin version` check (the shared `version-check` action of tinkerbench-studio/github-actions) fails a pull request that changes `version` in `plugin.json`, `MOD_VERSION` in `hooks/state.ts` or `modVersion` in `tests/contract-fixtures.json`, and passes one that changes `hooks/`, `skills/`, `types/` or `plugin.json` without it.
 2. Merge it. When the merge changed one of those paths, the release job (`.github/workflows/release.yml`) commits `<next patch of the last full release>-pre.<n>` on top of the merge in those three files (the shared `version-raise` action's prerelease mode, `.claude/skills/version-raise`; `n` is one more than the highest prerelease tag of that version, 1 for the first), tags that commit `v<version>-pre.<n>`, pushes the tag and nothing else, and creates a GitHub release marked prerelease and not latest. main keeps the last full release's version, so a session running that prerelease sends its own version (`0.50.44-pre.2`, say) as `modVersion`. A merge that changed none of those paths tags nothing.
    After `v0.50.43`, `v0.50.44-pre.1` and `v0.50.44-pre.2`, a dispatched release with part `patch` releases `0.50.44` and with part `minor` releases `0.51.0`.
-3. In the marketplace, set `ref` of the `tick-it` entry to `v<version>` and merge that.
+3. To cut a release, run the Release workflow (`.github/workflows/release.yml`) on main with a part: from Tick-it, which dispatches it with the part you pick, or by hand with `gh workflow run Release -f part=patch` (or `minor`, `major`). It raises main's three copies from the last full release, commits that and tags it `v<version>`.
+4. In the marketplace, set `ref` of the `tick-it` entry to `v<version>` and merge that. Installed copies update only after this, and only when `version` changed.
 
-Installed copies update only after step 3, and only when `version` changed.
+### Prereleases
+
+A prerelease tag, `v<version>-pre.<n>`, is a build of one merge, published before the release it leads to. It is a GitHub prerelease, not the latest release, and the marketplace never pins one. To try one, pin a project to the tag: in the marketplace entry the project installs `tick-it` from (its own copy of the marketplace, not the shared one), set `ref` to the tag, say `v0.50.44-pre.2`, and update the plugin; or run `claude --plugin-dir .` in a clone checked out at the tag. Go back by pinning the full release again.
 
 **0.44.0 is the first release that sends ids.** The board matches a ticket to its milestone by epic id (`epicId` of `list_tickets`, `create_ticket` and `update_ticket`, `id` of each epic in `list_milestones`), so two epics with the same title under different owners stay apart, and no hook sends an epic or milestone title to a Tick-it tool (a review run is recorded without its epic). The size guard's new-ticket choice tells Claude to give `create_ticket` the epic's `epicId`. Tick-it can raise `MIN_MOD_VERSION` to 0.44.0.
 
@@ -136,7 +139,7 @@ When a ticket's pull request turns conflicting, Tick-it tells the ticket's live 
 Two scripts ship with the plugin, so a repository does not copy them. Pictures go to Tick-it through `presign_screenshot_upload` and `confirm_screenshot`, never into git. In a repository that is not tick-it, with the plugin installed (its path is `${CLAUDE_PLUGIN_ROOT}`; with `claude --plugin-dir .` it is the clone):
 
 ```sh
-# 1. Upload the pictures in ./shots for ticket ABC-12: `/tick-it:upload-screenshots ABC-12 ./shots` has Claude do all four steps.
+# 1. Upload the pictures in ./shots for ticket ABC-12. With the mod, `/tick-it upload ABC-12 ./shots` presigns, PUTs and confirms each picture in one step and names any that failed (`uploadPictures` in `hooks/work.ts`; the PUT goes through `$.http.fetch`, a picture over 4 MB is refused). `/tick-it:upload-screenshots ABC-12 ./shots` has Claude do the four steps below.
 node "${CLAUDE_PLUGIN_ROOT}/scripts/upload-screenshots.mjs" plan ./shots                   # { name, type } of each picture
 #    Claude calls presign_screenshot_upload for each and saves url + headers + name in presigned.json
 node "${CLAUDE_PLUGIN_ROOT}/scripts/upload-screenshots.mjs" put ./shots presigned.json      # PUTs them, prints what to confirm

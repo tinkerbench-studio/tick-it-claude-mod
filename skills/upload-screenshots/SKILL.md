@@ -6,6 +6,8 @@ argument-hint: <ticket key> <picture folder>
 
 Upload the picture files in a folder for a ticket (`$ARGUMENTS`: the ticket key, then the folder; the repository is the `origin` remote's owner/name).
 
+In one step: `/tick-it upload <ticket key> <dir>` presigns, PUTs and confirms each picture in the folder, and names any that failed (a mod command; it needs the mod). Without the mod, or to see each step, do these four:
+
 1. `node ${CLAUDE_PLUGIN_ROOT}/scripts/upload-screenshots.mjs plan <dir>` prints the `{ name, type }` of each picture.
 2. Call `presign_screenshot_upload` (repository, ticket, name, type) for each. Save the answers as a JSON array in a scratch file: each answer's `url` and `headers`, plus the `name` you passed.
 3. `node ${CLAUDE_PLUGIN_ROOT}/scripts/upload-screenshots.mjs put <dir> <presigned.json>` PUTs each file and prints `{ "confirm": [{ "name" }] }` for those accepted.

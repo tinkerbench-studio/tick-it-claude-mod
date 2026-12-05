@@ -5,7 +5,7 @@ import { PANE, groupsOf, SIZES, USAGE } from './state'
 import { callTickit, repositoryHere, briefOf, freshBriefOf } from './tickit'
 import { budgetOf, findCurrent, save, fromRemote, refreshBoard, setStatus } from './board'
 import type { RemoteTicket } from './board'
-import { attachFile, recordPullRequest, take, finish, uiRefusal, copiesGate } from './work'
+import { attachFile, uploadPictures, recordPullRequest, take, finish, uiRefusal, copiesGate } from './work'
 import { startRound, reviewReport } from './reviews'
 import { flush, syncLine } from './outbox'
 
@@ -90,6 +90,12 @@ export const registerCommand: Register = on => {
         const given = /^attach\s+(\S+)\s+(\S+)\s+(.+)$/i.exec(e.args.trim())
         if (given === null) return { text: 'Usage: /tick-it attach <id> <note> <file>' }
         return { text: await attachFile($, (given[1] ?? '').toUpperCase(), given[2] ?? '', given[3] ?? '') }
+      }
+      case 'upload': {
+        // The folder is the rest of the line as typed, spaces and all.
+        const given = /^upload\s+(\S+)\s+(.+)$/i.exec(e.args.trim())
+        if (given === null) return { text: 'Usage: /tick-it upload <id> <picture folder>' }
+        return { text: await uploadPictures($, (given[1] ?? '').toUpperCase(), given[2] ?? '') }
       }
       default: {
         const t = await findCurrent($)

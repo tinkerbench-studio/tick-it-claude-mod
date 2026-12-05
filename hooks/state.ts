@@ -82,6 +82,7 @@ export const USAGE = [
   '/tick-it drop                       put the current ticket back in Ready',
   '/tick-it add <size> <title>         add a ticket (size XS, S, M or L)',
   '/tick-it attach <id> <note> <file>  attach a file, such as a log or screenshot, to a note on a ticket',
+  '/tick-it upload <id> <folder>       upload a folder of pictures to a ticket and confirm them, in one step (not git)',
   '/tick-it:plan-epic <what to build>  have Claude plan it as an epic of tickets, as a draft',
   "/tick-it:revise-plan <epic>         have Claude answer the plan's comments and make the changes",
   "/tick-it:retro <epic>               have Claude write the epic's retrospective",
