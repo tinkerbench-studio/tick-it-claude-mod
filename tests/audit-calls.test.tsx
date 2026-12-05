@@ -71,6 +71,16 @@ test('a turn end that sends no report says why, and a prompt it submits or holds
   expect(JSON.stringify(entries(seen))).not.toContain('Next step')
 })
 
+test('a turn end that changed nothing sends no working report and logs report skipped with why no-progress', async ($, on) => {
+  const seen = await begin($, on)
+  await $.turn.complete(finishTurn(undefined, 'Built it.'))
+  const before = calls(seen).length
+  await $.turn.complete(finishTurn(undefined, 'Nothing changed.'))
+  expect(calls(seen)).toHaveLength(before)
+  const ended = entries(seen).filter(e => e.event === 'turn-ended').at(-1)
+  expect(ended).toMatchObject({ why: { report: 'skipped', reportWhy: 'no-progress', prompt: 'none' } })
+})
+
 test('a prompt the gate holds back logs prompt-held with its kind and why, never its text', async ($, on) => {
   const net: Net = { skip: 1_000 }
   on('env.get', (_$, e) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
