@@ -41,22 +41,20 @@ test("the push job checks main's head is the merge after the push and fails when
   assert.match(release.slice(check), /FETCH_HEAD\)" != "\$MERGE"[\s\S]*exit 1/)
 })
 
-test('a prerelease build: its three copies, written by the release job, agree, and get_mod_config sends that version as modVersion', () => {
-  // Build the prerelease tree in memory: each copy of the real files, rewritten to 0.50.44-pre.2 by the pattern release.yml names.
+test('each version copy pattern matches its file and takes a prerelease version', () => {
+  // The hook sending the whole version is tested in tests/prerelease-version.test.tsx.
   const version = '0.50.44-pre.2'
-  const built = Object.fromEntries(copiesOf(check).map(line => {
+  for (const line of copiesOf(check)) {
     const [file, pattern] = line.split(/\s+(.*)/s)
     const text = read(file)
-    if (!pattern) return [file, JSON.parse(text).version === undefined ? text : { ...JSON.parse(text), version }]
+    if (!pattern) {
+      assert.notEqual(JSON.parse(text).version, undefined, `${file} has no version`)
+      continue
+    }
     const found = new RegExp(pattern).exec(text)
-    return [file, text.replace(found[0], found[0].replace(found[1], version))]
-  }))
-  const plugin = built['.claude-plugin/plugin.json']
-  const state = /MOD_VERSION = '([^']+)'/.exec(built['hooks/state.ts'])[1]
-  const fixture = JSON.parse(built['tests/contract-fixtures.json']).calls.find(c => c.tool === 'get_mod_config')
-  assert.deepEqual([plugin.version, state, fixture.args.modVersion], [version, version, version])
-  // The mod sends MOD_VERSION, whatever it holds, as modVersion to get_mod_config.
-  assert.match(read('hooks/tickit.ts'), /'get_mod_config', .*modVersion: MOD_VERSION\b/)
+    assert.ok(found, `${file}: ${pattern} does not match`)
+    assert.ok(new RegExp(pattern).test(text.replace(found[0], found[0].replace(found[1], version))), `${file}: ${pattern} does not take ${version}`)
+  }
 })
 
 test('the scripts the shared actions replaced are gone', () => {
