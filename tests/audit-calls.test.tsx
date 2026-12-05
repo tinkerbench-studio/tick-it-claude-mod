@@ -85,7 +85,10 @@ const edit = ($: Ctx, n: number) => $.tool.call({ tool: 'NotebookEdit', tool_use
 const lastEnded = (seen: ReturnType<typeof engine>) => entries(seen).filter(e => e.event === 'turn-ended').at(-1)
 
 test('a turn that made progress inside the report interval logs report skipped with why throttled', async ($, on) => {
-  const seen = await begin($, on)
+  const net: Net = {}
+  const seen = await begin($, on, net)
+  // The fake clock moves a second a read: slowed to 10 ms, the turn ends well inside REPORT_EVERY_MS of the last working report.
+  net.skip = -990
   await $.turn.complete(finishTurn(undefined, 'One.'))
   await edit($, 1)
   await $.turn.complete(finishTurn(undefined, 'Two.'))
