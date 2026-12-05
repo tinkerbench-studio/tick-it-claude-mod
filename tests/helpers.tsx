@@ -39,6 +39,14 @@ export const SKILLS: Record<string, string> = {
 
 /** What the fake engine saw: subagents spawned, prompts submitted, toasts raised. */
 export type Seen = {
+  /** The audit files the mod wrote (a test's `fs.write` handler puts them here with `audit.write`). */
+  audit: ReturnType<typeof auditStore>
+  /** Every other file the mod wrote, in order (the plain-text log); `failWrites` makes each write throw. */
+  written: { path: string; text: string }[]
+  failWrites?: boolean
+  /** The Claude Code session id and the origin remote the engine answers, when a test changes them mid-run. */
+  claudeSession?: string
+  origin?: string
   spawned: { prompt: string; model?: string; agentId: string; description: string }[]
   submitted: string[]
   /** Tick-it refuses to read tickets (a test sets it once the ticket is taken). */
@@ -141,7 +149,7 @@ export const engine = (
   net: Net = {},
 ): Seen => {
   let lastKey = 'TCK-143'
-  const seen: Seen = { spawned: [], submitted: [], toasts: [], opened: [], advance: () => undefined, recorded: [], server: SAMPLE(), ticketCalls: [], processes: [] }
+  const seen: Seen = { audit: auditStore(), written: [], spawned: [], submitted: [], toasts: [], opened: [], advance: () => undefined, recorded: [], server: SAMPLE(), ticketCalls: [], processes: [] }
   const answer = (value: Record<string, unknown>) => ({
     // As $.mcp.call hands a plugin a reply: the content blocks only, never structuredContent.
     value: { isError: false, content: [{ type: 'text', text: JSON.stringify(value) }] },
@@ -150,7 +158,7 @@ export const engine = (
   const tooLarge = () => ({ value: { isError: false, content: [{ type: 'text', text: '<persisted-output>\nOutput too large (51.4KB). Full output saved to: /tmp/x.txt\n</persisted-output>' }] } })
   const refuseOr = (instructions: string) => (instructions === 'unreachable' ? refuse('Tick-it is down') : answer({ instructions, canEdit: true }))
   const refuse = (text: string) => ({ value: { isError: true, content: [{ type: 'text', text }] } })
-  on('session.id', () => ({ value: 'session-1' }))
+  on('session.id', () => ({ value: seen.claudeSession ?? 'session-1' }))
   on('mcp.connect', (_$, e) => ({
     value:
       net.connected === false || (net.only !== undefined && e.server !== net.only)
@@ -271,9 +279,17 @@ export const engine = (
   // A secure-coding skill is read from the plugin's own folder too: the map names it from skills/secure- on.
   const rel = (path: string) => (path.includes('.tick') ? path.slice(path.indexOf('.tick')) : path.includes(BASES) ? path.slice(path.indexOf(BASES)) : path.includes('skills/secure-') ? path.slice(path.indexOf('skills/secure-')) : /\/(package\.json|node_modules)$/.test(path) ? path.slice(path.lastIndexOf('/') + 1) : path)
   on('fs.exists', (_$, e) => ({
-    value: Object.keys(skills).some(path => path === rel(e.path) || path.startsWith(`${rel(e.path)}/`)),
+    value: e.path.includes(AUDIT) ? seen.audit.files.has(e.path) : Object.keys(skills).some(path => path === rel(e.path) || path.startsWith(`${rel(e.path)}/`)),
   }))
+  on('fs.write', (_$, e) => {
+    if (seen.failWrites === true) throw new Error('EACCES')
+    if (e.path.includes(AUDIT)) seen.audit.write(e.path, e.text)
+    else seen.written.push({ path: e.path, text: e.text })
+    return { value: undefined }
+  })
+  on('fs.remove', (_$, e) => (seen.audit.files.delete(e.path), { value: undefined }))
   on('fs.list', (_$, e) => {
+    if (e.path.includes(AUDIT)) return { value: seen.audit.list(e.path) }
     if (e.path === '/' && diff.siblings !== undefined) {
       if (diff.siblings === 'unlistable') throw new Error('EACCES')
       return { value: Object.keys(diff.siblings).map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }
@@ -301,6 +317,7 @@ export const engine = (
   const untracked = (path: string) => Object.entries(diff.untracked ?? {}).find(([name]) => path === name || path.endsWith(`/${name}`))?.[1]
   const binary = (path: string) => Object.entries(diff.binary ?? {}).find(([name]) => path === name || path.endsWith(`/${name}`))?.[1]
   on('fs.read', (_$, e) => {
+    if (e.path.includes(AUDIT)) return { value: seen.audit.files.get(e.path)?.text ?? '' }
     if (e.as !== 'bytes') return { value: skills[rel(e.path)] ?? diff.files?.[e.path] ?? untracked(e.path) ?? '' }
     const text = untracked(e.path)
     const base64 = binary(e.path) ?? (text === undefined ? undefined : btoa(String.fromCharCode(...new TextEncoder().encode(text))))
@@ -411,7 +428,7 @@ export const engine = (
           : `${per?.lines ?? diff.lines}\t0\tapi/a.ts\n`
         : cmd === 'git' && sub === 'remote'
           ? diff.origin === undefined
-            ? 'git@github.com:acme/web-app.git\n'
+            ? (seen.origin ?? 'git@github.com:acme/web-app.git\n')
             : (diff.origin ?? '')
           : cmd === 'git' && sub === 'rev-parse' && e.argv.includes('--show-toplevel')
             ? '/repo\n'
@@ -529,4 +546,21 @@ export const staleBranch = async ($: Parameters<Parameters<typeof test>[1]>[0], 
   expect(seen.submitted).toHaveLength(1)
   expect(seen.submitted[0]).toContain('[base] Pull request #12')
   expect(seen.submitted[0]).toContain('never rebase or force-push')
+}
+
+/** The audit trail's folder name inside a home folder, as the files are found by path. */
+export const AUDIT = '/.claude/tick-it/audit/'
+
+/** What was written under the audit directory, in memory, with a modified time that grows with each write; `engine` serves it to the mod and a test reads it. */
+export const auditStore = () => {
+  const files = new Map<string, { text: string; mtimeMs: number }>()
+  let tick = 0
+  return {
+    files,
+    write: (path: string, text: string) => void files.set(path, { text, mtimeMs: ++tick }),
+    /** The entries of one session's file, parsed. */
+    entries: (path: string) => (files.get(path)?.text ?? '').split('\n').filter(l => l !== '').map(l => JSON.parse(l) as Record<string, unknown>),
+    paths: () => [...files.keys()].sort(),
+    list: (dir: string) => [...files].filter(([p]) => p.startsWith(`${dir}/`)).map(([p, f]) => ({ name: p.slice(dir.length + 1), kind: 'file' as const, size: f.text.length, mtimeMs: f.mtimeMs, isLink: false })),
+  }
 }

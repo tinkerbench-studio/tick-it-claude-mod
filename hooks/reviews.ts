@@ -691,7 +691,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   }
   if (gate.note !== undefined) {
     $.ui.toast(`tick-it: ${gate.note}`)
-    if (gate.checkedOut !== true) await log($, 'debug', 'head-not-checked', { ticket: t.id, round })
+    if (gate.checkedOut !== true) await log($, 'debug', 'head-not-checked', { ticket: t.id, round }, { detail: true })
   }
   const fromCommand = trigger === 'done-command' || trigger === 'steward-command'
   // Reviewers read the working tree against HEAD: edits made since a review at this head (uncommitted or untracked) have not been reviewed, so the head alone does not say it was.

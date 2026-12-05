@@ -160,7 +160,7 @@ export const registerSession: Register = on => {
     const merging = started === null ? MERGE_LINE.exec(e.text) : null
     const line = started ?? CONTINUE_LINE.exec(e.text) ?? merging
     const continuing = started === null && line !== null
-    await log($, 'debug', 'start-line', { matched: line !== null, command: e.command !== undefined })
+    await log($, 'debug', 'start-line', { matched: line !== null, command: e.command !== undefined }, { detail: true })
     if (line === null && e.command === undefined) {
       // A breakdown session: the mod takes no ticket and reports nothing for it, so that session reports for itself. A message that starts a build is never one, and the first one to name a session arms it, once.
       const breakdown = BREAKDOWN_LINE.exec(e.text)

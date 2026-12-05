@@ -1,4 +1,7 @@
+import { atom, read } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
+
+import { repositoryHere } from './tickit'
 
 /** Most to least urgent: a level logs itself and every level before it. */
 export const LEVELS = ['error', 'warn', 'info', 'debug'] as const
@@ -7,32 +10,94 @@ export type Level = (typeof LEVELS)[number]
 export const DEFAULT_LEVEL: Level = 'warn'
 /** The one setting: the level, as an environment variable. */
 export const LEVEL_VAR = 'TICK_IT_LOG'
-/** Where lines go; unset, the file below in the temporary directory. */
+/** When set, each line the level allows is also written there, as plain text (the audit file below is always written). */
 export const FILE_VAR = 'TICK_IT_LOG_FILE'
-export const DEFAULT_FILE = 'tick-it-mod.log'
-/** The file keeps this many of the newest lines. */
+/** The text file keeps this many of the newest lines. */
 export const KEEP_LINES = 1000
+/** The audit trail: `~/.claude/tick-it/audit/<owner>__<name>/<claude-session-id>.jsonl`, one JSON entry per line. */
+export const AUDIT_DIR = '.claude/tick-it/audit'
+/** A session file keeps its newest entries; the engine writes whole files, so this also bounds each write. */
+export const KEEP_ENTRIES = 2000
+/** A repository folder keeps its newest session files. */
+export const KEEP_SESSIONS = 20
 
 export const levelOf = (value: unknown): Level => LEVELS.find(l => l === (typeof value === 'string' ? value.trim().toLowerCase() : value)) ?? DEFAULT_LEVEL
 
 /** Only ids, states and reasons are logged: a field that is not a short token (a title, comment, path or file's text has spaces or is long) is replaced, never written. */
 const SAFE = /^[A-Za-z0-9_.:#/,-]{1,100}$/
-export const cleanField = (value: unknown): string | number | boolean => (typeof value === 'number' || typeof value === 'boolean' ? value : typeof value === 'string' && SAFE.test(value) ? value : '<omitted>')
+/** A value shaped like a credential (a GitHub, API or Slack token, an AWS key id, a JWT) is never written, short token or not. */
+const TOKEN = /^(?:gh[pousr]_|github_pat_|sk-|xox[abprs]-|AKIA|eyJ)/
+export const cleanField = (value: unknown): string | number | boolean =>
+  typeof value === 'number' || typeof value === 'boolean' ? value : typeof value === 'string' && SAFE.test(value) && !TOKEN.test(value) ? value : '<omitted>'
 
 /** One line: `<time> <level> <event> key=value ...`, where the values are ids, states and reasons (never tokens, ticket text, file contents or environment values: callers pass none, and cleanField drops what is not a short token). */
 export const lineOf = (at: number, level: Level, event: string, fields: Record<string, unknown>): string =>
   [new Date(at).toISOString(), level, event, ...Object.entries(fields).map(([k, v]) => `${k}=${cleanField(v)}`)].join(' ')
 
-/** Logs an event at a level when the setting allows it. Never throws: a log that cannot be written must not stop the mod. */
-export async function log($: EngineInterface, level: Level, event: string, fields: Record<string, unknown> = {}): Promise<void> {
+/** The session Tick-it started this one as (declared here: the engine reads an atom only where it is written). */
+const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null)
+
+/** One audit entry as the file holds it: a line of JSON. */
+export type AuditEntry = { at: string; seq: number; level: Level; event: string; ticket?: string | number | boolean; tickitSession?: string | number | boolean; cause?: number; why: Record<string, string | number | boolean> }
+
+/** What a caller may add: `cause`, the seq of the entry that led to this one, and `detail`, an entry written only at TICK_IT_LOG=debug. */
+export type LogOptions = { cause?: number; detail?: boolean }
+
+const parse = (text: string): AuditEntry[] =>
+  text.split('\n').flatMap(line => {
+    try {
+      const entry: unknown = JSON.parse(line)
+      return typeof entry === 'object' && entry !== null && typeof (entry as AuditEntry).seq === 'number' ? [entry as AuditEntry] : []
+    } catch {
+      return [] // A corrupt line is skipped, never the whole file.
+    }
+  })
+
+/** Appends one entry to the session's audit file, keeping its newest entries and the repository's newest session files. Answers the entry's seq. */
+async function audit($: EngineInterface, at: number, level: Level, event: string, fields: Record<string, unknown>, cause: number | undefined): Promise<number> {
+  const home = await $.env.get('HOME')
+  const session = await $.session.id()
+  if (!home || !session) return 0
+  const repository = (await repositoryHere($)) ?? 'no-repository'
+  const dir = `${home}/${AUDIT_DIR}/${repository.toLowerCase().replace('/', '__')}`
+  const file = `${dir}/${cleanField(session) === '<omitted>' ? 'session' : session}.jsonl`
+  const held = await read($, startedSession)
+  const { ticket, ...rest } = fields
+  const existed = await $.fs.exists(file)
+  const seen = existed ? parse(await $.fs.read(file)) : []
+  const seq = Math.max(0, ...seen.map(e => e.seq)) + 1
+  const why = Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, cleanField(v)]))
+  const top = ticket ?? held?.ticket
+  const entry: AuditEntry = { at: new Date(at).toISOString(), seq, level, event: String(cleanField(event)), ...(top === undefined ? {} : { ticket: cleanField(top) }), ...(held?.id === undefined ? {} : { tickitSession: cleanField(held.id) }), ...(cause === undefined ? {} : { cause }), why }
+  if (!existed) await prune($, dir)
+  await $.fs.write(file, `${[...seen, entry].slice(-KEEP_ENTRIES).map(e => JSON.stringify(e)).join('\n')}\n`)
+  return seq
+}
+
+/** A new session's first write: the repository folder keeps its newest session files, so the oldest go. */
+async function prune($: EngineInterface, dir: string): Promise<void> {
+  const files = (await $.fs.list(dir).catch(() => [])).filter(f => f.kind === 'file' && f.name.endsWith('.jsonl')).sort((a, b) => a.mtimeMs - b.mtimeMs || a.name.localeCompare(b.name))
+  for (const old of files.slice(0, Math.max(0, files.length - (KEEP_SESSIONS - 1)))) await $.fs.remove(`${dir}/${old.name}`)
+}
+
+/**
+ * Records a decision: one entry in the session's audit file, always (an entry marked `detail` only at TICK_IT_LOG=debug), and, when TICK_IT_LOG_FILE is set, today's plain-text line for a level the setting allows.
+ * Answers the entry's seq, counting from 1 in the session, for a later entry's `cause`; 0 when nothing was written. Never throws: a log that cannot be written must not stop the mod.
+ */
+export async function log($: EngineInterface, level: Level, event: string, fields: Record<string, unknown> = {}, options: LogOptions = {}): Promise<number> {
+  let seq = 0
   try {
     const set = levelOf(await $.env.get('TICK_IT_LOG'))
-    if (LEVELS.indexOf(level) > LEVELS.indexOf(set)) return
-    const file = (await $.env.get('TICK_IT_LOG_FILE')) || `${(await $.env.get('TMPDIR')) || '/tmp'}/${DEFAULT_FILE}`
-    // The engine writes whole files: the file's last lines are kept, and this one added.
-    const before = (await $.fs.exists(file)) ? (await $.fs.read(file)).split('\n').filter(l => l !== '') : []
-    await $.fs.write(file, `${[...before, lineOf(await $.clock.now(), level, event, fields)].slice(-KEEP_LINES).join('\n')}\n`)
+    const at = await $.clock.now()
+    if (options.detail !== true || set === 'debug') seq = await audit($, at, level, event, fields, options.cause).catch(() => 0)
+    const file = await $.env.get('TICK_IT_LOG_FILE')
+    if (file && LEVELS.indexOf(level) <= LEVELS.indexOf(set)) {
+      // The engine writes whole files: the file's last lines are kept, and this one added.
+      const before = (await $.fs.exists(file)) ? (await $.fs.read(file)).split('\n').filter(l => l !== '') : []
+      await $.fs.write(file, `${[...before, lineOf(at, level, event, fields)].slice(-KEEP_LINES).join('\n')}\n`)
+    }
   } catch {
     // Nothing to tell: the log is how the mod tells.
   }
+  return seq
 }
