@@ -23,7 +23,7 @@ test('the ticking prompt logs kind ticking and a fix round logs kind fix-round, 
   expect(JSON.stringify([...seen.audit.files.values()])).not.toContain('not ticked')
 })
 
-test('r in the pane logs kind pane-r why person, and a breakdown offer logs kind breakdown', async ($, on) => {
+test('a breakdown offer logs kind breakdown', async ($, on) => {
   home(on)
   const net: Net = {}
   const seen = engine(on, { lines: 10 }, true, PRINCIPAL, net)
@@ -34,8 +34,20 @@ test('r in the pane logs kind pane-r why person, and a breakdown offer logs kind
   await $.turn.complete(finishTurn('agent-1', 'BLOCKING: still wrong'))
   await $.turn.complete(finishTurn(undefined, 'Tried to fix it.'))
   expect(kinds(seen)).toContainEqual({ kind: 'breakdown', why: 'bounded' })
+})
+
+test('r in the pane logs kind pane-r why person', async ($, on) => {
+  home(on)
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL)
+  await start($)
+  await $.prompt.submit(typed(STARTED.replace('TCK-151', 'TCK-143')))
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: still wrong'))
   const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
-  await $.turn.complete(finishTurn(undefined, 'Offered the breakdown.'))
+  await ui.press({ key: 'stop-stewarding' })
+  await $.turn.complete(finishTurn(undefined, 'Fixed it.'))
+  await ui.press({ key: 'review-again' })
+  expect(kinds(seen)).toContainEqual({ kind: 'pane-r', why: 'person' })
   await ui.unmount()
 })
 
