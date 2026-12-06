@@ -196,3 +196,22 @@ for (const [name, skills, change, event] of [
     expect(all(seen).find(e => e.seq === found?.cause)?.event).toBe(event)
   })
 }
+
+// The changes the tables above do not reach: a gate that stops the round before it starts (none to stopped), and a person's r on a stopped steward (stopped to fixing).
+const OTHER = 'cd34'.repeat(10)
+
+test('steward-changed: a checkout that is not the pull request head stops the round, naming round-not-started, and r then moves stopped to fixing', async ($, on) => {
+  home(on)
+  const seen = engine(on, { lines: 10, changed: ['hooks/a.ts'] }, true, PRINCIPAL_ONLY, { pullRequests: [{ number: 12, state: 'open', draft: false, ci: 'success', headSha: OTHER }] })
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  const stop = entries(seen, 'steward-changed').find(e => e.why.from === 'none' && e.why.to === 'stopped')
+  expect(stop).toBeDefined()
+  expect(all(seen).find(e => e.seq === stop?.cause)).toMatchObject({ event: 'round-not-started', why: { why: 'head-differs' } })
+  const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+  await ui.press({ key: 'review-again' })
+  const again = entries(seen, 'steward-changed').find(e => e.why.from === 'stopped' && e.why.to === 'fixing')
+  expect(again?.why).toMatchObject({ from: 'stopped', to: 'fixing' })
+  await ui.unmount()
+})
