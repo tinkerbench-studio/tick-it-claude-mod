@@ -215,3 +215,20 @@ test('steward-changed: a checkout that is not the pull request head stops the ro
   expect(again?.why).toMatchObject({ from: 'stopped', to: 'fixing' })
   await ui.unmount()
 })
+
+// The other stops before a round runs: each logs none to stopped, naming the decision that stopped it.
+for (const [name, why, setup] of [
+  ['another session is reviewing the ticket', 'other-session-reviewing', { net: { sessions: [{ id: 's_other12345678', status: 'reviewing', live: true }] } }],
+  ['no reviewer could be started', 'spawn-refused', { refuse: () => 'background tasks are off' }],
+] as const) {
+  test(`steward-changed: ${name} stops the round with round-not-started as its cause`, async ($, on) => {
+    home(on)
+    const seen = engine(on, { lines: 10, ...('refuse' in setup ? { refuse: setup.refuse } : {}) }, true, PRINCIPAL_ONLY, 'net' in setup ? setup.net : undefined)
+    await start($)
+    await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+    await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+    const stop = entries(seen, 'steward-changed').find(e => e.why.from === 'none' && e.why.to === 'stopped')
+    expect(stop).toBeDefined()
+    expect(all(seen).find(e => e.seq === stop?.cause)).toMatchObject({ event: 'round-not-started', why: { why } })
+  })
+}
