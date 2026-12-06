@@ -130,7 +130,7 @@ export const MAX_FINDINGS = 200
 // ---- Tick-it, the server -----------------------------------------------------
 
 /** This mod's version, sent with get_mod_config (the server requires it). Kept equal to `version` in .claude-plugin/plugin.json: checks/contract-fixtures.test.mjs fails when they differ. */
-export const MOD_VERSION = '0.50.45'
+export const MOD_VERSION = '0.50.46-pre.5'
 
 /** Store key a test sets to run the hook as another release (tests/prerelease-version.test.tsx); nothing in the mod writes it, so a real session sends MOD_VERSION. */
 export const MOD_VERSION_TEST_KEY = 'mod-version-for-test'
