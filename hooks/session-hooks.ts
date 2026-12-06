@@ -7,7 +7,7 @@ import { refreshBoard, showStatus } from './board'
 import { reportsForItself, instructionsOf, take, resume, report, stopWatching, watchApproval } from './work'
 import { reportAgents, flush } from './outbox'
 import { failRuns } from './reviews'
-import { log } from './log'
+import { log, takeTurn } from './log'
 import { typedPrompt } from './backstops'
 import { restoreResume, resumedUntaken } from './resume'
 
@@ -137,6 +137,8 @@ export const registerSession: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     // A prompt starts a turn; an approval answer kept while none was running goes with it, once, and the session is working again.
     if (e.command === undefined) {
+      // What a command, the pane or a poll noted since the last turn end belongs to no turn: this turn's end starts from nothing (TCK-112).
+      await takeTurn($)
       await update($, turnRunning, () => true)
       await update($, wrote, () => false)
       // A prompt the mod did not submit is a person's: the plugin-prompt loop count starts again, and prompts may follow (TCK-98).

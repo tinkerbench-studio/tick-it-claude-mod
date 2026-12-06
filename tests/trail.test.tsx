@@ -11,8 +11,10 @@ const home = (on: On) => on('env.get', (_$, e) => ({ value: e.name === 'HOME' ? 
 const setup = async ($: Parameters<Parameters<typeof test>[1]>[0], on: On, files: Record<string, string[]> = {}) => {
   const seen = engine(on, { lines: 0 })
   home(on)
-  for (const [name, lines] of Object.entries(files)) seen.audit.write(`${DIR}/${name}.jsonl`, `${lines.join('\n')}\n`)
   await start($)
+  // Starting reads Tick-it, and each call is an entry (TCK-112): the files a test reads are the ones it seeds after.
+  seen.audit.files.clear()
+  for (const [name, lines] of Object.entries(files)) seen.audit.write(`${DIR}/${name}.jsonl`, `${lines.join('\n')}\n`)
   const log = async (args = '') => (await $.command.run({ ...RUN, command: 'tick-it', args: `log ${args}`.trim() })).text
   return { seen, log }
 }

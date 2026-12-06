@@ -397,7 +397,7 @@ export async function fixCi($: EngineInterface): Promise<string> {
   if (pr === null) return `tick-it: ${t.id} has no pull request to fix.`
   if (pr.ci !== 'failure') return `tick-it: CI is not failing on #${pr.number}, so there is nothing to fix.`
   const text = [`tick-it: CI is failing on pull request #${pr.number} for ${t.id}.`, `Read the failing checks with gh (gh pr checks ${pr.number}, then gh run view <run> --log-failed) and fix them.`, `Stay within the ticket's size budget of ${await budgetOf($, t.size)} changed lines, then push to the pull request's branch.`].join(' ')
-  const sent = await submitPrompt($, text, { person: true }).then(
+  const sent = await submitPrompt($, text, { kind: 'pane-f', person: true }).then(
     () => undefined,
     (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 150),
   )
