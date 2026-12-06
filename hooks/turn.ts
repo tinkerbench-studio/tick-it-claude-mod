@@ -7,7 +7,7 @@ import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, f
 import { gaveVerdict, withoutStopMarks, costOf, openVerdictLines, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn } from './reviews'
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
-import { log } from './log'
+import { log, noteTurn, takeTurn } from './log'
 import { addSpend } from './backstops'
 import { saveResume } from './resume'
 
@@ -162,7 +162,8 @@ export const registerTurn: Register = on => {
         if (!onlyRead) {
           // A stopped session still polls: Tick-it's answer to a stopped report is how a resume reaches it.
           if (halted) await report($, 'stopped', firstLine(e.answer), true)
-          else if (!quiet) {
+          else if (quiet) await noteTurn($, { report: 'skipped', reportWhy: 'no-progress' })
+          else {
             await report($, ended ? 'done' : 'working', firstLine(e.answer), ended)
             if (!ended) await update($, workingMark, () => ({ head: headNow, lines: linesNow }))
           }
@@ -198,7 +199,7 @@ export const registerTurn: Register = on => {
         // The offer is a turn of its own: fixing stays true while it runs, as for the stop button, so r then waits for its end rather than queueing a turn of nothing to fix.
         await setSteward($, { ...withoutStopMarks(fixingNow), phase: 'stopped', note, fixing: true })
         // Bounded, so the gap never holds the offer; only a backstop's stop does, and the suggestion then stays queued (TCK-99).
-        const offered = await submitPrompt($, suggested.join('\n\n'), { allowStopped: true, bounded: true })
+        const offered = await submitPrompt($, suggested.join('\n\n'), { kind: 'breakdown', allowStopped: true, bounded: true })
         if (offered !== 'held' && offered !== 'waits') await update($, pendingInstructions, pending => pending.filter(i => !i.startsWith(BREAKDOWN_SUGGESTION)))
       } else if (fixingNow?.phase === 'fixing') {
         const t = (await read($, tickets)).find(one => one.id === fixingNow.ticket)
@@ -241,7 +242,7 @@ export const registerTurn: Register = on => {
         }
         if ((await read($, promptLoop)).stopped) return done
         if (pending.length > 0 || checked.next !== undefined) {
-          const sent = await submitPrompt($, [...pending, ...(checked.next === undefined ? [] : [checked.next])].join('\n\n'))
+          const sent = await submitPrompt($, [...pending, ...(checked.next === undefined ? [] : [checked.next])].join('\n\n'), { kind: 'turn-end' })
           // Held (stopped): the instructions wait. Repeated: they were handed over for this head already.
           if ((sent === 'sent' || sent === 'repeated') && pending.length > 0) await update($, pendingInstructions, () => [])
           // Waiting out the gap: Tick-it's next is kept with the instructions for the next turn end.
@@ -329,6 +330,10 @@ export const registerTurn: Register = on => {
     } finally {
       // The turn is over only once its end has been handled, so a report made there still counts as inside it.
       if (e.agentId === undefined) {
+        // What this turn end decided, caused by the Tick-it answer it last acted on (TCK-112).
+        const facts = await takeTurn($)
+        const session = await read($, startedSession)
+        await log($, 'info', 'turn-ended', { ticket: session?.ticket, report: facts.report ?? 'none', reportWhy: facts.reportWhy ?? (facts.report === undefined ? (session === null ? 'no-session' : 'not-reported') : 'none'), status: facts.status ?? 'none', prompt: facts.prompt ?? 'none', promptResult: facts.promptResult ?? 'none' }, { auditOnly: true, ...(facts.answer === undefined ? {} : { cause: facts.answer }) })
         await update($, turnRunning, () => false)
         // A turn end that ended in another branch (a review round, a fix, a merge-only end) is not a plugin prompt's idle turn: the count starts again.
         if (!counted) await update($, promptLoop, v => ({ ...v, count: 0 }))

@@ -71,6 +71,14 @@ test('the file is under the lower-cased owner__name and the Claude Code session 
   expect(audit.entries(`${dir}/acme__web-app/session-a.jsonl`).map(e => e.event)).toEqual(['one'])
 })
 
+test('Tick-it calls made together are each logged once, each with its own seq', async (_$, _on) => {
+  const { $, audit } = fakeEngine()
+  await Promise.all(['a', 'b', 'c', 'd', 'e'].map(name => log($, 'info', `call-${name}`)))
+  const all = audit.entries(FILE)
+  expect(all.map(e => e.event).sort()).toEqual(['call-a', 'call-b', 'call-c', 'call-d', 'call-e'])
+  expect(all.map(e => e.seq).sort()).toEqual([1, 2, 3, 4, 5])
+})
+
 test('a session file keeps its newest 2,000 entries: the 2,001st drops the first', async (_$, _on) => {
   const { $, audit } = fakeEngine()
   for (let i = 1; i <= KEEP_ENTRIES + 1; i++) await log($, 'info', `e${i}`)
@@ -144,8 +152,8 @@ test('with TICK_IT_LOG_FILE set the plain-text line is also written there, as to
 test('a write that fails never throws and never stops the hook', async ($, on) => {
   const seen = engine(on, { lines: 10 }, true, SKILLS)
   settings(on, { TICK_IT_LOG_FILE: '/var/log/tick-it.log' })
-  await start($)
   seen.failWrites = true
+  await start($)
   await $.prompt.submit(typed(STARTED))
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
   expect(seen.spawned.length).toBeGreaterThan(0)
