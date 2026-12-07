@@ -4,7 +4,7 @@ import type { ReviewRun, ReviewUsage, WorkRun } from '../types'
 import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS } from './state'
 import { findCurrent, refreshPullRequest, statusOnTickit, showStatus } from './board'
 import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish } from './work'
-import { gaveVerdict, withoutStopMarks, costOf, openVerdictLines, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn } from './reviews'
+import { gaveVerdict, optionalOnly, correction, failure, withoutStopMarks, costOf, openVerdictLines, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn } from './reviews'
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
 import { log, noteTurn, takeTurn } from './log'
@@ -275,6 +275,8 @@ export const registerTurn: Register = on => {
     // Why a run with no verdict was not run again: the log names it, as the run's end otherwise leaves no trace of the skipped retry.
     let notRetried: Record<string, unknown> | undefined
     if (status === 'failed') {
+      const why = failure(e.answer, e.reason)
+      await log($, 'info', 'run-failed', { ticket: run.ticket, round: run.round, skill: run.skill, ...why.fields, retry: run.retry === true }, { quoted: { answerEnd: why.tail } })
       const before = await read($, steward)
       if (run.retry === true) notRetried = { why: 'already-run-again' }
       else if (run.prompt === undefined) notRetried = { why: 'no-saved-prompt' }
@@ -282,7 +284,7 @@ export const registerTurn: Register = on => {
       else {
         const started = await $.clock.now()
         const description = run.description ?? `tick-it review: ${run.skill} on ${run.ticket}, round ${run.round}`
-        const spawned = await $.agent.spawn({ prompt: run.prompt, description, subagentType: 'general-purpose', model: run.model }).catch(error => ({ deny: error instanceof Error ? error.message : String(error) }) as { deny?: string; agentId?: string; model?: string })
+        const spawned = await $.agent.spawn({ prompt: optionalOnly(e.answer, e.reason, found.blocking.length + held.length) ? correction(run.prompt) : run.prompt, description, subagentType: 'general-purpose', model: run.model }).catch(error => ({ deny: error instanceof Error ? error.message : String(error) }) as { deny?: string; agentId?: string; model?: string })
         const agentId = spawned.deny === undefined ? (spawned.agentId ?? (await $.agent.list()).find(a => a.description === description && a.id !== run.agentId)?.id) : undefined
         if (agentId !== undefined) {
           retry = { ...run, description, agentId, model: spawned.model ?? run.model, startedAt: started, status: 'running', retry: true, blocking: undefined, optional: undefined, findings: undefined, items: undefined, verdicts: undefined, usage: undefined, costUsd: undefined, durationMs: undefined }
