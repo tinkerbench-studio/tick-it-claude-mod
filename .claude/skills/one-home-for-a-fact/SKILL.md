@@ -1,0 +1,35 @@
+---
+name: one-home-for-a-fact
+description: The mod's additions to the shared one-home-for-a-fact skill, which gives a fact one home and makes every other statement of it a pointer, a held copy or a registered kept copy. Adds where a /tick-it command, a key of .tick-it/config.json, a skill, the plugin version, a hook and the pinned ways-of-working release have their home, what holds their copies, the copies still written by hand, and the register file. Use together with ways-of-working:one-home-for-a-fact when a change adds a sentence, list or table that restates one of those facts.
+---
+
+This is the mod's overlay on the shared skill `ways-of-working:one-home-for-a-fact` (`CLAUDE.md` says the repository uses the plugin). Follow that skill first: its order for choosing a home, its three kinds of other statement (a pointer, a held copy, a kept copy) and its rule that converting a copy already there is its own change. This file adds only what is particular to this repository.
+
+## The homes
+
+| Fact                                                  | Its home                                                                                                                                                | What holds the copies                                                                                                                                                                                                                                                                   |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A `/tick-it` command and what it does                 | The `command.run` handler in `hooks/command.ts`                                                                                                         | Nothing holds the list of commands or what each does. `tests/command.test.tsx` runs the commands and does not read the README                                                                                                                                                           |
+| A key of `.tick-it/config.json`                       | The code that reads it: `design.uiPaths` in `parseConfig` of `scripts/ui-evidence-check.mjs`, `design.requiredPictures` in `scripts/required-pictures.mjs` | `checks/screenshots.test.mjs` holds the reading of `design.uiPaths`, `checks/required-pictures.test.mjs` that of `design.requiredPictures`, and `checks/plugin-version.test.mjs` that `mergeChecks` is empty. The README's wording of each key is held by nothing                         |
+| A skill and its description                           | The front matter of `skills/<name>/SKILL.md`                                                                                                            | `checks/skills.test.mjs` holds phrases of the skills and of the README that describes them, not a description. A description repeated in the README is held by nothing                                                                                                                  |
+| The plugin's version                                  | `version` in `.claude-plugin/plugin.json`                                                                                                               | `checks/contract-fixtures.test.mjs` holds `MOD_VERSION` in `hooks/state.ts` and `modVersion` in `tests/contract-fixtures.json` to it; `checks/plugin-version.test.mjs` holds the patterns of `.github/workflows/release.yml` that write those copies; `.claude/skills/version-raise/SKILL.md` says who raises it |
+| A hook and what it guards                             | The `on(...)` call in `hooks/*.ts`, with `hooks/hooks.json` naming the module                                                                           | The test of that hook in `tests/` (`tests/guards.test.tsx`, `tests/backstops.test.tsx`, `tests/tool-hooks.size-guard.test.tsx`); `checks/submit-gate.test.mjs` holds that the one gate submits the mod's prompts. What the README says a hook guards is held by nothing                  |
+| The ways-of-working release this repository takes     | The `ref` in `.claude/settings.json`                                                                                                                    | `checks/one-home-for-a-fact.test.mjs` holds that it is a release tag and that `CLAUDE.md` states no release                                                                                                                                                                             |
+
+`tests/copies-check.test.tsx` is not a hold on any copy here: it tests how the mod runs a repository's `copies:check` script (`hooks/copies-check.ts`), and this repository has no such script.
+
+A fact that is not in this table gets its row in the change that first needs one.
+
+## Copies still written by hand
+
+These were here before the rule and are converted one at a time, each in its own change:
+
+- The README's description of each `/tick-it` command and of the stewarding steps.
+- The README's description of each key of `.tick-it/config.json` the mod reads, and of the `get_mod_config` fields.
+- The README's description of each skill, and the numbers it gives for a hook's limits (`hooks/limits.ts`).
+
+A change that touches one of them brings it up to date and does not convert it.
+
+## The register of kept copies
+
+The register is `.claude/skills/one-home-for-a-fact/kept-copies.md`. It does not exist yet: the first change that writes a kept copy makes it, with the columns the shared skill names.
