@@ -4,6 +4,7 @@ import type { TicketSize } from '../types'
 import { SIZES, REQUEST_REVIEW_TOOL } from './state'
 import { areaNudge, touchedAreas } from './security-areas'
 import { ruleFor } from './rules'
+import { log } from './log'
 import { repositoryHere, freshBriefOf, sameRepository } from './tickit'
 import { budgetOf, changedLines, nextSize, findCurrent, save, showStatus } from './board'
 import { heardSessionStopped, measureDiff, refreshDiff, take, finishedByClaude, editEffect, applyEdit, editCount, report } from './work'
@@ -71,7 +72,10 @@ export const registerTools: Register = on => {
     const now = await measureDiff($)
     const budget = await budgetOf($, t.size)
     // An edit that does not make the diff larger is never refused: the session must be able to edit its way back under the budget.
-    if (estimate > 0 && now + estimate > budget) {
+    const over = estimate > 0 && now + estimate > budget
+    // TCK-111: the size guard's decision with its inputs.
+    await log($, 'debug', 'size-guard', { ticket: t.id, rule: 'size-budget', decision: over ? 'denied' : 'allowed', linesAdded: estimate, diff: now + estimate, budget, size: t.size })
+    if (over) {
       return {
         deny:
           `tick-it: refused. This change takes the diff to about ${now + estimate} lines, ` +
