@@ -277,7 +277,7 @@ export const registerTurn: Register = on => {
     let notRetried: Record<string, unknown> | undefined
     if (status === 'failed') {
       const why = failure(e.answer, e.reason)
-      await log($, 'info', 'run-failed', { ticket: run.ticket, round: run.round, skill: run.skill, ...why.fields, retry: run.retry === true }, { quoted: { answerEnd: why.tail } })
+      await log($, 'info', 'run-failed', { ticket: run.ticket, round: run.round, skill: run.skill, ...why.fields, retry: run.retry === true }, { auditOnly: true, quoted: { answerEnd: why.tail } })
       const before = await read($, steward)
       if (run.retry === true) notRetried = { why: 'already-run-again' }
       else if (run.prompt === undefined) notRetried = { why: 'no-saved-prompt' }

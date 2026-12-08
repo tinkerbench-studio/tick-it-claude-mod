@@ -49,7 +49,7 @@ export type LogOptions = { cause?: number; detail?: boolean; auditOnly?: boolean
 export const QUOTE_LIMIT = 300
 export const quote = (text: string): string =>
   text
-    .replace(/[\p{Cc}\s]+/gu, ' ')
+    .replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ')
     .trim()
     .split(' ')
     .map(word => (TOKEN_ANYWHERE.test(word) ? '<omitted>' : word))
