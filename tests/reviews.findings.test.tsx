@@ -125,3 +125,18 @@ test('a BLOCKING or OPTIONAL line that only says nothing is wrong is no finding'
   expect(readFindings('BLOCKING: none of the tests cover X').blocking).toEqual(['BLOCKING: none of the tests cover X'])
   expect(readFindings('BLOCKING: none.\nBLOCKING: src/a.ts:3 bug\nOPTIONAL: none').blocking).toEqual(['BLOCKING: src/a.ts:3 bug'])
 })
+
+const NOTHING = [
+  'BLOCKING: none', 'BLOCKING: None.', 'BLOCKING: **N/A**', 'BLOCKING: none found.', 'BLOCKING: none new.',
+  'BLOCKING: none from acceptance', 'BLOCKING: none from the UX review.', '- BLOCKING: Nothing blocking.', 'BLOCKING: No issues found.',
+]
+const REAL = [
+  'BLOCKING: None of the refusal tests assert the reason (tests/x.test.ts:12)',
+  'BLOCKING: None of the refusal tests assert the reason the refusal gives',
+  'BLOCKING: No test covers hooks/reviews.ts:186',
+]
+
+test('a BLOCKING line that only says nothing was found is no finding, and a real finding that starts with a nil word is kept', () => {
+  for (const line of NOTHING) expect(readFindings(line).blocking, line).toEqual([])
+  for (const line of REAL) expect(readFindings(line).blocking, line).toHaveLength(1)
+})

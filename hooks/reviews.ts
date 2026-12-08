@@ -182,9 +182,14 @@ const plain = (line: string): string => {
   return rest.replace(/^[*_`]*(BLOCKING|OPTIONAL|FINDING|VERDICT)[*_`]*:[*_`]*\s*/i, '$1: ')
 }
 
-/** A line whose whole body, with punctuation and markdown stripped, is a nil word ("BLOCKING: none.", "OPTIONAL: **N/A**") says nothing is wrong: it is no finding. */
-const NIL = /^(none|n\/a|nothing|no issues|no blocking findings|not applicable)$/i
-const saysNothing = (line: string): boolean => NIL.test(line.replace(/^(BLOCKING|OPTIONAL):/i, '').replace(/[^\p{L}\p{N}/\s]/gu, '').replace(/\s+/g, ' ').trim())
+/** A line whose body, with punctuation and markdown stripped, starts with a nil word or phrase, has at most six words and names no file ("BLOCKING: none.", "OPTIONAL: **N/A**", "BLOCKING: none found.", "BLOCKING: none from the UX review.") says nothing is wrong: it is no finding. "BLOCKING: None of the tests assert X (tests/x.test.ts:12)" names a file and is one. */
+const NIL = /^(none|n\/a|nothing|no issues|no blocking findings|not applicable)(\s|$)/i
+const NAMES_FILE = /\w\.\w|:\d/
+const saysNothing = (line: string): boolean => {
+  const body = line.replace(/^(BLOCKING|OPTIONAL):/i, '')
+  const words = body.replace(/[^\p{L}\p{N}/\s]/gu, '').replace(/\s+/g, ' ').trim()
+  return NIL.test(words) && words.split(' ').length <= 6 && !NAMES_FILE.test(body)
+}
 
 /** The BLOCKING and OPTIONAL lines of a reviewer's report, leaving out a line that says nothing is wrong. */
 export const readFindings = (answer: string) => {
