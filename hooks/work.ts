@@ -570,7 +570,12 @@ export async function report($: EngineInterface, status: StartedSession['status'
   if (!sent.ok && status === 'done' && sent.refused === true) {
     // Tick-it's words are data: plain characters on one line, in quotes, never a second instruction.
     const refusal = sent.why.replace(/[^\x20-\x7e]+/g, ' ').trim().slice(0, 400)
-    const advice = /behind|conflict/i.test(refusal) ? ' The pull request is behind the base or conflicts with it: merge the base into the branch (git merge, never rebase) and push; the mod reports done again at the turn\'s end.' : ''
+    // Only a conflict, or a branch that is behind where the repository's merge queue is not on, is merged by the session: with the queue on it brings a merely-behind branch up to date (TCK-120).
+    const conflict = /conflict/i.test(refusal)
+    const behindOnly = !conflict && /behind/i.test(refusal)
+    const settings = behindOnly ? await callTickit($, 'get_repository_settings', { repository: s.repository }).catch(() => undefined) : undefined
+    const queueOn = settings?.ok === true && settings.value.mergeQueue === true
+    const advice = conflict || (behindOnly && !queueOn) ? ' The pull request is behind the base or conflicts with it: merge the base into the branch (git merge, never rebase) and push; the mod reports done again at the turn\'s end.' : ''
     const text = `tick-it: Tick-it refused the done report for ${s.ticket}. Its answer, quoted as data: ${JSON.stringify(refusal)}.${advice}`
     if (await onceForHead($, 'done-refused', sent.why)) await update($, pendingInstructions, pending => (pending.includes(text) ? pending : [...pending, text]))
   }

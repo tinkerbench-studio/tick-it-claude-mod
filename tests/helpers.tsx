@@ -109,6 +109,8 @@ export type Net = {
   config?: unknown[]
   /** The repository's autoMerge setting, as get_repository_settings answers it. */
   autoMerge?: boolean
+  /** The repository's merge queue setting, as get_repository_settings answers it; not said when absent. */
+  mergeQueue?: boolean
   /** What report_session answers as the session's instructions, such as resolving a merge conflict. */
   reportInstructions?: string[]
   /** The next this many report_session calls are refused (Tick-it is down). */
@@ -212,7 +214,7 @@ export const engine = (
         if (net.pullRequests === 'unreachable') return refuse('Tick-it is down')
         return answer({ pullRequests: (net.pullRequests ?? []).map(p => (net.noHeadSha === true ? p : { headSha: 'ab12'.repeat(10), ...p })) })
       }
-      if (e.tool === 'get_repository_settings') return net.instructions === undefined ? answer({ instructions: '', canEdit: true, autoMerge: net.autoMerge, reviewRounds: net.reviewRounds, config: net.config }) : refuseOr(net.instructions)
+      if (e.tool === 'get_repository_settings') return net.instructions === undefined ? answer({ instructions: '', canEdit: true, autoMerge: net.autoMerge, ...(net.mergeQueue === undefined ? {} : { mergeQueue: net.mergeQueue }), reviewRounds: net.reviewRounds, config: net.config }) : refuseOr(net.instructions)
       if (e.tool === 'report_review_agents') return answer({ agents: a.agents })
       if (e.tool === 'report_session' && net.doneRefusal !== undefined && a.status === 'done') return refuse(net.doneRefusal)
       if (refusing) {
@@ -534,8 +536,8 @@ export const paged = (seen: Seen, from = PAGED) => {
 export const PR = { number: 7, state: 'open', draft: false, ci: 'success', behind: false, conflicting: false, queued: false, ciInstructed: false } as const
 
 /** A clean round of both reviewers on TCK-143 whose pull request #12 is as given: what the steward does next. */
-export const cleanRoundWith = async ($: Parameters<Parameters<typeof test>[1]>[0], on: On, pr: Record<string, unknown> | 'unreachable') => {
-  const net: Net = { pullRequests: pr === 'unreachable' ? 'unreachable' : [{ number: 12, state: 'open', draft: false, ci: 'success', ...pr }] }
+export const cleanRoundWith = async ($: Parameters<Parameters<typeof test>[1]>[0], on: On, pr: Record<string, unknown> | 'unreachable', mergeQueue?: boolean) => {
+  const net: Net = { ...(mergeQueue === undefined ? {} : { mergeQueue }), pullRequests: pr === 'unreachable' ? 'unreachable' : [{ number: 12, state: 'open', draft: false, ci: 'success', ...pr }] }
   const seen = engine(on, { lines: 10 }, true, SKILLS, net)
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })

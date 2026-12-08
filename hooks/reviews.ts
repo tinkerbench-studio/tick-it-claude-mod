@@ -989,6 +989,9 @@ export async function heldBackReason($: EngineInterface, id: string): Promise<st
  */
 export const ciUnconfirmed = (pr: PullRequestView | null, here: string | undefined): boolean => pr !== null && pr.state === 'open' && pr.ci === 'failure' && (pr.headSha === undefined || here === undefined || pr.headSha !== here)
 
+/** The branch is behind its base and the work is the session's: a conflict, or behind with the merge queue not known to be on (a queued branch is the queue's; with the queue on it brings a merely-behind branch up to date at its head, TCK-120). */
+export const needsBaseMerge = (pr: PullRequestView): boolean => !pr.queued && (pr.conflicting || (pr.behind === true && pr.queueOn !== true))
+
 /**
  * What a pull request adds to a round's blocking findings, so a round is not clean while it is red or stale. The queue owns the branch of a queued
  * pull request: it is never told to update it, only to resolve a conflict (Tick-it sends that itself). Tick-it's own CI instruction for the
@@ -1007,7 +1010,7 @@ export const pullRequestFindings = (pr: PullRequestView | null, here: string | u
         : `[ci] CI is failing on pull request #${pr.number}: read the failing checks with gh (gh pr checks ${pr.number}, then gh run view <run> --log-failed), fix them within the ticket (that fix goes in the round's one push). Never skip, disable or loosen a test.`,
     )
   }
-  if (!pr.queued && (pr.behind === true || pr.conflicting)) {
+  if (needsBaseMerge(pr)) {
     found.push(`[base] Pull request #${pr.number} ${pr.conflicting ? 'has a merge conflict with' : 'is behind'} its base branch: merge the base into the branch (git merge, never rebase or force-push), resolve any conflict, run the repository's checks (this goes in the round's one push).`)
   }
   return found
@@ -1022,7 +1025,7 @@ async function checkedOut($: EngineInterface): Promise<string | undefined> {
 /** The pull request's own finding in words, for a note a person reads: what fails, not "a blocking finding". */
 const ownFindingWords = (pr: PullRequestView | null, failed: boolean): string => {
   if (failed || pr === null) return 'the pull request could not be read, so its CI and branch are unchecked'
-  const parts = [...(pr.ci === 'failure' ? [`CI is failing on pull request #${pr.number}`] : []), ...(!pr.queued && pr.conflicting ? [`pull request #${pr.number} has a merge conflict with its base`] : !pr.queued && pr.behind === true ? [`pull request #${pr.number} is behind its base`] : [])]
+  const parts = [...(pr.ci === 'failure' ? [`CI is failing on pull request #${pr.number}`] : []), ...(!pr.queued && pr.conflicting ? [`pull request #${pr.number} has a merge conflict with its base`] : needsBaseMerge(pr) ? [`pull request #${pr.number} is behind its base`] : [])]
   return parts.length === 0 ? `pull request #${pr.number} blocks` : parts.join(' and ')
 }
 
@@ -1173,8 +1176,8 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
   const pr = await read($, pullRequest)
   const unconfirmedCi = reviewed.length === 0 && !failed && ciUnconfirmed(pr, here)
   const blocking = reviewed.length > 0 ? reviewed : failed ? ['[pull-request] Tick-it could not read the pull request, so its CI and branch are unchecked: check them with gh (gh pr checks, gh pr view) and fix what fails.'] : pullRequestFindings(pr, here)
-  // No reviewer looked at the fix, so the pull request alone must show it: open, CI passed, and the branch neither behind nor conflicting (a queued one is the queue's to update). CI that has not finished is waited for by a person, never read as clean.
-  const confirmed = pr !== null && pr.state === 'open' && pr.ci === 'success' && !pr.conflicting && (pr.queued || pr.behind === false)
+  // No reviewer looked at the fix, so the pull request alone must show it: open, CI passed, and the branch neither behind nor conflicting (a queued one is the queue's to update, and so is one that is only behind with the merge queue on). CI that has not finished is waited for by a person, never read as clean.
+  const confirmed = pr !== null && pr.state === 'open' && pr.ci === 'success' && !pr.conflicting && (pr.queued || pr.behind === false || (pr.behind === true && pr.queueOn === true))
   const pending = blocking.length === 0 && ((withoutReviewers && !confirmed) || unconfirmedCi)
   const spent = summarise(runs)
   // The stop button may be pressed while this waits on Tick-it or GitHub: stopped stays stopped.
@@ -1315,7 +1318,7 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
   const served = await servedConfig($)
   const afterFix = served !== null && served.ticket === t.id ? served.briefLines.afterFix : undefined
   await submitPrompt($,
-    [`Round ${s.round} review of ${t.id} found ${blocking.length} blocking finding${blocking.length === 1 ? '' : 's'}. ` + (readOnly ? `Fix each one within the ticket, then stop. No reviewer round is left (${beyondLimit ? 'the round limit is passed' : 'the review budget has no room'}), so tick-it reads the pull request again when you finish: it is clean when CI passes and the branch is not behind its base.` : 'Fix each one within the ticket, then stop. tick-it reviews again when you finish.') + ` ${ONE_PUSH}` + (pastLimit && !readOnly ? ` The next review, round ${s.round + 1}, is the last: ${limit} rounds are the limit and it goes past it.` : ''), ...blocking.map(line => `- ${line}`), ...(afterFix === undefined ? [] : [afterFix])].join('\n'),
+    [`Round ${s.round} review of ${t.id} found ${blocking.length} blocking finding${blocking.length === 1 ? '' : 's'}. ` + (readOnly ? `Fix each one within the ticket, then stop. No reviewer round is left (${beyondLimit ? 'the round limit is passed' : 'the review budget has no room'}), so tick-it reads the pull request again when you finish: it is clean when CI passes and the branch is not conflicting or behind its base (a branch that is only behind is left to the merge queue where it is on).` : 'Fix each one within the ticket, then stop. tick-it reviews again when you finish.') + ` ${ONE_PUSH}` + (pastLimit && !readOnly ? ` The next review, round ${s.round + 1}, is the last: ${limit} rounds are the limit and it goes past it.` : ''), ...blocking.map(line => `- ${line}`), ...(afterFix === undefined ? [] : [afterFix])].join('\n'),
     { kind: 'fix-round', bounded: true },
   )
 }
