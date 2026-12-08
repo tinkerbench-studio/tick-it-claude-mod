@@ -89,7 +89,7 @@ const refused = async ($: Parameters<Parameters<typeof test>[1]>[0], on: Paramet
 const ONLY_BEHIND = 'Tick-it refused the done report: the open pull request is behind main. Nothing was written.'
 const CONFLICT = 'Tick-it refused the done report: the open pull request conflicts with main. Nothing was written.'
 
-test('a refused done report for a branch only behind: merge the base with the queue off or not said, not with it on', async ($, on) => {
+test('a refused done report for a branch only behind gives no merge-the-base advice with the queue on', async ($, on) => {
   expect(await refused($, on, ONLY_BEHIND, true)).not.toContain('merge the base')
 })
 test('a refused done report for a branch only behind says to merge the base with the queue off', async ($, on) => {
