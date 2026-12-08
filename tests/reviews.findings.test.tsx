@@ -122,7 +122,7 @@ test('a BLOCKING or OPTIONAL line that only says nothing is wrong is no finding'
     const found = readFindings(`BLOCKING: ${body}\nOPTIONAL: ${body}\n- **BLOCKING:** ${body}`)
     expect(found, body).toEqual({ blocking: [], optional: [] })
   }
-  expect(readFindings('BLOCKING: none of the tests cover X').blocking).toEqual(['BLOCKING: none of the tests cover X'])
+  expect(readFindings('BLOCKING: none of the tests cover the refusal path or its reason').blocking).toEqual(['BLOCKING: none of the tests cover the refusal path or its reason'])
   expect(readFindings('BLOCKING: none.\nBLOCKING: src/a.ts:3 bug\nOPTIONAL: none').blocking).toEqual(['BLOCKING: src/a.ts:3 bug'])
 })
 
