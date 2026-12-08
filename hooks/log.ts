@@ -23,10 +23,12 @@ export const KEEP_SESSIONS = 20
 
 export const levelOf = (value: unknown): Level => LEVELS.find(l => l === (typeof value === 'string' ? value.trim().toLowerCase() : value)) ?? DEFAULT_LEVEL
 
-/** Only ids, states and reasons are logged: a field that is not a short token (a title, comment, path or file's text has spaces or is long) is replaced, never written. */
+/** Only ids, states and reasons are logged (the one exception is `quoted`, the clipped end of a failed reviewer's answer, below): a field that is not a short token (a title, comment, path or file's text has spaces or is long) is replaced, never written. */
 const SAFE = /^[A-Za-z0-9_.:#/,-]{1,100}$/
 /** A value shaped like a credential (a GitHub, API or Slack token, an AWS key id, a JWT) is never written, short token or not. */
 const TOKEN = /^(?:gh[pousr]_|github_pat_|sk-|xox[abprs]-|AKIA|eyJ)/
+/** The same shapes anywhere in free text (`GH_TOKEN=ghp_...`, `https://x:ghp_...@host`): the whole word holding one is replaced. */
+const TOKEN_ANYWHERE = /(?:gh[pousr]_|github_pat_|sk-|xox[abprs]-|AKIA|eyJ)[A-Za-z0-9_-]/
 export const cleanField = (value: unknown): string | number | boolean =>
   typeof value === 'number' || typeof value === 'boolean' ? value : typeof value === 'string' && SAFE.test(value) && !TOKEN.test(value) ? value : '<omitted>'
 
@@ -47,10 +49,10 @@ export type LogOptions = { cause?: number; detail?: boolean; auditOnly?: boolean
 export const QUOTE_LIMIT = 300
 export const quote = (text: string): string =>
   text
-    .replace(/\s+/g, ' ')
+    .replace(/[\p{Cc}\s]+/gu, ' ')
     .trim()
     .split(' ')
-    .map(word => (TOKEN.test(word.replace(/^[^A-Za-z0-9]+/, '')) ? '<omitted>' : word))
+    .map(word => (TOKEN_ANYWHERE.test(word) ? '<omitted>' : word))
     .join(' ')
     .slice(-QUOTE_LIMIT)
 

@@ -84,9 +84,10 @@ test('the answer end in the audit log is clipped and leaves a credential-shaped 
   const seen = engine(on, { lines: 10 }, true, PRINCIPAL)
   on('env.get', (_$, e) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
   await toReview($)
-  await $.turn.complete(finishTurn('agent-1', `${'x '.repeat(400)}\nkey ghp_abcdefghijklmnopqrstuvwxyz0123456789 end`))
+  await $.turn.complete(finishTurn('agent-1', `${'x '.repeat(400)}\nkey ghp_abcdefghijklmnopqrstuvwxyz0123456789 GH_TOKEN=ghp_abc123 end`))
   const why = seen.audit.entries(FILE).find(e => e.event === 'run-failed')?.why as { answerEnd: string }
   expect(why.answerEnd.length).toBeLessThanOrEqual(300)
   expect(why.answerEnd).not.toContain('ghp_')
+  expect(why.answerEnd).not.toContain('abc123')
   expect(why.answerEnd).toContain('<omitted>')
 })
