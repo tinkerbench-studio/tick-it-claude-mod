@@ -155,6 +155,8 @@ export type PullRequestView = {
   conflicting: boolean
   /** It is in the merge queue: the queue owns its branch. */
   queued: boolean
+  /** The repository's merge queue is on (get_repository_settings: mergeQueue), read only for a pull request that is behind, not conflicting and not queued; null when Tick-it did not say (read as off). */
+  queueOn?: boolean | null
   /** Tick-it has already told the ticket's session about CI failing on the current head commit. */
   ciInstructed: boolean
   /** Tick-it carries the review of an earlier commit over to this head, which only merged the base (reviewCarriedOver of list_pull_requests); absent when false or when an older Tick-it does not say. */

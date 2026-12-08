@@ -367,6 +367,11 @@ export async function refreshPullRequest($: EngineInterface, id: string): Promis
   const cis = ['pending', 'success', 'failure']
   const view: PullRequestView | null =
     found === undefined ? null : { number: found.number, state: states.includes(found.state) ? found.state : 'unknown', draft: found.draft === true, ci: cis.includes(found.ci as string) ? found.ci : null, behind: typeof found.behind === 'boolean' ? found.behind : null, conflicting: (found as { mergeState?: string }).mergeState === 'conflicting', queued: (found as { mergeQueue?: unknown }).mergeQueue != null, ciInstructed: found.ciInstructed === true, ...((found as { reviewCarriedOver?: unknown }).reviewCarriedOver === true ? { reviewCarriedOver: true } : {}), url: typeof found.url === 'string' ? found.url : `https://github.com/${repository}/pull/${found.number}`, ...(typeof found.headSha === 'string' && /^[0-9a-f]{40}$/.test(found.headSha) ? { headSha: found.headSha } : {}), ...(typeof found.branch === 'string' && found.branch !== '' ? { branch: found.branch } : {}) }
+  // Whether the repository's queue is on matters only to a pull request that is merely behind (TCK-120); any other answer, or none, leaves it as off.
+  if (view !== null && view.state === 'open' && view.behind === true && !view.conflicting && !view.queued) {
+    const settings = await callTickit($, 'get_repository_settings', { repository }).catch(() => undefined)
+    view.queueOn = settings?.ok === true && typeof settings.value.mergeQueue === 'boolean' ? settings.value.mergeQueue : null
+  }
   await update($, pullRequest, () => view)
   await update($, pullRequestError, () => null)
   // CI turning failing is said once, with the pane opened; it speaks again only after CI has left failing.
