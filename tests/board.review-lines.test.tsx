@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { RUN, SKILLS, engine, finishTurn, start } from './helpers'
+import { ONE_PUSH } from '../hooks/register'
 import type { Net } from './helpers'
 
 const base = {
@@ -35,10 +36,10 @@ test('with neither key served the brief and the fix prompt are what they were: n
   // The size line is followed at once by the line that asks for review, with no line between.
   expect(brief).toMatch(/refusal\.\\nWhen it is built and its checks pass, move TCK-143 to In review/)
   expect(brief).not.toContain('CHECK')
-  expect(fix).toBe('Round 1 review of TCK-143 found 1 blocking finding. Fix each one within the ticket, then stop. tick-it reviews again when you finish.\n- ' + '[principal] BLOCKING: wrong')
+  expect(fix).toBe('Round 1 review of TCK-143 found 1 blocking finding. Fix each one within the ticket, then stop. tick-it reviews again when you finish. ' + ONE_PUSH + '\n- ' + '[principal] BLOCKING: wrong')
 })
 
-const NOTHING = 'Round 1 review of TCK-143 found 1 blocking finding. Fix each one within the ticket, then stop. tick-it reviews again when you finish.\n- [principal] BLOCKING: wrong'
+const NOTHING = 'Round 1 review of TCK-143 found 1 blocking finding. Fix each one within the ticket, then stop. tick-it reviews again when you finish. ' + ONE_PUSH + '\n- [principal] BLOCKING: wrong'
 
 for (const [name, odd] of [['not an array and a list', { beforeReview: 'not an array', afterFix: ['no'] }], ['empty or blank', { beforeReview: ['', '  ', 4], afterFix: '   ' }]] as const) {
   test(`a beforeReview and afterFix that are ${name} leave the brief and the fix prompt as they are`, async ($, on) => {
