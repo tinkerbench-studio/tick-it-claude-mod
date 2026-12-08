@@ -5,7 +5,7 @@ import { RUN, SKILLS, cleanRoundWith, engine, finishTurn, start } from './helper
 import type { Net } from './helpers'
 
 // TCK-121: a round's fixes are one push. The second sentence is tinkerbench-studio/tick-it#TCK-1924's ONE_PUSH_LINE (apps/mcp/src/sessions.ts) word for word.
-const ASKS = ['Fix every finding of the round', 'run the repository\'s checks once', 'Commit a round of review fixes as you make them and push once, after the repository’s checks pass locally; a push that resolves a merge conflict, and one that fixes a failing check, may go on its own.', 'a push is never held back'.replace('a', 'A'), 'never amended or force-pushed']
+const ASKS = ['Fix every finding of the round', 'run the repository\'s checks once', 'Commit a round of review fixes as you make them and push once, after the repository’s checks pass locally; a push that resolves a merge conflict, and one that fixes a failing check, may go on its own.', 'A push is never held back', 'never amended or force-pushed']
 
 const expectOnePush = (prompt: string | undefined) => {
   expect(prompt).toContain(ONE_PUSH)
