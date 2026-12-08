@@ -204,7 +204,7 @@ export const readVerdict = (answer: string): 'clean' | 'changes' | undefined => 
 /** Whether a finished run is a review: its turn ended with an answer that says VERDICT: clean, or that lists a blocking finding (which blocks the round whatever else it says). A failed turn, an answer with no verdict, and VERDICT: changes with no BLOCKING line that could be read reviewed nothing. */
 export const gaveVerdict = (answer: string, reason: string, blocking: number): boolean => reason === 'answer' && (blocking > 0 || readVerdict(answer) === 'clean')
 
-/** An answer that lists only OPTIONAL findings yet ends VERDICT: changes: not a failed review, but a verdict that does not follow from the report. The reviewer is asked once to settle it. */
+/** An answer that lists only OPTIONAL findings yet ends VERDICT: changes: still saved as failed (never clean): its verdict does not follow from the report. The reviewer is asked once to settle it. */
 export const optionalOnly = (answer: string, reason: string, blocking: number): boolean => reason === 'answer' && blocking === 0 && readVerdict(answer) === 'changes' && readFindings(answer).optional.length > 0
 
 /** The correction the reviewer is re-asked with: the original prompt, then why its answer did not settle. */
