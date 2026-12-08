@@ -7,11 +7,13 @@ import { ruleFor } from './rules'
 import { log } from './log'
 import { repositoryHere, freshBriefOf, sameRepository } from './tickit'
 import { budgetOf, changedLines, nextSize, findCurrent, save, showStatus } from './board'
+import { setSteward } from './reviews'
 import { heardSessionStopped, measureDiff, refreshDiff, take, finishedByClaude, editEffect, applyEdit, editCount, report } from './work'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
 const current = atom({ plugin: 'tick-it', key: 'current' } as const, null)
+const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
 const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null)
 
 /** The security areas Claude has been pointed at for the ticket being worked on: each is named once. */
@@ -128,6 +130,18 @@ export const registerTools: Register = on => {
     } catch {
       // An answer that is not JSON says nothing of the session.
     }
+    return ran
+  })
+
+  // Claude's own set_needs_human decide-finding during a fix round (the recommendation to accept a repeated finding, TCK-119) is the stop: Tick-it has the need, the steward stops and asks no further round.
+  on('tool.call', { tool: /tick-?it.*__set_needs_human$/i }, async ($, e, next) => {
+    const input = e as { key?: unknown; repository?: unknown; kind?: unknown }
+    const ran = await next(e)
+    if (!('result' in ran) || ran.isError === true || input.kind !== 'decide-finding' || typeof input.key !== 'string' || !sameRepository(input.repository, await repositoryHere($))) return ran
+    const s = await read($, steward)
+    if (s === null || s.phase !== 'fixing' || s.ticket !== input.key.toUpperCase()) return ran
+    await log($, 'debug', 'round-settled', { ticket: s.ticket, round: s.round, outcome: 'stopped-recommend-accepted' })
+    await setSteward($, { ...s, phase: 'stopped', stoppedBy: 'mod', note: `Claude recommends accepting a finding after round ${s.round}; no further round until a person decides.` })
     return ran
   })
 
