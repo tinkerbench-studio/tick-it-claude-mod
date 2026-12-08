@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { RECHECK_LINES, brief } from '../hooks/board'
-import { openRounds } from '../hooks/reviews'
+import { openRounds, repeatedLines } from '../hooks/reviews'
 import { RUN, SKILLS, engine, finishTurn, start } from './helpers'
 import type { Net } from './helpers'
 
@@ -28,17 +28,59 @@ const rounds = async ($: Parameters<typeof start>[0], on: Parameters<typeof engi
   return seen
 }
 
-test('a finding still open after two fix rounds starts no further round and asks a person, naming it', async ($, on) => {
+type Entry = { seq: number; event: string; why: Record<string, unknown> }
+const home = (on: Parameters<typeof engine>[0]) => on('env.get', (_$, e) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
+const entries = (seen: ReturnType<typeof engine>, event: string): Entry[] => seen.audit.paths().flatMap(p => seen.audit.entries(p) as unknown as Entry[]).filter(e => e.event === event)
+const REASON = 'still missing'
+
+test('a finding still open after two fix rounds is fixed again by default: no stop, no need, a fix round naming it with its reason and the two courses', async ($, on) => {
   const seen = await rounds($, on, { findings: [GAP], reviewRounds: { XS: 4, S: 4, M: 4, L: 4 } })
-  // One typed report_session carries the stop and the need; no separate set_needs_human.
-  expect(seen.ticketCalls.filter(c => c.tool === 'set_needs_human' && c.derived !== true)).toEqual([])
-  const stops = seen.ticketCalls.filter(c => c.tool === 'report_session' && c.args.status === 'stopped')
-  expect(stops).toHaveLength(1)
-  expect(stops[0]?.args).toMatchObject({ stop: { code: 'other', round: 3 }, needsHuman: { kind: 'no-clean-round', note: expect.stringContaining('f-7 [principal] api/a.ts no test for expiry') } })
-  expect((stops[0]?.args.needsHuman as { note: string }).note).toContain('still open after 2 fix rounds')
-  // No fix is asked for and no round 4 starts.
-  expect(seen.submitted).toEqual([])
+  expect(seen.ticketCalls.filter(c => c.tool === 'set_needs_human')).toEqual([])
+  expect(seen.ticketCalls.filter(c => c.tool === 'report_session' && c.args.status === 'stopped')).toEqual([])
+  expect(seen.submitted).toHaveLength(1)
+  const prompt = seen.submitted[0] ?? ''
+  expect(prompt).toContain('This finding is still open after 2 fix rounds:')
+  expect(prompt).toContain(`- f-7 [principal] api/a.ts no test for expiry (the reviewer's last reason: ${REASON})`)
+  expect(prompt).toContain('fix it again')
+  expect(prompt).toContain('set_needs_human with kind decide-finding and a note beginning "Recommend accepted:"')
+  // The session goes on to the fix round and then to round 4.
+  await $.turn.complete(finishTurn(undefined, 'Fixed a third time.'))
+  expect(seen.spawned).toHaveLength(8)
+})
+
+test('the audit log records the round as fix-by-default with the finding count', async ($, on) => {
+  home(on)
+  const seen = await rounds($, on, { findings: [GAP], reviewRounds: { XS: 4, S: 4, M: 4, L: 4 } })
+  const settled = entries(seen, 'round-settled')
+  expect(settled.filter(e => e.why.round === 3)).toMatchObject([{ why: { outcome: 'fix-by-default', findings: 1 } }])
+  expect(settled.some(e => e.why.outcome === 'stopped-finding-repeated')).toBe(false)
+})
+
+test('the fix prompt names each of two findings', () => {
+  const lines = repeatedLines([
+    { id: 'f-7', skill: 'principal', file: 'api/a.ts', text: 'no test for expiry', reason: REASON },
+    { skill: 'tests', text: 'no refusal test' },
+  ])
+  const text = lines.join('\n')
+  expect(text).toContain('These 2 findings are still open after 2 fix rounds:')
+  expect(text).toContain(`- f-7 [principal] api/a.ts no test for expiry (the reviewer's last reason: ${REASON})`)
+  expect(text).toContain('- [tests] no refusal test')
+  expect(text).toContain('fix each again')
+  expect(text).toContain('"Recommend accepted:"')
+  expect(repeatedLines([])).toEqual([])
+})
+
+test('Claude calling set_needs_human decide-finding in that fix round stops the steward and no review round starts', async ($, on) => {
+  home(on)
+  const seen = await rounds($, on, { findings: [GAP], reviewRounds: { XS: 4, S: 4, M: 4, L: 4 } })
+  await $.tool.call({ tool: 'mcp__Tick-It__set_needs_human', tool_use_id: 'tu-n', repository: 'acme/web-app', key: 'TCK-143', kind: 'decide-finding', note: 'Recommend accepted: the expiry is covered elsewhere.' } as never)
+  await $.turn.complete(finishTurn(undefined, 'Asked for a decision.'))
+  expect(entries(seen, 'steward-changed').at(-1)).toMatchObject({ why: { from: 'fixing', to: 'stopped', fromRound: 3, toRound: 3 } })
   expect(seen.spawned).toHaveLength(6)
+  // One typed stop carries Claude's own note as the need, so Tick-it's decide-finding need is kept as asked.
+  const stops = seen.ticketCalls.filter(c => c.tool === 'report_session' && c.args.status === 'stopped' && c.args.stop !== undefined)
+  expect(stops).toHaveLength(1)
+  expect(stops[0]?.args).toMatchObject({ stop: { code: 'other', round: 3 }, needsHuman: { kind: 'decide-finding', note: 'Recommend accepted: the expiry is covered elsewhere.' } })
 })
 
 test('a finding a person decided is counted again from the next round: no stop at the third appearance', async ($, on) => {

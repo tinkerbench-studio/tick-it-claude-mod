@@ -258,7 +258,7 @@ export const earlierBlockers = (runs: ReviewRun[], ticket: string, skill: string
   return [...open.values()].map(v => v.f)
 }
 
-/** How many fix rounds a finding may survive: raised, then still open after this many fixes, and it goes to a person (TCK-80). */
+/** How many fix rounds a finding may survive before the fix prompt names it and offers Claude the recommendation to accept it (TCK-80, TCK-119). */
 export const FIX_ROUNDS_PER_FINDING = 2
 
 const findingKey = (skill: string, f: { file?: string; text: string }) => `${skill}\0${f.file ?? ''}\0${f.text.slice(0, MAX_FINDING_TEXT)}`
@@ -285,8 +285,8 @@ export const openRounds = (runs: ReviewRun[], ticket: string, round: number, dec
   return counted
 }
 
-/** The findings the session has now fixed more than FIX_ROUNDS_PER_FINDING times and that are still open, with the id Tick-it gives them when it can say; a finding a person decided since counts from the round the decision was first seen (the steward's decidedFrom, returned updated). */
-export async function stuckFindings($: EngineInterface, s: Steward, runs: ReviewRun[]): Promise<{ stuck: { id?: string; skill: string; file?: string; text: string }[]; decidedFrom: Record<string, number> }> {
+/** The findings the session has now fixed more than FIX_ROUNDS_PER_FINDING times and that are still open (the fix prompt names them, TCK-119), with the id Tick-it gives them when it can say; a finding a person decided since counts from the round the decision was first seen (the steward's decidedFrom, returned updated). */
+export async function stuckFindings($: EngineInterface, s: Steward, runs: ReviewRun[]): Promise<{ stuck: { id?: string; skill: string; file?: string; text: string; reason?: string }[]; decidedFrom: Record<string, number> }> {
   let decidedFrom = s.decidedFrom ?? {}
   const over = (m: ReturnType<typeof openRounds>) => [...m].filter(([, v]) => v.rounds > FIX_ROUNDS_PER_FINDING)
   if (over(openRounds(runs, s.ticket, s.round, decidedFrom)).length === 0) return { stuck: [], decidedFrom }
@@ -301,10 +301,22 @@ export async function stuckFindings($: EngineInterface, s: Steward, runs: Review
   }
   const stuck = over(openRounds(runs, s.ticket, s.round, decidedFrom)).map(([key, v]) => {
     const id = rows.find(r => same(r, key))?.id
-    return { ...(typeof id === 'string' ? { id } : {}), skill: v.skill, ...(v.file === undefined ? {} : { file: v.file }), text: v.text }
+    // The reviewer's last reason: the newest open verdict on this finding.
+    const reason = runs.filter(r => r.ticket === s.ticket && r.round <= s.round && r.skill === v.skill && r.status === 'done').sort((a, b) => b.round - a.round || b.startedAt - a.startedAt).flatMap(r => r.verdicts ?? []).find(x => x.verdict === 'open' && x.text === v.text && x.file === v.file)?.reason
+    return { ...(typeof id === 'string' ? { id } : {}), skill: v.skill, ...(v.file === undefined ? {} : { file: v.file }), text: v.text, ...(reason === undefined ? {} : { reason }) }
   })
   return { stuck, decidedFrom }
 }
+
+/** The fix prompt's lines for findings still open after FIX_ROUNDS_PER_FINDING fix rounds: each with its skill, file and the reviewer's last reason, and the two courses (TCK-119, the rule of tinkerbench-studio/tick-it#TCK-1919). */
+export const repeatedLines = (stuck: { id?: string; skill: string; file?: string; text: string; reason?: string }[]): string[] =>
+  stuck.length === 0
+    ? []
+    : [
+        `${stuck.length === 1 ? 'This finding is' : `These ${stuck.length} findings are`} still open after ${FIX_ROUNDS_PER_FINDING} fix rounds:`,
+        ...stuck.map(f => `- ${f.id === undefined ? '' : `${f.id} `}[${f.skill}] ${f.file === undefined ? '' : `${f.file} `}${f.text}${f.reason === undefined ? '' : ` (the reviewer's last reason: ${f.reason})`}`),
+        `Two courses: fix ${stuck.length === 1 ? 'it' : 'each'} again, or, when you judge ${stuck.length === 1 ? 'it' : 'one'} should not be fixed, call set_needs_human with kind decide-finding and a note beginning "Recommend accepted:" that says why. Only that call stops the round for a person.`,
+      ]
 
 /** The ticket's open required findings Tick-it holds, per skill: raised by any session, so a fresh container sees them. Undefined when Tick-it cannot say. */
 export async function tickitBlockers($: EngineInterface, ticket: string): Promise<Map<string, Earlier[]> | undefined> {
@@ -1260,19 +1272,12 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
     $.ui.toast(why === undefined ? `tick-it: ${t.id} is Done. Round ${s.round} reviews were clean (${spent}).` : waitsForMerge ? `tick-it: round ${s.round} reviews of ${t.id} were clean (${spent}). ${why}` : `tick-it: round ${s.round} reviews of ${t.id} were clean (${spent}), but Tick-it did not take it to Done: ${why}. /tick-it steward ${t.id} to try again.`)
     return
   }
-  // A finding still open after two rounds of fixes is better sent to a person than tried a third time: no further round, and a need naming it (TCK-80).
+  // A finding still open after FIX_ROUNDS_PER_FINDING rounds of fixes is fixed again by default (TCK-119): the fix prompt names it and the one way to a person, a recommendation to accept.
+  let repeated: { id?: string; skill: string; file?: string; text: string; reason?: string }[] = []
   if (reviewed.length > 0 && !withoutReviewers) {
     const { stuck, decidedFrom } = await stuckFindings($, s, (await hereRuns($)).filter(r => r.ticket === t.id))
     if (!(await stillReviewing())) return
-    if (stuck.length > 0) {
-      const first = stuck[0]!
-      const name = `${first.id === undefined ? '' : `${first.id} `}[${first.skill}] ${first.file === undefined ? '' : `${first.file} `}${first.text}`
-      await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'stopped-finding-repeated', findings: stuck.length })
-      const note = `Finding ${name} is still open after ${FIX_ROUNDS_PER_FINDING} fix rounds${stuck.length > 1 ? ` (and ${stuck.length - 1} more)` : ''}: decide it (accepted or fix), no further round.`
-      await stopByMod($, s, 'other', note, note.slice(0, 200), undefined, { decidedFrom })
-      $.ui.toast(`tick-it: ${t.id} has a finding still open after ${FIX_ROUNDS_PER_FINDING} fix rounds, so it asks no further round. Over to you.`)
-      return
-    }
+    repeated = stuck
     if (decidedFrom !== s.decidedFrom) s = { ...s, decidedFrom }
   }
   const limit = await roundLimit($, t.size, t.id)
@@ -1310,7 +1315,7 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
   }
   // The limit is hit with reviewers still blocking: one further round goes past it, and the timeline shows it as one.
   const pastLimit = s.round === limit
-  await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: pastLimit ? 'fix-then-last-round' : 'fix', blocking: blocking.length })
+  await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: repeated.length > 0 ? 'fix-by-default' : pastLimit ? 'fix-then-last-round' : 'fix', blocking: blocking.length, ...(repeated.length > 0 ? { findings: repeated.length } : {}) })
   // The budget has no room for a reviewer round after this fix: the pull request is read again instead, and settles the round.
   const beyondLimit = s.round > limit || s.afterStop === true
   const readOnly = pullRequestOnly && (over !== undefined || beyondLimit)
@@ -1318,7 +1323,7 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
   const served = await servedConfig($)
   const afterFix = served !== null && served.ticket === t.id ? served.briefLines.afterFix : undefined
   await submitPrompt($,
-    [`Round ${s.round} review of ${t.id} found ${blocking.length} blocking finding${blocking.length === 1 ? '' : 's'}. ` + (readOnly ? `Fix each one within the ticket, then stop. No reviewer round is left (${beyondLimit ? 'the round limit is passed' : 'the review budget has no room'}), so tick-it reads the pull request again when you finish: it is clean when CI passes and the branch is not conflicting or behind its base (a branch that is only behind is left to the merge queue where it is on).` : 'Fix each one within the ticket, then stop. tick-it reviews again when you finish.') + ` ${ONE_PUSH}` + (pastLimit && !readOnly ? ` The next review, round ${s.round + 1}, is the last: ${limit} rounds are the limit and it goes past it.` : ''), ...blocking.map(line => `- ${line}`), ...(afterFix === undefined ? [] : [afterFix])].join('\n'),
+    [`Round ${s.round} review of ${t.id} found ${blocking.length} blocking finding${blocking.length === 1 ? '' : 's'}. ` + (readOnly ? `Fix each one within the ticket, then stop. No reviewer round is left (${beyondLimit ? 'the round limit is passed' : 'the review budget has no room'}), so tick-it reads the pull request again when you finish: it is clean when CI passes and the branch is not conflicting or behind its base (a branch that is only behind is left to the merge queue where it is on).` : 'Fix each one within the ticket, then stop. tick-it reviews again when you finish.') + ` ${ONE_PUSH}` + (pastLimit && !readOnly ? ` The next review, round ${s.round + 1}, is the last: ${limit} rounds are the limit and it goes past it.` : ''), ...blocking.map(line => `- ${line}`), ...repeatedLines(repeated), ...(afterFix === undefined ? [] : [afterFix])].join('\n'),
     { kind: 'fix-round', bounded: true },
   )
 }
