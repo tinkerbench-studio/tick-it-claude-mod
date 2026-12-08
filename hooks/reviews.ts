@@ -204,6 +204,19 @@ export const readVerdict = (answer: string): 'clean' | 'changes' | undefined => 
 /** Whether a finished run is a review: its turn ended with an answer that says VERDICT: clean, or that lists a blocking finding (which blocks the round whatever else it says). A failed turn, an answer with no verdict, and VERDICT: changes with no BLOCKING line that could be read reviewed nothing. */
 export const gaveVerdict = (answer: string, reason: string, blocking: number): boolean => reason === 'answer' && (blocking > 0 || readVerdict(answer) === 'clean')
 
+/** An answer that lists only OPTIONAL findings yet ends VERDICT: changes: not a failed review, but a verdict that does not follow from the report. The reviewer is asked once to settle it. */
+export const optionalOnly = (answer: string, reason: string, blocking: number): boolean => reason === 'answer' && blocking === 0 && readVerdict(answer) === 'changes' && readFindings(answer).optional.length > 0
+
+/** The correction the reviewer is re-asked with: the original prompt, then why its answer did not settle. */
+export const correction = (prompt: string): string =>
+  `${prompt}\n\nYour earlier answer listed only OPTIONAL findings and no BLOCKING line, yet ended "VERDICT: changes". "VERDICT: changes" is only for a report that lists a BLOCKING line. Answer again: end with "VERDICT: clean" if nothing is blocking, or list the BLOCKING line (file:line and what is wrong) and end with "VERDICT: changes".`
+
+/** Why a run was marked failed, for the audit log: the turn's end reason, whether a VERDICT line was found and which, and the last lines of the answer. */
+export const failure = (answer: string, reason: string): { fields: Record<string, unknown>; tail: string } => ({
+  fields: { reason, verdict: readVerdict(answer) ?? 'none' },
+  tail: answer.split('\n').filter(l => l.trim() !== '').slice(-3).join(' | '),
+})
+
 /** A BLOCKING or OPTIONAL line as a finding: "BLOCKING: path/file.ts:12 what is wrong" gives its file and line; otherwise it is all text. */
 export const parseFinding = (line: string): { severity: 'blocking' | 'optional'; file?: string; line?: number; text: string } => {
   const severity = /^BLOCKING:/i.test(line) ? 'blocking' : 'optional'
@@ -456,7 +469,7 @@ export const reviewPrompt = (t: Ticket, skill: ReviewSkill, round: number, earli
           '',
         ]),
     'Report each finding on its own line, starting "BLOCKING:" or "OPTIONAL:", then file:line and what is wrong.',
-    'End with "VERDICT: clean" when nothing is blocking, else "VERDICT: changes".',
+    'End with "VERDICT: changes" only when you list a "BLOCKING:" line. When you list only "OPTIONAL:" findings, or none, end with "VERDICT: clean".',
   ].join('\n')
 
 /** The review runs made in this repository (those an older mod stored with none are taken as this one's). */

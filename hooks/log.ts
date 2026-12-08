@@ -41,7 +41,18 @@ const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null
 export type AuditEntry = { at: string; seq: number; level: Level; event: string; ticket?: string | number | boolean; tickitSession?: string | number | boolean; cause?: number; why: Record<string, string | number | boolean> }
 
 /** What a caller may add: `cause`, the seq of the entry that led to this one, and `detail`, an entry written only at TICK_IT_LOG=debug, and `auditOnly`, an entry that gets no TICK_IT_LOG_FILE line. */
-export type LogOptions = { cause?: number; detail?: boolean; auditOnly?: boolean }
+export type LogOptions = { cause?: number; detail?: boolean; auditOnly?: boolean; quoted?: Record<string, string> }
+
+/** Words of a reviewer's answer kept in an audit entry (`quoted`): at most this many characters, control characters flattened, and a word shaped like a credential replaced. */
+export const QUOTE_LIMIT = 300
+export const quote = (text: string): string =>
+  text
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(' ')
+    .map(word => (TOKEN.test(word.replace(/^[^A-Za-z0-9]+/, '')) ? '<omitted>' : word))
+    .join(' ')
+    .slice(-QUOTE_LIMIT)
 
 export const parse = (text: string): AuditEntry[] =>
   text.split('\n').flatMap(line => {
@@ -70,13 +81,13 @@ export async function auditPlace($: EngineInterface): Promise<{ dir: string; fil
 }
 
 /** Appends one entry to the session's audit file, keeping its newest entries and the repository's newest session files. Answers the entry's seq. */
-function audit($: EngineInterface, at: number, level: Level, event: string, fields: Record<string, unknown>, cause: number | undefined): Promise<number> {
-  const turn = writing.then(() => append($, at, level, event, fields, cause))
+function audit($: EngineInterface, at: number, level: Level, event: string, fields: Record<string, unknown>, cause: number | undefined, quoted: Record<string, string> = {}): Promise<number> {
+  const turn = writing.then(() => append($, at, level, event, fields, cause, quoted))
   writing = turn.catch(() => undefined)
   return turn
 }
 
-async function append($: EngineInterface, at: number, level: Level, event: string, fields: Record<string, unknown>, cause: number | undefined): Promise<number> {
+async function append($: EngineInterface, at: number, level: Level, event: string, fields: Record<string, unknown>, cause: number | undefined, quoted: Record<string, string>): Promise<number> {
   const where = await auditPlace($)
   if (where === undefined) return 0
   const { dir, file } = where
@@ -90,7 +101,7 @@ async function append($: EngineInterface, at: number, level: Level, event: strin
     before = { file, text, lines: seen.map(e => JSON.stringify(e)), seq: Math.max(0, ...seen.map(e => e.seq)) }
   }
   const seq = before.seq + 1
-  const why = Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, cleanField(v)]))
+  const why = { ...Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, cleanField(v)])), ...Object.fromEntries(Object.entries(quoted).map(([k, v]) => [k, quote(v)])) }
   const top = ticket ?? held?.ticket
   const entry: AuditEntry = { at: new Date(at).toISOString(), seq, level, event: String(cleanField(event)), ...(top === undefined ? {} : { ticket: cleanField(top) }), ...(held?.id === undefined ? {} : { tickitSession: cleanField(held.id) }), ...(cause === undefined ? {} : { cause }), why }
   if (!existed) await prune($, dir)
@@ -116,7 +127,7 @@ export async function log($: EngineInterface, level: Level, event: string, field
   try {
     const set = levelOf(await $.env.get('TICK_IT_LOG'))
     const at = await $.clock.now()
-    if (options.detail !== true || set === 'debug') seq = await audit($, at, level, event, fields, options.cause).catch(() => 0)
+    if (options.detail !== true || set === 'debug') seq = await audit($, at, level, event, fields, options.cause, options.quoted).catch(() => 0)
     const file = await $.env.get('TICK_IT_LOG_FILE')
     if (file && options.auditOnly !== true && LEVELS.indexOf(level) <= LEVELS.indexOf(set)) {
       // The engine writes whole files: the file's last lines are kept, and this one added.
