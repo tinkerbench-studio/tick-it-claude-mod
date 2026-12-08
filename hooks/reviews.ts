@@ -1272,7 +1272,7 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
     $.ui.toast(why === undefined ? `tick-it: ${t.id} is Done. Round ${s.round} reviews were clean (${spent}).` : waitsForMerge ? `tick-it: round ${s.round} reviews of ${t.id} were clean (${spent}). ${why}` : `tick-it: round ${s.round} reviews of ${t.id} were clean (${spent}), but Tick-it did not take it to Done: ${why}. /tick-it steward ${t.id} to try again.`)
     return
   }
-  // A finding still open after two rounds of fixes is fixed again by default (TCK-119): the fix prompt names it and the one way to a person, a recommendation to accept.
+  // A finding still open after FIX_ROUNDS_PER_FINDING rounds of fixes is fixed again by default (TCK-119): the fix prompt names it and the one way to a person, a recommendation to accept.
   let repeated: { id?: string; skill: string; file?: string; text: string; reason?: string }[] = []
   if (reviewed.length > 0 && !withoutReviewers) {
     const { stuck, decidedFrom } = await stuckFindings($, s, (await hereRuns($)).filter(r => r.ticket === t.id))

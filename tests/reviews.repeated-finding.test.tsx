@@ -77,6 +77,10 @@ test('Claude calling set_needs_human decide-finding in that fix round stops the 
   await $.turn.complete(finishTurn(undefined, 'Asked for a decision.'))
   expect(entries(seen, 'steward-changed').at(-1)).toMatchObject({ why: { from: 'fixing', to: 'stopped', fromRound: 3, toRound: 3 } })
   expect(seen.spawned).toHaveLength(6)
+  // One typed stop carries Claude's own note as the need, so Tick-it's decide-finding need is kept as asked.
+  const stops = seen.ticketCalls.filter(c => c.tool === 'report_session' && c.args.status === 'stopped' && c.args.stop !== undefined)
+  expect(stops).toHaveLength(1)
+  expect(stops[0]?.args).toMatchObject({ stop: { code: 'recommend-accepted', round: 3 }, needsHuman: { kind: 'decide-finding', note: 'Recommend accepted: the expiry is covered elsewhere.' } })
 })
 
 test('a finding a person decided is counted again from the next round: no stop at the third appearance', async ($, on) => {

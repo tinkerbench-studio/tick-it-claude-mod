@@ -361,7 +361,7 @@ export async function refreshDiff($: EngineInterface) {
 export const instructionsOf = (sent: Called): string[] => (sent.ok && Array.isArray(sent.value.instructions) ? sent.value.instructions.filter((i): i is string => typeof i === 'string') : [])
 
 /** Why the mod stopped (the typed stop of report_session) and the need that goes with it, in the same call. */
-export type StopReport = { code: string; skills?: string[]; round?: number; head?: string; need: { kind: 'no-clean-round' | 'session-stopped'; note: string } }
+export type StopReport = { code: string; skills?: string[]; round?: number; head?: string; need: { kind: 'no-clean-round' | 'session-stopped' | 'decide-finding'; note: string } }
 
 async function saveStops($: EngineInterface, list: PendingStop[]) {
   await update($, unsentStops, () => list)
