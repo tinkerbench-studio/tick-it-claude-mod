@@ -269,7 +269,8 @@ export const registerTurn: Register = on => {
     const verdicts = run.earlier === undefined ? [] : readVerdicts(e.answer, run.earlier)
     const held = verdicts.filter(v => v.verdict === 'open')
     // A run is a review only when its turn ended with an answer that gave a verdict; otherwise it reviewed nothing and is failed (it is run again once, see below).
-    const status = gaveVerdict(e.answer, e.reason, found.blocking.length + held.length) ? 'done' : 'failed'
+    const blockingCount = found.blocking.length + held.length
+    const status = gaveVerdict(e.answer, e.reason, blockingCount) ? 'done' : 'failed'
     // A failed run is started again once in the same round. The retry is started before the failed run is saved, and both are saved together, so no moment shows the round without a running reviewer for another reviewer's end to settle on.
     let retry: ReviewRun | undefined
     // Why a run with no verdict was not run again: the log names it, as the run's end otherwise leaves no trace of the skipped retry.
@@ -284,7 +285,7 @@ export const registerTurn: Register = on => {
       else {
         const started = await $.clock.now()
         const description = run.description ?? `tick-it review: ${run.skill} on ${run.ticket}, round ${run.round}`
-        const spawned = await $.agent.spawn({ prompt: optionalOnly(e.answer, e.reason, found.blocking.length + held.length) ? correction(run.prompt) : run.prompt, description, subagentType: 'general-purpose', model: run.model }).catch(error => ({ deny: error instanceof Error ? error.message : String(error) }) as { deny?: string; agentId?: string; model?: string })
+        const spawned = await $.agent.spawn({ prompt: optionalOnly(e.answer, e.reason, blockingCount) ? correction(run.prompt) : run.prompt, description, subagentType: 'general-purpose', model: run.model }).catch(error => ({ deny: error instanceof Error ? error.message : String(error) }) as { deny?: string; agentId?: string; model?: string })
         const agentId = spawned.deny === undefined ? (spawned.agentId ?? (await $.agent.list()).find(a => a.description === description && a.id !== run.agentId)?.id) : undefined
         if (agentId !== undefined) {
           retry = { ...run, description, agentId, model: spawned.model ?? run.model, startedAt: started, status: 'running', retry: true, blocking: undefined, optional: undefined, findings: undefined, items: undefined, verdicts: undefined, usage: undefined, costUsd: undefined, durationMs: undefined }
