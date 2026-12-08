@@ -997,6 +997,9 @@ export const needsBaseMerge = (pr: PullRequestView): boolean => !pr.queued && (p
  * pull request: it is never told to update it, only to resolve a conflict (Tick-it sends that itself). Tick-it's own CI instruction for the
  * current head commit is followed, not repeated with a second fix. History is never rewritten: the base is merged in.
  */
+/** One push for a round of fixes (TCK-121). From "Commit a round" to "on its own." it is tinkerbench-studio/tick-it#TCK-1924's ONE_PUSH_LINE (apps/mcp/src/sessions.ts) word for word, so a session reads one rule. */
+export const ONE_PUSH = 'Fix every finding of the round and run the repository\'s checks once. Commit a round of review fixes as you make them and push once, after the repository’s checks pass locally; a push that resolves a merge conflict, and one that fixes a failing check, may go on its own. A push is never held back to wait for anything (the next round reviews the pushed head), and a commit is never amended or force-pushed.'
+
 export const pullRequestFindings = (pr: PullRequestView | null, here: string | undefined): string[] => {
   if (pr === null || pr.state !== 'open') return []
   const found: string[] = []
@@ -1004,11 +1007,11 @@ export const pullRequestFindings = (pr: PullRequestView | null, here: string | u
     found.push(
       pr.ciInstructed
         ? `[ci] CI is failing on pull request #${pr.number}, and Tick-it has already told this session about this commit: fix it from that instruction (do not start a second fix; the failing checks are in gh pr checks ${pr.number} if it has not reached you yet), push, and it is reviewed again.`
-        : `[ci] CI is failing on pull request #${pr.number}: read the failing checks with gh (gh pr checks ${pr.number}, then gh run view <run> --log-failed), fix them within the ticket and push. Never skip, disable or loosen a test.`,
+        : `[ci] CI is failing on pull request #${pr.number}: read the failing checks with gh (gh pr checks ${pr.number}, then gh run view <run> --log-failed), fix them within the ticket (that fix goes in the round's one push). Never skip, disable or loosen a test.`,
     )
   }
   if (needsBaseMerge(pr)) {
-    found.push(`[base] Pull request #${pr.number} ${pr.conflicting ? 'has a merge conflict with' : 'is behind'} its base branch: merge the base into the branch (git merge, never rebase or force-push), resolve any conflict, run the repository's checks and push.`)
+    found.push(`[base] Pull request #${pr.number} ${pr.conflicting ? 'has a merge conflict with' : 'is behind'} its base branch: merge the base into the branch (git merge, never rebase or force-push), resolve any conflict, run the repository's checks (this goes in the round's one push).`)
   }
   return found
 }
@@ -1315,7 +1318,7 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
   const served = await servedConfig($)
   const afterFix = served !== null && served.ticket === t.id ? served.briefLines.afterFix : undefined
   await submitPrompt($,
-    [`Round ${s.round} review of ${t.id} found ${blocking.length} blocking finding${blocking.length === 1 ? '' : 's'}. ` + (readOnly ? `Fix each one within the ticket, then stop. No reviewer round is left (${beyondLimit ? 'the round limit is passed' : 'the review budget has no room'}), so tick-it reads the pull request again when you finish: it is clean when CI passes and the branch is not conflicting or behind its base (a branch that is only behind is left to the merge queue where it is on).` : 'Fix each one within the ticket, then stop. tick-it reviews again when you finish.') + (pastLimit && !readOnly ? ` The next review, round ${s.round + 1}, is the last: ${limit} rounds are the limit and it goes past it.` : ''), ...blocking.map(line => `- ${line}`), ...(afterFix === undefined ? [] : [afterFix])].join('\n'),
+    [`Round ${s.round} review of ${t.id} found ${blocking.length} blocking finding${blocking.length === 1 ? '' : 's'}. ` + (readOnly ? `Fix each one within the ticket, then stop. No reviewer round is left (${beyondLimit ? 'the round limit is passed' : 'the review budget has no room'}), so tick-it reads the pull request again when you finish: it is clean when CI passes and the branch is not conflicting or behind its base (a branch that is only behind is left to the merge queue where it is on).` : 'Fix each one within the ticket, then stop. tick-it reviews again when you finish.') + ` ${ONE_PUSH}` + (pastLimit && !readOnly ? ` The next review, round ${s.round + 1}, is the last: ${limit} rounds are the limit and it goes past it.` : ''), ...blocking.map(line => `- ${line}`), ...(afterFix === undefined ? [] : [afterFix])].join('\n'),
     { kind: 'fix-round', bounded: true },
   )
 }
