@@ -2,5 +2,24 @@
   "mergeChecks": [],
   "releases": {
     "workflow": "release.yml"
+  },
+  "automations": {
+    "rules": [
+      {
+        "name": "Pin in the marketplace",
+        "on": "release.published",
+        "steps": [
+          {
+            "kind": "workflow",
+            "repository": "tinkerbench-studio/marketplace",
+            "workflow": "pin.yml",
+            "inputs": {
+              "plugin": "tick-it",
+              "ref": "{tag}"
+            }
+          }
+        ]
+      }
+    ]
   }
 }
