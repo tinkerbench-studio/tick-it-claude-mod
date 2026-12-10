@@ -298,3 +298,10 @@ test('each sample review skill says accepted findings are not raised again, not 
     for (const words of ['Accepted findings are not raised again.', 'not as BLOCKING or OPTIONAL and not with a verdict of open', 'A new finding with different text is still raised.']) expect(text).toContain(words, `${sample} lacks "${words}"`)
   }
 })
+
+test('draft-ticket and plan-epic ask owner-only inputs as decisions, make manual work a person’s step and flag a check that undoes a merged ticket', () => {
+  for (const name of ['draft-ticket', 'plan-epic']) {
+    const skill = read(`skills/${name}/SKILL.md`)
+    for (const words of ['only the owner has', 'asked as one of the ticket\'s decisions when the ticket is created', 'Work only a person can do', 'never a plain acceptance check of a build ticket', 'Search the merged tickets', 'name it in the ticket and ask a decision']) expect(skill).toContain(words, `${name} no longer says "${words}"`)
+  }
+})
