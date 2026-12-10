@@ -390,7 +390,7 @@ const MAX_LINES = 20
 const MAX_LINE = 300
 const MAX_NAME = 200
 const clean = (text: string, max: number): string => {
-  const flat = text.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim()
+  const flat = text.replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, ' ').trim()
   return flat.length > max ? `${flat.slice(0, max)}…` : flat
 }
 
