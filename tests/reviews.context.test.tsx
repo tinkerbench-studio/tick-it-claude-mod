@@ -16,7 +16,7 @@ test('the reviewer prompt carries the pull request body, the ticket links and th
   expect(prompt).toContain('The board text says X on purpose.')
   expect(prompt).toContain('follows-up NOK-994: board text')
   expect(prompt).toContain('board.md:4 Board text is too long (decision: accepted)')
-  expect(prompt).toContain('is not raised again, as BLOCKING or OPTIONAL, unless the lines it names changed since it was accepted')
+  expect(prompt).toContain('is not raised again, as BLOCKING or OPTIONAL and not with a "FINDING: <number> open" line, unless the lines it names changed since it was accepted')
 })
 
 test('the prompt still builds with no pull request body, no links and no accepted findings', () => {

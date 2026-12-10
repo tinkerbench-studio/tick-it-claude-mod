@@ -522,7 +522,7 @@ export const contextLines = (c: ReviewContext | undefined): string[] => {
     ...c.links.map(l => `- ${l.reason} ${l.other}${l.note === undefined ? '' : `: ${l.note}`}`),
     gone.includes('ticket') ? "Findings a person accepted: not available from Tick-it just now (not the same as none); read the ticket's findings with get_ticket if you can." : c.accepted.length === 0 ? 'Findings a person accepted: none.' : 'Findings a person accepted (decision: accepted):',
     ...c.accepted.map(f => `- ${f.skill === undefined ? '' : `[${f.skill}] `}${at(f)}${f.text} (decision: ${f.decision}${f.reason === undefined ? '' : `; reason: ${f.reason}`})`),
-    'A finding a person accepted is not raised again, as BLOCKING or OPTIONAL, unless the lines it names changed since it was accepted. A finding the pull request body or a linked ticket already answers falls away.',
+    'A finding a person accepted is not raised again, as BLOCKING or OPTIONAL and not with a "FINDING: <number> open" line, unless the lines it names changed since it was accepted. A finding the pull request body or a linked ticket already answers falls away.',
     '',
   ]
 }
