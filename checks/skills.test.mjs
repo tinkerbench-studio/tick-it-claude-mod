@@ -162,6 +162,11 @@ test('each base fetches the base branch, limits late and wording blocking, repor
   for (const words of ['raises BLOCKING only for a correctness or security defect, with why it was missed', 'fetch the base branch before judging', 'something false about behaviour, a count or a name', '`acceptance` the criteria', '`security` access and input', 'the other\'s contradicting finding is OPTIONAL']) expect(read('README.md')).toContain(words, `README no longer says "${words}"`)
 })
 
+test('the ux-evidence base names every required picture in round 1 and asks for none after a clean round', () => {
+  const base = read('skills/review-agents/bases/ux-evidence/SKILL.md')
+  for (const words of ['lists every story and page that needs a picture', '`design.requiredPictures` in `.tick-it/config.json`', 'Ask for no picture after a clean round unless what the page or story draws changed since that round', 'says what changed']) expect(base).toContain(words, `ux-evidence base no longer says "${words}"`)
+})
+
 test('review-agents and the README explain how a repository’s skill adds its rules to a base', () => {
   const skill = read('skills/review-agents/SKILL.md')
   for (const words of ['`bases/<name>/SKILL.md` beside this file', 'names with `base` in its front matter', 'Read the base first', "Keep the front matter's `name` and `base`", 'come from the base']) expect(skill).toContain(words, `review-agents no longer says "${words}"`)

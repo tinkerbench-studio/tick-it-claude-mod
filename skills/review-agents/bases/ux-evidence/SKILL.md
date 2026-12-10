@@ -26,6 +26,8 @@ Look at the images themselves, not only that they exist.
 
 Rules for every round:
 
+- Name every picture in round 1. Your first picture finding lists every story and page that needs a picture, not one piece at a time: take the list from the repository's required-pictures command where it has one (`design.requiredPictures` in `.tick-it/config.json`), and otherwise from every piece the diff touches.
+- Ask for no picture after a clean round unless what the page or story draws changed since that round. A picture finding raised after a clean round says what changed; without that, it is OPTIONAL.
 - Fetch the base branch (`git fetch origin <base branch>`) before you judge what the diff contains, so the diff is against the branch as it is now and not a stale copy.
 - On lines unchanged since round 1, a later round raises BLOCKING only for a correctness or security defect, and says why it was missed before. Anything else found late is OPTIONAL.
 - Wording is BLOCKING only when it states something false about behaviour, a count or a name. Text the change did not touch is never BLOCKING.
