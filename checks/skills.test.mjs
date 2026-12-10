@@ -165,6 +165,7 @@ test('each base fetches the base branch, limits late and wording blocking, repor
 test('the ux-evidence base names every required picture in round 1 and asks for none after a clean round', () => {
   const base = read('skills/review-agents/bases/ux-evidence/SKILL.md')
   for (const words of ['lists every story and page that needs a picture', '`design.requiredPictures` in `.tick-it/config.json`', 'Ask for no picture after a clean round unless what the page or story draws changed since that round', 'says what changed']) expect(base).toContain(words, `ux-evidence base no longer says "${words}"`)
+  expect(read('README.md')).toContain('no picture is asked for after a clean round unless what the page or story draws changed since', 'README no longer says the ux-evidence base asks for no picture after a clean round')
 })
 
 test('review-agents and the README explain how a repository’s skill adds its rules to a base', () => {
