@@ -103,6 +103,8 @@ export type Net = {
   timeline?: Record<string, unknown>[] | 'unreachable'
   /** What list_sessions answers; absent leaves it unanswered. */
   sessions?: Record<string, unknown>[]
+  /** The links get_ticket answers with; absent leaves them out. */
+  links?: Record<string, unknown>[]
   /** The findings get_ticket answers with when asked for them (include findings); absent answers none. */
   findings?: Record<string, unknown>[]
   /** The config of get_repository_settings (one entry per base branch with its design section); absent when not answered. */
@@ -130,7 +132,7 @@ export type Net = {
   /** Tick-it gives no headSha for a pull request; otherwise one without it is at the checked-out commit. */
   noHeadSha?: boolean
   /** What list_pull_requests answers; 'unreachable' makes it fail. */
-  pullRequests?: 'unreachable' | { number: number; state: string; draft: boolean; ci: string | null; behind?: boolean | null; mergeState?: string; mergeQueue?: unknown; ciInstructed?: boolean; reviewCarriedOver?: boolean; headSha?: string; branch?: string }[]
+  pullRequests?: 'unreachable' | { number: number; state: string; draft: boolean; ci: string | null; behind?: boolean | null; mergeState?: string; mergeQueue?: unknown; ciInstructed?: boolean; reviewCarriedOver?: boolean; headSha?: string; branch?: string; body?: string }[]
   /** What list_milestones answers; no milestones when absent. */
   milestones?: { title: string; dueOn: string | null; epics: { id?: string; title: string; tickets: number; done: number }[]; tickets: number; done: number }[]
   /** list_tickets answers this many tickets a page with a nextCursor (the page's offset); `failAt` refuses the page with that cursor. */
@@ -206,7 +208,7 @@ export const engine = (
         if (seen.failTicketReads === true) return refuse('Tick-it is down')
         if (net.ticketNoResult === true) return { value: { isError: false, content: [{ type: 'text', text: 'Tick-it is busy, try again later. ' + 'x'.repeat(200) }, { type: 'image' }] } }
         const ticket = seen.server.find(t => t.key === a.key)
-        return ticket === undefined ? refuse(`No ticket ${String(a.key)} in acme/web-app.`) : answer({ ticket: { ...ticket, ...(net.acceptanceItems === true ? { acceptanceItems: ticket.acceptance.map((text, i) => ({ id: `c${i}`, text, checked: false, afterDeploy: false })) } : {}), ...(net.reviewSpend === undefined ? {} : { reviewSpend: net.reviewSpend }), ...(net.findings === undefined || !Array.isArray(a.include) || !a.include.includes('findings') ? {} : { findings: net.findings }) } })
+        return ticket === undefined ? refuse(`No ticket ${String(a.key)} in acme/web-app.`) : answer({ ticket: { ...ticket, ...(net.acceptanceItems === true ? { acceptanceItems: ticket.acceptance.map((text, i) => ({ id: `c${i}`, text, checked: false, afterDeploy: false })) } : {}), ...(net.reviewSpend === undefined ? {} : { reviewSpend: net.reviewSpend }), ...(net.links === undefined ? {} : { links: net.links }), ...(net.findings === undefined || !Array.isArray(a.include) || !a.include.includes('findings') ? {} : { findings: net.findings }) } })
       }
       if (e.tool === 'get_ticket_timeline') return net.timeline === undefined || net.timeline === 'unreachable' ? refuse('Tick-it is down') : answer({ timeline: net.timeline })
       if (e.tool === 'list_sessions') return net.sessions === undefined ? refuse('Tick-it is down') : answer({ sessions: net.sessions })
