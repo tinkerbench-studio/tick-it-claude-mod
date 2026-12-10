@@ -168,6 +168,11 @@ test('the ux-evidence base names every required picture in round 1 and asks for 
   expect(read('README.md')).toContain('no picture is asked for after a clean round unless what the page or story draws changed since', 'README no longer says the ux-evidence base asks for no picture after a clean round')
 })
 
+test('the ux-evidence base asks an added page or story for after pictures only, a rewording for its own story, and closes a finding once every possible picture is on the ticket', () => {
+  const base = read('skills/review-agents/bases/ux-evidence/SKILL.md')
+  for (const words of ['A page or story the change adds needs after pictures (and the repository\'s board-beside-story picture where it has one), and no before or side-by-side picture', 'A change that only rewords text in an existing story needs before and after pictures of that story alone', 'A picture finding is closed once every picture that can exist for the change is on the ticket']) expect(base).toContain(words, `ux-evidence base no longer says "${words}"`)
+})
+
 test('review-agents and the README explain how a repository’s skill adds its rules to a base', () => {
   const skill = read('skills/review-agents/SKILL.md')
   for (const words of ['`bases/<name>/SKILL.md` beside this file', 'names with `base` in its front matter', 'Read the base first', "Keep the front matter's `name` and `base`", 'come from the base']) expect(skill).toContain(words, `review-agents no longer says "${words}"`)
