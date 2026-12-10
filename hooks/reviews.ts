@@ -3,7 +3,7 @@ import type { EngineInterface } from 'claude-code'
 import type { OutboxRun, PullRequestView, ReviewRun, ReviewUsage, Steward, Ticket, TicketSize, TickitRound } from '../types'
 import { SIZES, REVIEWS_KEY, SKILLS_DIR, OLD_SKILLS_DIR, BASES_DIR, KEEP_REVIEWS, MAX_FINDING_TEXT, PRICES, WARN_AT } from './state'
 import { callTickit, fetchInstructions, fetchModConfig, hasModLimits, madeHere, repositoryHere, reviewBudgetOf, roundLimit } from './tickit'
-import { setStatus, showStatus, refreshPullRequest, servedConfig, RECHECK_LINES } from './board'
+import { setStatus, showStatus, refreshPullRequest, failingChecksText, servedConfig, RECHECK_LINES } from './board'
 import { report, submitPrompt, changedContent, mergeBaseOfDefault, defaultBase } from './work'
 import type { StopReport } from './work'
 import { queue, flush, plural } from './outbox'
@@ -1081,10 +1081,12 @@ export const pullRequestFindings = (pr: PullRequestView | null, here: string | u
   if (pr === null || pr.state !== 'open') return []
   const found: string[] = []
   if (pr.ci === 'failure' && !ciUnconfirmed(pr, here)) {
+    const checks = failingChecksText(pr)
+    const tail = checks === undefined ? '' : `\n${checks}`
     found.push(
       pr.ciInstructed
-        ? `[ci] CI is failing on pull request #${pr.number}, and Tick-it has already told this session about this commit: fix it from that instruction (do not start a second fix; the failing checks are in gh pr checks ${pr.number} if it has not reached you yet), push, and it is reviewed again.`
-        : `[ci] CI is failing on pull request #${pr.number}: read the failing checks with gh (gh pr checks ${pr.number}, then gh run view <run> --log-failed), fix them within the ticket (that fix goes in the round's one push). Never skip, disable or loosen a test.`,
+        ? `[ci] CI is failing on pull request #${pr.number}, and Tick-it has already told this session about this commit: fix it from that instruction (do not start a second fix; ${checks === undefined ? `the failing checks are in gh pr checks ${pr.number}` : 'the failing checks are named below'} if it has not reached you yet), push, and it is reviewed again.${tail}`
+        : `[ci] CI is failing on pull request #${pr.number}: ${checks === undefined ? `read the failing checks with gh (gh pr checks ${pr.number}, then gh run view <run> --log-failed), fix them` : 'fix the failing checks named below (run gh run view <run> --log-failed only for a check with no failing lines, or when its lines are not enough)'} within the ticket (that fix goes in the round's one push). Never skip, disable or loosen a test.${tail}`,
     )
   }
   if (needsBaseMerge(pr)) {

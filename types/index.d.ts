@@ -167,6 +167,10 @@ export type PullRequestView = {
   headSha?: string
   /** Its head branch (branch of list_pull_requests); absent when Tick-it did not say. */
   branch?: string
+  /** The checks of its latest commit that failed (checks of list_pull_requests, result failure): at most 10, each with at most 20 of its first failing lines, control characters taken out. Absent when Tick-it gave no checks or none failed. */
+  failedChecks?: { name: string; lines: string[] }[]
+  /** How many more checks failed than failedChecks holds; absent when none. */
+  failedMore?: number
 }
 
 export type StewardPhase = 'reviewing' | 'fixing' | 'done' | 'stopped'
