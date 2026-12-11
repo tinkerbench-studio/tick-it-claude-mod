@@ -6,17 +6,23 @@
   "automations": {
     "rules": [
       {
-        "name": "Pin in the marketplace",
+        "name": "Ticket to pin in the marketplace",
         "on": "release.published",
         "steps": [
           {
-            "kind": "workflow",
+            "kind": "ticket",
             "repository": "tinkerbench-studio/marketplace",
-            "workflow": "pin.yml",
-            "inputs": {
-              "plugin": "tick-it",
-              "ref": "{tag}"
-            }
+            "title": "Pin tick-it to {tag}",
+            "description": "The tick-it mod released {tag} ({url}). Move the `tick-it` entry of `.claude-plugin/marketplace.json` to this tag, as the marketplace README's \"How a pin lands\" says: run `pin.yml` with `plugin` `tick-it` and `ref` `{tag}`.",
+            "size": "XS",
+            "status": "Ready",
+            "acceptance": [
+              "The tick-it entry of .claude-plugin/marketplace.json has ref {tag}",
+              "claude plugin validate . passes on the marketplace"
+            ],
+            "labels": [
+              "release"
+            ]
           }
         ]
       }
