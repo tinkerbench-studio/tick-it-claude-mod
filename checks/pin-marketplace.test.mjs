@@ -24,5 +24,5 @@ test('a published release asks for its pin: one rule on release.published with o
 
 test('the README says a release asks for its pin and where a failed ticket step shows and is retried', () => {
   const readme = read('README.md')
-  for (const words of ['asks for its pin in the marketplace', '`Ticket to pin in the marketplace`', '`list_automation_runs`', '`retry_automation_step`']) assert.ok(readme.includes(words), `README no longer says ${words}`)
+  for (const words of ['asks for its pin in the marketplace', '`Ticket to pin in the marketplace`', '`list_automation_runs`', '`retry_automation_step`', 'tinkerbench-studio/tick-it#TCK-2225']) assert.ok(readme.includes(words), `README no longer says ${words}`)
 })
