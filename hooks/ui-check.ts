@@ -98,7 +98,7 @@ export async function requiredLines($: EngineInterface, command: readonly string
  * pictures, and git not listing the changed files (allChanged is then the reason, a string). Not checked at all:
  * a directory that is not a GitHub repository, and a repository whose settings answer with no design section.
  */
-export async function uiEvidenceRefusal($: EngineInterface, ticket: string, allChanged: readonly string[] | string, content: readonly { path: string; lines: string }[] = []): Promise<string | undefined> {
+export async function uiEvidenceRefusal($: EngineInterface, ticket: string, allChanged: readonly string[] | string, content: readonly { path: string; lines: string }[] = [], ran?: { required?: string }): Promise<string | undefined> {
   const stop = (what: string, why: string) => `${ticket} cannot go to review: the UI evidence check could not run, because ${what} (${why}). Move it to In review again once that works.`
   // A story or .storybook/ change that only waits, asserts or comments is a test change: it shows nothing a person sees, so it needs no pictures.
   const lines = new Map(content.map(f => [f.path, f.lines]))
@@ -125,7 +125,11 @@ export async function uiEvidenceRefusal($: EngineInterface, ticket: string, allC
   const required = design?.requiredPictures?.command
   const listed = required === undefined ? { lines: [], allUnchanged: false } : await requiredLines($, required, changed, pictures)
   const problems = uiEvidenceProblems({ ticket, changed, pictures, design, requiredLines: listed.lines, allUnchanged: listed.allUnchanged })
-  if (problems.length === 0) return undefined
+  // Only a design.requiredPictures command that ran and listed nothing missing counts as passed (reviewers need not run it again).
+  if (problems.length === 0) {
+    if (ran !== undefined && required !== undefined && listed.lines.length === 0) ran.required = commandText(required)
+    return undefined
+  }
 
   return `${ticket} changes the UI, so it is not ready for review. Fix ${problems.length === 1 ? 'this' : 'these'}, then move it to In review again:\n${problems.map(p => `- ${p}`).join('\n')}`
 }
