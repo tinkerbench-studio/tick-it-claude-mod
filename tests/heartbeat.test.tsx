@@ -133,3 +133,20 @@ test('it sends nothing once the session is done', async ($, on) => {
   await clock.pass()
   expect(beats(seen)).toHaveLength(0)
 })
+
+test('it sends nothing once the session is stopped by the steward', async ($, on) => {
+  const seen = engine(on, { lines: 10 }, true, { '.tick-it/skills/principal/SKILL.md': SKILLS['.tick-it/skills/principal/SKILL.md'] ?? '' })
+  const clock = minutes(on)
+  await start($)
+  await $.prompt.submit(typed(STARTED.replace('TCK-151', 'TCK-143')))
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  await $.turn.complete(finishTurn('agent-1', 'Looks fine to me.'))
+  await $.turn.complete(finishTurn(seen.spawned.at(-1)?.agentId, 'Still no verdict.'))
+  expect(reports(seen).at(-1)?.status).toBe('stopped')
+  // A person types again: a turn runs, but the session stays stopped.
+  await $.prompt.submit(typed('go on'))
+  await tool($, 'Bash', 'b1')
+  await clock.pass()
+  await clock.pass()
+  expect(beats(seen)).toHaveLength(0)
+})
