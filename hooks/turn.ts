@@ -265,7 +265,9 @@ export const registerTurn: Register = on => {
     const model = e.usage?.model ?? run.model
     // A review run counts toward the unattended spend (TCK-99).
     if (usage !== undefined) await addSpend($, costOf(model, usage))
-    const found = readFindings(e.answer)
+    const reported = readFindings(e.answer)
+    // From round 2 the prompt asks for BLOCKING lines only: an OPTIONAL line written anyway is neither stored nor shown (optionalOnly still reads the whole answer).
+    const found = { blocking: reported.blocking, optional: run.round >= 2 ? [] : reported.optional }
     const verdicts = run.earlier === undefined ? [] : readVerdicts(e.answer, run.earlier)
     const held = verdicts.filter(v => v.verdict === 'open')
     // A run is a review only when its turn ended with an answer that gave a verdict; otherwise it reviewed nothing and is failed (it is run again once, see below).
