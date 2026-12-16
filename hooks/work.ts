@@ -607,9 +607,14 @@ export async function startHeartbeat($: EngineInterface): Promise<void> {
       const quiet = Object.values(counts).every(n => n === 0)
       if (quiet && now - beat.sentAt < QUIET_BEAT_MS) return
       await update($, heartbeat, v => ({ ...v, toolCalls: 0, filesWritten: 0, commands: 0, sentAt: now }))
-      const sent = await callTickit($, REPORT_TOOL, { repository: s.repository, session: s.id, status: s.status, ...(s.summary === undefined ? {} : { summary: s.summary }), heartbeat: counts })
-      if (sent.ok) await heardHalt($, sent.value)
-      else if (sent.refused === true && /heartbeat/i.test(sent.why)) {
+      // The status is read again just before the send: a report made meanwhile (turn end, waiting) is not overwritten by a stale one.
+      const now2 = (await read($, startedSession)) ?? s
+      const sent = await callTickit($, REPORT_TOOL, { repository: s.repository, session: s.id, status: now2.status, ...(s.summary === undefined ? {} : { summary: s.summary }), heartbeat: counts })
+      if (sent.ok) {
+        // Its answer is handled as any report's: instructions are kept for the turn's end, and a halt stops the session.
+        await takeAnswer($, sent, now2.status)
+        await heardHalt($, sent.value)
+      } else if (sent.refused === true && /heartbeat/i.test(sent.why)) {
         await update($, heartbeat, v => ({ ...v, refused: true }))
         stopHeartbeat()
       }

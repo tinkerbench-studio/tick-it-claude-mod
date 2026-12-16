@@ -78,9 +78,21 @@ test('it sends nothing after a halt answer', async ($, on) => {
   await tool($, 'Bash', 'b1')
   await clock.pass()
   expect(beats(seen)).toHaveLength(1)
+  expect(reports(seen).at(-1)).toMatchObject({ status: 'stopped' })
   await tool($, 'Bash', 'b2')
   await clock.pass()
   expect(beats(seen)).toHaveLength(1)
+})
+
+test('an instruction in a heartbeat answer is kept for the turn end, not dropped', async ($, on) => {
+  const instructions: string[] = []
+  const { seen, clock } = await running($, on, { reportInstructions: instructions })
+  instructions.push('Tick-it session s_abc12345: merge the base into the branch.')
+  await tool($, 'Bash', 'b1')
+  await clock.pass()
+  expect(beats(seen)).toHaveLength(1)
+  await $.turn.complete(finishTurn(undefined, 'Built it.'))
+  expect(seen.submitted.join('\n')).toContain('merge the base into the branch')
 })
 
 test('a refused or failed send does not throw, adds no prompt, and the next tick tries again', async ($, on) => {
@@ -107,4 +119,17 @@ test('a refusal that names the heartbeat field stops the timer for the session',
   await tool($, 'Bash', 'b2')
   await clock.pass()
   expect(beats(seen)).toHaveLength(1)
+})
+
+test('it sends nothing once the session is done', async ($, on) => {
+  const seen = engine(on, { lines: 10 }, true)
+  const clock = minutes(on)
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  expect(reports(seen).at(-1)?.status).toBe('done')
+  await tool($, 'Bash', 'b1')
+  await clock.pass()
+  await clock.pass()
+  expect(beats(seen)).toHaveLength(0)
 })
