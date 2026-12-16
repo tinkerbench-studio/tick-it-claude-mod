@@ -176,6 +176,18 @@ const isLoopback = (url: string): boolean => {
   }
 }
 
+/** The model the Haiku preflight subagent runs on. The cloud start message words the step the same (PREFLIGHT_MODEL and PREFLIGHT_LINES in tinkerbench-studio/tick-it apps/mcp/src/sessions.ts, TCK-2592), and tests/board.brief.test.tsx keeps the words in step. */
+export const PREFLIGHT_MODEL = 'claude-haiku-5-5'
+
+/** What a taken ticket does first (TCK-137): one cheap subagent reads the ticket and says whether a full-model build is worth starting; the same four outcomes as a cloud session. */
+export const PREFLIGHT_LINES: readonly string[] = [
+  `Before building, dispatch one subagent on the model ${PREFLIGHT_MODEL} (the Haiku preflight) with the ticket, its acceptance checks and this question: has the work already been done, is a decision open, or is it too big? It reports exactly one of these four outcomes, and you continue only on proceed:`,
+  '- proceed: nothing blocks the build. Go on with the rest of this message.',
+  '- already-done (it names the commit or file that meets each check): when every check is met, tick each with set_criterion_checked and add_criterion_note naming that commit or file, then move the ticket as the existing already-done path does, without a pull request (update_ticket status Done with a reason such as “Already done on main”, as the paragraph after step 6 of the review steps says for a ticket with no merged pull request); this is the one exception to finishing In review. A check you cannot prove is not already-done: continue as proceed.',
+  '- open-decision (it names the decision): call set_needs_human with kind blocked-on-decision and a note naming the decision, report_session stopped and stop.',
+  '- too-big (more than the size’s line budget, with a proposed split): move the ticket back to Ready with update_ticket (a breakdown refuses a ticket in progress), start a breakdown with start_breakdown_session (place cloud, the proposed split as context, at most 2000 characters), report_session stopped and stop.',
+]
+
 export const brief = (t: Ticket, board: Ticket[] = [], instructions = '', files: AttachmentRef[] = [], memories: MemoryRef[] = [], from: Served | null = null, design: Design | null = null, reviewBudget: number | null = null, reviewRounds = 0, rules: string[] = []): string => {
   const lines = from !== null && from.ticket === t.id ? from.briefLines : null
   return [
@@ -189,6 +201,7 @@ export const brief = (t: Ticket, board: Ticket[] = [], instructions = '', files:
     ...((t.blockedBy ?? []).length > 0 ? [`Builds on: ${named(t.blockedBy ?? [], board)}.`] : []),
     ...((t.blocks ?? []).length > 0 ? [`Blocks: ${named(t.blocks ?? [], board)}: they wait on this ticket, so keep what they need from it stable.`] : []),
     ...(t.url === undefined ? [] : [isLoopback(t.url) ? `Put the ticket's key and title, as plain text with no link, in the description of every pull request you open for ${t.id}: ${t.id} ${t.title}` : `Put this line in the description of every pull request you open for ${t.id}: [${t.id} ${t.title}](${t.url})`, 'A pull request that carries several tickets links each one, a line each.', 'If a pull request was opened without it, add the line in the next review round or stewarding pass instead of failing; keep the description as it is and add the line only once.']),
+    ...PREFLIGHT_LINES,
     ...rules,
     'Each acceptance line is a checkable item with its own id (get_ticket lists them in acceptanceItems). Tick each one you have met with set_criterion_checked, each with a note on how it is met (add_criterion_note); a round is read as clean only while every criterion is ticked (one flagged after-deploy is left out), and when a round is clean with one still unticked the mod asks you to tick the ones you have met, then asks a person (leaving the ticket In review) if one still is. Where a screenshot or other file proves a criterion, add a note on it with add_criterion_note and attach the file to that note with add_attachment as evidence.',
     SECURE_CODING_LINE,

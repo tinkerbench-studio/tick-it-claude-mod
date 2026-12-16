@@ -315,3 +315,11 @@ test('the brief says the size is an estimate for the retro, not a limit: no line
     expect(text).not.toMatch(/keep the whole diff under|changed lines|are refused|size budget/)
   }
 })
+
+test('the brief starts a taken ticket with the Haiku preflight: model, four outcomes and what to do for each (TCK-137)', () => {
+  const t = { id: 'TCK-2', title: 'Two', epic: 'E', size: 'XS' as const, status: 'Ready' as const, acceptance: ['a'] }
+  const text = brief(t)
+  for (const word of ['Haiku preflight', 'claude-haiku-5-5', 'proceed', 'already-done', 'open-decision', 'too-big', 'set_criterion_checked', 'update_ticket status Done', 'without a pull request', 'set_needs_human with kind blocked-on-decision', 'start_breakdown_session'])
+    expect(text.includes(word), `the brief (PREFLIGHT_LINES in hooks/board.ts) no longer says "${word}"`).toBe(true)
+  expect(text.indexOf('Haiku preflight')).toBeLessThan(text.indexOf('Each acceptance line is a checkable item'))
+})
