@@ -549,8 +549,15 @@ export const reviewPrompt = (t: Ticket, skill: ReviewSkill, round: number, earli
           'Check each against the current head. Report a line for each, "FINDING: <number> fixed", "FINDING: <number> open" or "FINDING: <number> gone" (no longer applies), then a one-line reason. A finding that is still open is not reported again as BLOCKING. Then look for new issues as usual.',
           '',
         ]),
-    'Report each finding on its own line, starting "BLOCKING:" or "OPTIONAL:", then file:line and what is wrong.',
-    'End with "VERDICT: changes" only when you list a "BLOCKING:" line. When you list only "OPTIONAL:" findings, or none, end with "VERDICT: clean".',
+    ...(round >= 2
+      ? [
+          'Report BLOCKING findings only, each on its own line starting "BLOCKING:", then file:line and what is wrong. Do not write OPTIONAL lines.',
+          'End with "VERDICT: changes" only when you list a "BLOCKING:" line. End with "VERDICT: clean" when none is blocking.',
+        ]
+      : [
+          'Report each finding on its own line, starting "BLOCKING:" or "OPTIONAL:", then file:line and what is wrong.',
+          'End with "VERDICT: changes" only when you list a "BLOCKING:" line. When you list only "OPTIONAL:" findings, or none, end with "VERDICT: clean".',
+        ]),
   ].join('\n')
 
 /** The review runs made in this repository (those an older mod stored with none are taken as this one's). */
