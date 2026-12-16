@@ -178,3 +178,15 @@ test('the stewarding pane shows the auto-prompts of the last hour and the unatte
   await turn($, net, 2)
   expect(await text()).toContain('stopped (time-limit)')
 })
+
+// TCK-135: a ticket spending cap warns and never stops the session.
+test('a Tick-it answer whose halt names a spending cap warns and the session goes on', async ($, on) => {
+  const net: Net = {}
+  const seen = await begin($, on, net)
+  net.reportAnswers = [{ halt: { reason: 'The ticket reached its spending cap of $20', cap: { figure: 20, spent: 21 } }, waitingOn: 'session', next: 'Do thing 1.' }]
+  await edit($, 1)
+  await $.turn.complete(finishTurn(undefined, 'Turn 1.'))
+  expect(stops(seen)).toHaveLength(0)
+  expect(seen.toasts.some(t => t.includes('spending cap was reached'))).toBe(true)
+  expect(seen.submitted).toContain('Do thing 1.')
+})

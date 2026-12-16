@@ -15,7 +15,7 @@ const done = async ($: Parameters<typeof start>[0], ticket: string) => {
 }
 
 test('a skill that names a base is reviewed with the base first and its own rules after, on the base’s model', async ($, on) => {
-  const seen = engine(on, { lines: 10 }, true, { [OWN]: own, [BASE]: base })
+  const seen = engine(on, { lines: 500 }, true, { [OWN]: own, [BASE]: base })
   const said = await done($, 'TCK-149')
   expect(seen.spawned).toHaveLength(1)
   const prompt = seen.spawned[0]?.prompt ?? ''
@@ -69,10 +69,10 @@ test('a skill keeps the description, model and sizes it sets, and its own name a
   expect(bare.paths).toBeUndefined()
 })
 
-test('the reviewer prompt names the ticket’s size', async ($, on) => {
+test('the reviewer prompt names the size of the change, from its changed lines', async ($, on) => {
   const seen = engine(on, { lines: 10 }, true, { [OWN]: own.replace('base: principal', 'base: nonesuch') })
   await done($, 'TCK-143')
-  expect(seen.spawned[0]?.prompt).toContain('Ticket size: XS.')
+  expect(seen.spawned[0]?.prompt).toContain('Size of the change (from its changed lines): XS.')
 })
 
 const ticket = { id: 'TCK-1', title: 't', epic: 'e', acceptance: [] } as never

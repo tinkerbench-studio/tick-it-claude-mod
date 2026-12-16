@@ -8,7 +8,8 @@ import { buildRulesLines, findSkills } from './reviews'
 import { brief, servedConfig, storeServed } from './board'
 import type { BriefLines } from './board'
 import type { Design, PictureRule, RequiredPictures } from './ui-evidence'
-import { MOD_VERSION, MOD_VERSION_TEST_KEY, REPORT_TOOL, TICKIT_SERVER, TICKIT_CONNECTORS, DEFAULT_ROUNDS, MAX_ROUND_LIMIT, SIZES } from './state'
+import { measureDiff } from './work'
+import { MOD_VERSION, MOD_VERSION_TEST_KEY, REPORT_TOOL, TICKIT_SERVER, TICKIT_CONNECTORS, DEFAULT_ROUNDS, MAX_ROUND_LIMIT, SIZES, sizeOfLines } from './state'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
@@ -18,6 +19,8 @@ const instructions = atom({ plugin: 'tick-it', key: 'instructions' } as const, '
 const designHeld = atom({ plugin: 'tick-it', key: 'design' } as const, { repository: '', design: null } as { repository: string; design: Design | null })
 /** The review rounds by ticket size, fetched with the instructions and kept as they were when Tick-it cannot say. */
 const rounds = atom({ plugin: 'tick-it', key: 'rounds' } as const, { repository: '', limits: DEFAULT_ROUNDS } as { repository: string; limits: Record<TicketSize, number> })
+/** The review budgets in whole dollars by size, fetched with the instructions (get_repository_settings: reviewBudgets); a size with none is absent. */
+const budgetsBySize = atom({ plugin: 'tick-it', key: 'budgetsBySize' } as const, { repository: '', budgets: {} } as { repository: string; budgets: Partial<Record<TicketSize, number>> })
 /** The round limit and review budget get_mod_config gave for one ticket (null when it gave none, or something that is not a whole number of 1 or more), kept as they were when Tick-it cannot say. */
 const modLimits = atom({ plugin: 'tick-it', key: 'modLimits' } as const, { repository: '', ticket: '', reviewRounds: null, reviewBudget: null } as { repository: string; ticket: string; reviewRounds: number | null; reviewBudget: number | null })
 /** The files attached to the ticket just taken (and its epic) and the memories recalled for it, fetched with get_ticket when it is taken and read locally after. */
@@ -233,6 +236,13 @@ export async function fetchInstructions($: EngineInterface): Promise<void> {
     await update($, instructions, () => text)
   }
   if (got.ok) await update($, designHeld, () => ({ repository, design: designOf(got.value) }))
+  const figures = got.ok ? got.value.reviewBudgets : undefined
+  if (typeof figures === 'object' && figures !== null) {
+    const held = figures as Record<string, unknown>
+    const budgets: Partial<Record<TicketSize, number>> = {}
+    for (const size of SIZES) if (typeof held[size] === 'number' && Number.isInteger(held[size]) && held[size] >= 1) budgets[size] = held[size]
+    await update($, budgetsBySize, () => ({ repository, budgets }))
+  }
   const given = got.ok ? got.value.reviewRounds : undefined
   if (typeof given === 'object' && given !== null) {
     const held = given as Record<string, unknown>
@@ -266,10 +276,22 @@ export async function fetchModConfig($: EngineInterface, ticket: string): Promis
   if (defaults !== undefined && SIZES.every(size => typeof defaults[size] === 'number')) await update($, rounds, kept => (kept.repository === '' ? { repository: '', limits: defaults as Record<TicketSize, number> } : kept))
 }
 
-/** The review rounds a ticket of this size gets before the one past the limit, as of the last fetch. */
-export async function roundLimit($: EngineInterface, size: TicketSize, ticket?: string): Promise<number> {
+/**
+ * The size of the change as it is now (TCK-135): from its changed lines, measured when review starts and again on each round, not the size the ticket declares.
+ * The declared size stands only while nothing is measured (no changed line yet, or a count that cannot be made).
+ */
+export async function actualSizeOf($: EngineInterface, t: { size: TicketSize }): Promise<TicketSize> {
+  const lines = await measureDiff($)
+  return lines > 0 ? sizeOfLines(lines) : t.size
+}
+
+/**
+ * The review rounds a change of this size gets before the one past the limit, as of the last fetch. The size is the change's (actualSizeOf), not the ticket's;
+ * what get_mod_config gave for the ticket is for its declared size, so it is used only while the two are the same.
+ */
+export async function roundLimit($: EngineInterface, size: TicketSize, ticket?: string, declared: TicketSize = size): Promise<number> {
   // The rounds get_mod_config gave for this very ticket win; without a usable one the repository's settings and the defaults give the limit.
-  const given = await heldLimits($, ticket)
+  const given = declared === size ? await heldLimits($, ticket) : undefined
   if (given?.reviewRounds != null) return Math.min(given.reviewRounds, MAX_ROUND_LIMIT)
   const held = await read($, rounds)
   return (sameRepository(held.repository, await repositoryHere($)) || held.repository === '' ? held.limits : DEFAULT_ROUNDS)[size]
@@ -283,7 +305,12 @@ async function heldLimits($: EngineInterface, ticket: string | undefined) {
 }
 
 /** The review budget in whole dollars get_mod_config gave for this ticket's size, or null when the size has none (or Tick-it could not say). */
-export async function reviewBudgetOf($: EngineInterface, ticket: string): Promise<number | null> {
+export async function reviewBudgetOf($: EngineInterface, ticket: string, size?: TicketSize, declared: TicketSize | undefined = size): Promise<number | null> {
+  // A change of another size than the ticket declares has the repository's budget for its own size (TCK-135), not the one served for the declared size.
+  if (size !== undefined && size !== declared) {
+    const held = await read($, budgetsBySize)
+    return (sameRepository(held.repository, (await repositoryHere($)) ?? '') ? held.budgets[size] : undefined) ?? null
+  }
   return (await heldLimits($, ticket))?.reviewBudget ?? null
 }
 
