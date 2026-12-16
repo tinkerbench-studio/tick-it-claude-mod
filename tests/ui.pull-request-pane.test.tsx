@@ -29,7 +29,7 @@ test('the pane acts on the pull request: fix with Claude, re-run failed, open on
   await ui.press({ key: 'fix-ci' })
   expect(seen.toasts.at(-1)).toContain('tick-it: asked Claude to fix the failing checks on #12.')
   expect(seen.submitted.at(-1)).toContain('gh pr checks 12')
-  expect(seen.submitted.at(-1)).toContain('budget of 100 changed lines')
+  expect(seen.submitted.at(-1)).not.toContain('budget')
 
   // Re-run: why it failed, each way.
   answers['gh pr view 12 --json headRefName'] = { exitCode: 1, stdout: '', stderr: 'no such pull request' }

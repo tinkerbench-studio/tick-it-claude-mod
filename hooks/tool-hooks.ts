@@ -6,9 +6,9 @@ import { areaNudge, touchedAreas } from './security-areas'
 import { ruleFor } from './rules'
 import { log } from './log'
 import { repositoryHere, freshBriefOf, sameRepository } from './tickit'
-import { budgetOf, changedLines, nextSize, findCurrent, save, showStatus } from './board'
+import { findCurrent, save, showStatus } from './board'
 import { setSteward } from './reviews'
-import { heardSessionStopped, measureDiff, refreshDiff, take, finishedByClaude, editEffect, applyEdit, editCount, report } from './work'
+import { heardSessionStopped, refreshDiff, take, finishedByClaude, report } from './work'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
@@ -38,12 +38,8 @@ async function nudgeFor($: EngineInterface, ticket: string, file: string, text: 
 /** A tool that writes ran in the turn now running. */
 const wrote = atom({ plugin: 'tick-it', key: 'wrote' } as const, false)
 
-const lineCount = (text: string): number => (text === '' ? 0 : text.split('\n').length)
-
 export const registerTools: Register = on => {
-  // The size budget: refuse an edit that would take the diff past the ticket's
-  // budget. Measuring failures let the edit through (a proof of concept should
-  // not block work), so the .catch passes rather than denies.
+  // Edit tracking: an edit is never refused or delayed for the ticket's size (TCK-133). The size is an estimate.
   on('tool.call', async ($, e, next) => {
     // A tool that writes: the plugin-prompt loop breaker counts only turns that wrote nothing (TCK-98).
     if (e.tool === 'Edit' || e.tool === 'Write' || (e.tool as string) === 'MultiEdit' || (e.tool as string) === 'NotebookEdit') await update($, wrote, () => true)
@@ -51,42 +47,8 @@ export const registerTools: Register = on => {
     const t = await findCurrent($)
     if (t === undefined) return next(e)
 
-    // What the edit adds to the diff: the file's changed lines against the ticket's base after it, less before it. NotebookEdit is not guarded.
-    const input = e as unknown as { file_path: string; old_string: string; new_string: string; replace_all?: boolean; content: string; edits?: { old_string: string; new_string: string; replace_all?: boolean }[] }
-    const edits = e.tool === 'MultiEdit' ? (input.edits ?? []) : [{ old_string: input.old_string, new_string: input.new_string, replace_all: input.replace_all }]
-    const estimate = await editEffect(
-      $,
-      e.file_path,
-      before => {
-        if (e.tool === 'Write') return { after: input.content, estimate: lineCount(input.content) > lineCount(before) ? changedLines(before, input.content) : 0 }
-        let after = before
-        let each = 0
-        for (const edit of edits) {
-          const all = edit.replace_all === true
-          // With no readable base the edit's own lines stand, but an edit with no more lines than it replaces does not grow the diff.
-          if (lineCount(edit.new_string) > lineCount(edit.old_string)) each += changedLines(edit.old_string, edit.new_string) * editCount(after, edit.old_string, all)
-          after = applyEdit(after, edit.old_string, edit.new_string, all)
-        }
-        return { after, estimate: each }
-      },
-      changedLines,
-    )
-    const now = await measureDiff($)
-    const budget = await budgetOf($, t.size)
-    // An edit that does not make the diff larger is never refused: the session must be able to edit its way back under the budget.
-    const over = estimate > 0 && now + estimate > budget
-    // TCK-111: the size guard's decision with its inputs.
-    await log($, 'debug', 'size-guard', { ticket: t.id, rule: 'size-budget', decision: over ? 'denied' : 'allowed', linesAdded: estimate, diff: now + estimate, budget, size: t.size })
-    if (over) {
-      return {
-        deny:
-          `tick-it: refused. This change takes the diff to about ${now + estimate} lines, ` +
-          `over ${t.id}'s ${t.size} budget of ${budget}. Offer the person these choices and wait for their answer: ` +
-          `1. Raise a new ticket for the extra work: propose its size and acceptance, then create_ticket${t.epicId === undefined ? '' : ` with epicId "${t.epicId}" (epic "${t.epic}")`} with status Backlog and blockedBy ["${t.id}"]. ` +
-          (nextSize(t.size) === undefined ? `2. Split ${t.id}: it is already the largest size, so keep what fits and raise a ticket for each remaining part, as in 1. ` : `2. Raise ${t.id} to ${nextSize(t.size)}: update_ticket with its size; the guard then measures against the new budget. `) +
-          '3. Leave it: finish the ticket as scoped.',
-      }
-    }
+    const input = e as unknown as { old_string: string; new_string: string; content: string; edits?: { old_string: string; new_string: string }[] }
+    const edits = e.tool === 'MultiEdit' ? (input.edits ?? []) : [{ old_string: input.old_string, new_string: input.new_string }]
     const ran = await next(e)
     await refreshDiff($)
     // The first edit of the ticket that lands in a security area names the skill to follow there: once per area, so the reviewer finds less.
@@ -157,7 +119,6 @@ export const registerTools: Register = on => {
     if (typeof input.key === 'string' && typeof resized === 'string' && (SIZES as string[]).includes(resized) && sameRepository(input.repository, await repositoryHere($)) && (await read($, current)) === input.key.toUpperCase()) {
       const ran = await next(e)
       if (!('result' in ran) || ran.isError === true) return ran
-      // The guard measures against the new budget from the next edit on.
       await save(
         $,
         (await read($, tickets)).map(one => (one.id === input.key?.toString().toUpperCase() ? { ...one, size: resized as TicketSize } : one)),

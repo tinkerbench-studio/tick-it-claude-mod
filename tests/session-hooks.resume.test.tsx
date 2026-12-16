@@ -11,10 +11,10 @@ const WRITE = { tool: 'Write', file_path: '/repo/api/b.ts', content: Array.from(
 const UPDATE = 'mcp__plugin_tick-it_tickit__update_ticket'
 const check = ($: Parameters<typeof start>[0] & { tool: { check: (e: never) => Promise<{ decision?: string }> } }, tool: string) => $.tool.check({ tool: `mcp__plugin_tick-it_tickit__${tool}`, input: { session: 's_abc12345', runs: [] } } as never)
 
-test('a resumed session keeps its taken ticket: the size guard refuses an edit over its budget', async ($, on) => {
+test('a resumed session keeps its taken ticket: an edit past the size’s lines is not refused', async ($, on) => {
   engine(on, { lines: 0, stored: store() })
   await start($)
-  expect(JSON.stringify(await $.tool.call(WRITE as never))).toContain("over TCK-143's XS budget of 100")
+  expect(JSON.stringify(await $.tool.call(WRITE as never))).not.toContain('refused')
 })
 
 test('a resumed session moves to review itself: its review agents start when the turn ends and report_session is sent, from the restored base commit', async ($, on) => {

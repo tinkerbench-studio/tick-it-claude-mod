@@ -33,7 +33,7 @@ test('taking a ticket asks Tick-it for get_mod_config and the brief uses what it
   expect(text).not.toContain('Finish by moving the ticket to In review')
 })
 
-test('taking a ticket shows and briefs the served budget for its size', async ($, on) => {
+test('taking a ticket shows its size as an estimate, whatever budget Tick-it still serves', async ($, on) => {
   const net: Net = {
     modConfig: { ...served, sizeBudgets: { XS: 5, S: 5, M: 5, L: 5 } },
   }
@@ -44,8 +44,8 @@ test('taking a ticket shows and briefs the served budget for its size', async ($
     command: 'tick-it',
     args: 'take TCK-143',
   })
-  expect(took.text).toContain('Budget 5 changed lines')
-  expect(JSON.stringify(took.context)).toContain('keep the whole diff under 5 changed lines')
+  expect(took.text).toContain('Estimate XS')
+  expect(JSON.stringify(took.context)).not.toContain('under 5 changed lines')
 })
 
 test('when Tick-it cannot answer get_mod_config, or answers badly, the mod keeps its own copies', async ($, on) => {
@@ -58,7 +58,7 @@ test('when Tick-it cannot answer get_mod_config, or answers badly, the mod keeps
     args: 'take TCK-143',
   })
   expect(JSON.stringify(took.context)).toContain('Finish by moving the ticket to In review with update_ticket')
-  expect(took.text).toMatch(/Budget (100|300|700|1500) changed lines/)
+  expect(took.text).toContain('Estimate XS')
   net.modConfig = { sizeBudgets: { XS: 'many' }, briefLines: {} }
   const again = await $.command.run({
     ...RUN,

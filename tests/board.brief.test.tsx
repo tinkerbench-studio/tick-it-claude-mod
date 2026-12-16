@@ -306,3 +306,12 @@ test('a loopback url makes the brief ask for the key and title as plain text, an
   expect(other).toContain('Put this line in the description of every pull request you open for TCK-2: [TCK-2 Two](https://app.example.dev/r/o/r/t/TCK-2)')
   expect(brief({ ...t, url: 'https://localhost.example.dev/t/TCK-2' })).toContain('[TCK-2 Two](')
 })
+
+test('the brief says the size is an estimate for the retro, not a limit: no line count to keep under and no refusal', () => {
+  for (const size of ['XS', 'S', 'M', 'L'] as const) {
+    const text = brief({ id: 'TCK-2', title: 'Two', epic: 'E', size, status: 'Ready' as const, acceptance: ['a'] })
+    expect(text).toContain(`Size ${size} is an estimate, kept to compare with the actual effort in the retro`)
+    expect(text).toContain('correctly and completely, whatever size it comes to')
+    expect(text).not.toMatch(/keep the whole diff under|changed lines|are refused|size budget/)
+  }
+})
