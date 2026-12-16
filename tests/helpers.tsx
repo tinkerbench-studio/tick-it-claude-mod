@@ -52,6 +52,8 @@ export type Seen = {
   /** Tick-it refuses to read tickets (a test sets it once the ticket is taken). */
   failTicketReads?: boolean
   toasts: string[]
+  /** Each status line the mod set. */
+  statuses: (string | undefined)[]
   /** Each pane the mod opened. */
   opened: string[]
   /** Each record_runs call the mod made, with the server name it used. */
@@ -153,7 +155,7 @@ export const engine = (
   net: Net = {},
 ): Seen => {
   let lastKey = 'TCK-143'
-  const seen: Seen = { audit: auditStore(), written: [], spawned: [], submitted: [], toasts: [], opened: [], advance: () => undefined, recorded: [], server: SAMPLE(), ticketCalls: [], processes: [] }
+  const seen: Seen = { audit: auditStore(), written: [], spawned: [], submitted: [], toasts: [], statuses: [], opened: [], advance: () => undefined, recorded: [], server: SAMPLE(), ticketCalls: [], processes: [] }
   const answer = (value: Record<string, unknown>) => ({
     // As $.mcp.call hands a plugin a reply: the content blocks only, never structuredContent.
     value: { isError: false, content: [{ type: 'text', text: JSON.stringify(value) }] },
@@ -348,7 +350,10 @@ export const engine = (
   })
   on('session.start', () => ({ cwd: '/repo' }))
   on('command.register', (_$, e) => ({ value: { command: e.name } }))
-  on('ui.status', () => ({ value: undefined }))
+  on('ui.status', (_$, e) => {
+    seen.statuses.push(typeof e === 'string' ? e : (e as { text?: string } | undefined)?.text ?? JSON.stringify(e))
+    return { value: undefined }
+  })
   on('ui.toast', (_$, e) => {
     seen.toasts.push(typeof e === 'string' ? e : JSON.stringify(e))
     return { value: undefined }
@@ -397,7 +402,7 @@ export const engine = (
       const origin = typeof diff.siblings === 'object' ? diff.siblings[e.argv[2]?.slice(1) ?? ''] : undefined
       return { value: { exitCode: origin === undefined ? 128 : 0, stdout: origin ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
-    // The size guard: a path git ignores, and a file's text at the ticket's base (`base`; absent stands for text that cannot be read).
+    // A path git ignores, and a file's text at the ticket's base (`base`; absent stands for text that cannot be read).
     if (cmd === 'git' && sub === 'check-ignore') return { value: { exitCode: (diff.ignored ?? []).includes(e.argv.at(-1) ?? '') ? 0 : 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     if (cmd === 'git' && sub === 'show') {
       if (diff.throwShow === true) throw new Error('git show failed')

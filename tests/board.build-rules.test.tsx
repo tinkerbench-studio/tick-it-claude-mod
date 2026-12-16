@@ -17,7 +17,7 @@ test('the brief carries the Build rules of a skill whose sizes include the ticke
   expect(text).not.toContain('Intro.')
   expect(text).not.toContain('a failing check')
   expect(text.match(/Build rules from this repository/g)).toHaveLength(1)
-  expect(text.indexOf('Build rules from this repository')).toBeLessThan(text.indexOf('Size S: keep the whole diff'))
+  expect(text.indexOf('Build rules from this repository')).toBeLessThan(text.indexOf('Size S is an estimate'))
 })
 
 test('a skill whose sizes leave out the ticket size is left out of the brief', async ($, on) => {

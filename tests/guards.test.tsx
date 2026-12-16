@@ -34,14 +34,14 @@ test('update_ticket to In progress with assignee me, naming this repository in a
   expect(seen.server.find(t => t.key === 'TCK-147')).toMatchObject({ status: 'In progress' })
 })
 
-test('update_ticket with a new size, naming this repository in another letter case, resizes the guard', async ($, on) => {
+test('update_ticket with a new size, naming this repository in another letter case, changes the size the brief gives as the estimate', async ($, on) => {
   engine(on, { lines: 90 })
   await start($)
   await run($, 'take TCK-143')
-  const write = () => $.tool.call({ tool: 'Write', file_path: '/repo/api/b.ts', content: Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n') })
-  expect(JSON.stringify(await write())).toContain('refused')
+  const briefText = async () => (await $.prompt.compose(COMPOSE)).sections.find(s => s.id === 'tick-it:brief')?.text ?? ''
+  expect(await briefText()).toContain('Size XS is an estimate')
   await $.tool.call({ tool: UPDATE, tool_use_id: 'tu-9', repository: 'Acme/WEB-app', key: 'TCK-143', size: 'S' } as never)
-  expect(JSON.stringify(await write())).not.toContain('refused')
+  expect(await briefText()).toContain('Size S is an estimate')
 })
 
 for (const status of ['Done', 'Superseded', 'Dropped']) {

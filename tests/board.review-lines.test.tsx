@@ -34,7 +34,7 @@ test('the brief carries each served beforeReview line before the line that says 
 test('with neither key served the brief and the fix prompt are what they were: nothing is added', async ($, on) => {
   const { brief, fix } = await run($, on, { modConfig: { ...base, briefLines: lines } })
   // The size line is followed at once by the line that asks for review, with no line between.
-  expect(brief).toMatch(/refusal\.\\nWhen it is built and its checks pass, move TCK-143 to In review/)
+  expect(brief).toMatch(/never cut correct work to fit the size\.\\nWhen it is built and its checks pass, move TCK-143 to In review/)
   expect(brief).not.toContain('CHECK')
   expect(fix).toBe('Round 1 review of TCK-143 found 1 blocking finding. Fix each one within the ticket, then stop. tick-it reviews again when you finish. ' + ONE_PUSH + '\n- ' + '[principal] BLOCKING: wrong')
 })
@@ -44,7 +44,7 @@ const NOTHING = 'Round 1 review of TCK-143 found 1 blocking finding. Fix each on
 for (const [name, odd] of [['not an array and a list', { beforeReview: 'not an array', afterFix: ['no'] }], ['empty or blank', { beforeReview: ['', '  ', 4], afterFix: '   ' }]] as const) {
   test(`a beforeReview and afterFix that are ${name} leave the brief and the fix prompt as they are`, async ($, on) => {
     const { brief, fix } = await run($, on, { modConfig: { ...base, briefLines: { ...lines, ...odd } } })
-    expect(brief).toMatch(/refusal\.\\nWhen it is built and its checks pass, move TCK-143 to In review/)
+    expect(brief).toMatch(/never cut correct work to fit the size\.\\nWhen it is built and its checks pass, move TCK-143 to In review/)
     expect(fix).toBe(NOTHING)
   })
 }
@@ -59,6 +59,6 @@ for (const [name, extra] of [['no wake line', {}], ['a blank wake line', { wake:
   test(`an older Tick-it that serves ${name} leaves the brief without it`, async ($, on) => {
     const { brief } = await run($, on, { modConfig: { ...base, briefLines: { ...lines, ...extra } } })
     expect(brief).not.toContain('wake')
-    expect(brief).toMatch(/refusal\.\\nWhen it is built and its checks pass, move TCK-143 to In review/)
+    expect(brief).toMatch(/never cut correct work to fit the size\.\\nWhen it is built and its checks pass, move TCK-143 to In review/)
   })
 }

@@ -18,12 +18,13 @@ test('taking a ticket puts its brief in the system prompt and the band', async (
   const after = await $.prompt.compose(COMPOSE)
   const brief = after.sections.find(s => s.id === 'tick-it:brief')
   expect(brief?.scope).toBe('session')
-  expect(brief?.text).toContain('under 100 changed lines')
+  expect(brief?.text).toContain('is an estimate')
+  expect(brief?.text).not.toContain('changed lines')
   expect(brief?.text).toContain('(epic: One-page checkout)')
 
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ plugin: 'tick-it', surface, ...BAND })
-    expect(await ui.find({ type: 'Text', text: '12/100' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '12 lines · est. XS' })).toBeDefined()
     await ui.unmount()
   }
 })
@@ -63,7 +64,7 @@ test('the band stays empty with no ticket taken', async ($, on) => {
   engine(on, { lines: 0 })
   await start($)
   const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...BAND })
-  expect(await ui.find({ type: 'Text', text: /\/100/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /est\./ })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -79,7 +80,7 @@ test('the band is the key, title, status, diff and Board, and the key opens the 
   await $.turn.complete({ turnId: 't1', reason: 'answer', answer: 'ok', durationMs: 1 } as never)
 
   const band = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...BAND })
-  expect(await band.find({ type: 'Text', text: '12/100' })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: '12 lines · est. XS' })).toBeDefined()
   expect(await band.find({ key: 'board' })).toBeDefined()
   expect(await band.find({ key: 'done' })).toBeUndefined()
   expect(await band.find({ key: 'pull-request' })).toBeUndefined()

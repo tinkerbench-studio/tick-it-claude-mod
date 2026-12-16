@@ -168,18 +168,6 @@ for (const [decision, name, event, rule] of GUARDS) {
   })
 }
 
-test('the size guard logs its decision with the lines added and the budget', async ($, on) => {
-  home(on)
-  const seen = engine(on, { lines: 90 })
-  await start($)
-  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
-  await $.tool.call({ tool: 'Write', file_path: '/repo/api/b.ts', content: Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n') })
-  const decision = entries(seen, 'size-guard')[0]
-  expect(decision?.ticket).toBe('TCK-143')
-  expect(decision?.why).toMatchObject({ rule: 'size-budget', decision: 'denied', linesAdded: 40, budget: 100, size: 'XS' })
-})
-
-
 // The changes that follow a decision the mod logged just before: each names it as its cause.
 for (const [name, skills, change, event] of [
   ['a round starts', PRINCIPAL_ONLY, { from: 'none', to: 'reviewing' }, 'round-starting'],

@@ -1,8 +1,8 @@
 import type { MilestoneView, TicketStatus } from '../types'
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
-import { PANE, TICKET_PANE, WARN_AT, groupsOf, COLOR } from './state'
-import { budgetOf, linkTickets, boardStops, heldUntil, nextToTake, pickMilestone, nextMilestone, milestoneLine, milestoneOf, findCurrent, readTicket, itemCounts, waitedFor, pullRequestLine, startSession, fixCi, rerunFailed, openPullRequest } from './board'
+import { PANE, TICKET_PANE, groupsOf, COLOR } from './state'
+import { linkTickets, boardStops, heldUntil, nextToTake, pickMilestone, nextMilestone, milestoneLine, milestoneOf, findCurrent, readTicket, itemCounts, waitedFor, pullRequestLine, startSession, fixCi, rerunFailed, openPullRequest } from './board'
 import { take } from './work'
 import { backstopLine } from './backstops'
 import { hereRuns, reviewAgain, stopStewarding, summarise, reviewLine, findingRows, keptSpendPart, keptAfterMergeLine } from './reviews'
@@ -64,8 +64,6 @@ export const registerUi: Register = on => {
     }
     const { Box, Text, Button } = $.ui.resolve(e)
     const lines = await read($, diffLines)
-    const budget = await budgetOf($, t.size)
-    const tone = lines > budget ? COLOR.over : lines >= budget * WARN_AT ? COLOR.warn : COLOR.ok
 
     return (
       <Box flexDirection="row" gap={1} flexWrap="wrap">
@@ -75,7 +73,7 @@ export const registerUi: Register = on => {
         </Button>
         <Text wrap="truncate-end">{t.title}</Text>
         <Text color={COLOR.dim}>· {t.status} · diff</Text>
-        <Text color={tone}>{`${lines}/${budget}`}</Text>
+        <Text color={COLOR.dim}>{`${lines} lines · est. ${t.size}`}</Text>
         <Button key="board" label="Board" onPress={() => void $.ui.open({ id: PANE, title: 'Tick-it' })} />
       </Box>
     )
@@ -244,7 +242,6 @@ export const registerUi: Register = on => {
     const mine = t.id === taken
     const pr = mine ? await read($, pullRequest) : null
     const lines = mine ? await read($, diffLines) : 0
-    const budget = await budgetOf($, t.size)
     const milestone = milestoneOf(await read($, milestones), t)
     const link = await read($, sessionLink)
     // Another ticket: pressing it shows that ticket here; one off the board links to its page, built from this ticket's.
@@ -296,7 +293,7 @@ export const registerUi: Register = on => {
           {pr !== null && (
             <Box flexDirection="row" gap={1} flexWrap="wrap">
               <Text color={pr.ci === 'failure' ? COLOR.over : pr.ci === 'success' ? COLOR.ok : COLOR.dim}>{`${pullRequestLine(pr)}${pr.queued ? ' · in merge queue' : ''}${pr.conflicting ? ' · conflicting' : ''}`}</Text>
-              <Text color={lines > budget ? COLOR.over : COLOR.dim}>{`${lines}/${budget} lines`}</Text>
+              <Text color={COLOR.dim}>{`${lines} lines · est. ${t.size}`}</Text>
             </Box>
           )}
           <Box flexDirection="row" gap={2}>

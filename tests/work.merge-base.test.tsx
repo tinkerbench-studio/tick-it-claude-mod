@@ -47,14 +47,13 @@ test('when the merge base cannot be found, the taken commit is used', async ($, 
   expect(seen.ticketCalls.find(c => c.tool === 'update_ticket' && c.args.status === 'In review')?.args).toMatchObject({ changedLines: 30 })
 })
 
-test('the size guard allows an edit within budget after a merge of the base that alone would exceed it', async ($, on) => {
+test('after a merge of the base, edits are never refused for the size', async ($, on) => {
   engine(on, { lines: 0, ...merged })
   await take($, 'TCK-143')
   const small = await $.tool.call({ tool: 'Edit', file_path: '/repo/api/a.ts', old_string: 'a', new_string: 'b' })
   expect(JSON.stringify(small)).not.toContain('refused')
-  // The ticket's own 12 lines plus a 95-line write are still counted against the XS budget of 100.
   const big = await $.tool.call({ tool: 'Write', file_path: '/repo/api/b.ts', content: Array.from({ length: 95 }, (_, i) => `line ${i}`).join('\n') })
-  expect(JSON.stringify(big)).toContain('refused')
+  expect(JSON.stringify(big)).not.toContain('refused')
 })
 
 test('the UI-evidence gate does not refuse a ticket whose only UI files came in with the merge', async ($, on) => {
