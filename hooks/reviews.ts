@@ -11,6 +11,7 @@ import { AREA_SKILL_DIR, AREA_NAMES, areaSkill, changesFor, parseChanges, touche
 import type { Changes, Touched } from './security-areas'
 import { log } from './log'
 import { saveResume } from './resume'
+import { preReviewLines } from './pre-checks'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
@@ -527,7 +528,7 @@ export const contextLines = (c: ReviewContext | undefined): string[] => {
   ]
 }
 
-export const reviewPrompt = (t: Ticket, skill: ReviewSkill, round: number, earlier: Earlier[] = [], head?: string, change?: ChangeReview, base?: string, context?: ReviewContext): string =>
+export const reviewPrompt = (t: Ticket, skill: ReviewSkill, round: number, earlier: Earlier[] = [], head?: string, change?: ChangeReview, base?: string, context?: ReviewContext, checked: readonly string[] = []): string =>
   [
     `You are the "${skill.name}" reviewer for ticket ${t.id}: ${t.title} (epic: ${t.epic}), review round ${round}.`,
     `Ticket size: ${t.size}.`,
@@ -541,6 +542,7 @@ export const reviewPrompt = (t: Ticket, skill: ReviewSkill, round: number, earli
     '',
     ...changeLines(t, skill, change),
     ...contextLines(context),
+    ...checked,
     ...(earlier.length === 0
       ? []
       : [
@@ -929,6 +931,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     if (body !== undefined) practices.set(area, body)
   }
   const context = await reviewContext($, t.id)
+  const checked = await preReviewLines($, t.id, head)
   const forChanges: string[] = []
   for (const { folder, skill } of skills) {
     const earlier = blockersOf(folder)
@@ -937,7 +940,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     if (!bySize(skill) && mine.length > 0) forChanges.push(`${folder} runs for what the change touches: ${mine.map(m => m.area).join(', ')}.`)
     const startedAt = await $.clock.now()
     const description = `tick-it review: ${skill.name} on ${t.id}, round ${round}`
-    const prompt = reviewPrompt(t, skill, round, earlier, head, change, base, context)
+    const prompt = reviewPrompt(t, skill, round, earlier, head, change, base, context, checked)
     const spawn = async (model: string | undefined) => {
       try {
         return await $.agent.spawn({ prompt, description, subagentType: 'general-purpose', ...(model === undefined ? {} : { model }) })

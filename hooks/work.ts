@@ -12,6 +12,7 @@ import { findSkills, setSteward } from './reviews'
 import { uiEvidenceRefusal } from './ui-check'
 import { TESTABLE_UI_FILE } from '../scripts/ui-paths.mjs'
 import { runCopiesCheck, copiesRefusal, copiesNote } from './copies-check'
+import { keepCopies, keepPictures } from './pre-checks'
 import { log, noteTurn } from './log'
 import { saveResume } from './resume'
 import { admit, enforce, heardHalt, noteSent, stoppedBy, typedPrompt } from './backstops'
@@ -703,7 +704,10 @@ export async function changedFiles($: EngineInterface, status: TicketStatus) {
 /** The refusal for the current ticket's UI change that lacks its pictures, or undefined. */
 export async function uiRefusal($: EngineInterface, ticket: string): Promise<string | undefined> {
   const paths = await changedPaths($)
-  return uiEvidenceRefusal($, ticket, paths, typeof paths === 'string' ? [] : await storyContent($, paths))
+  const ran: { required?: string } = {}
+  const refusal = await uiEvidenceRefusal($, ticket, paths, typeof paths === 'string' ? [] : await storyContent($, paths), ran)
+  await keepPictures($, ticket, refusal === undefined ? ran.required : undefined)
+  return refusal
 }
 
 /** The changed paths, or why git cannot list them: the UI gate refuses on a change it cannot see (measureFiles alone gives none then). */
@@ -724,6 +728,7 @@ async function storyContent($: EngineInterface, paths: readonly string[]) {
 /** The current ticket's copies:check as the steward command needs it: the refusal when it fails, or the note when it could not run; neither when it passed or there is none. */
 export async function copiesGate($: EngineInterface, ticket: string): Promise<{ refusal?: string; note?: string }> {
   const copies = await runCopiesCheck($)
+  await keepCopies($, ticket, copies.kind === 'passed')
   if (copies.kind === 'failed') return { refusal: copiesRefusal(ticket, copies.output) }
   return copies.kind === 'unrun' ? { note: copiesNote(copies.why) } : {}
 }
@@ -734,13 +739,12 @@ export async function finish($: EngineInterface, status: TicketStatus): Promise<
   let copiesUnrun: string | undefined
   // A UI change goes to review with its before/after pictures, or not at all: the reviewer would only send it back.
   if (status === 'In review') {
-    const paths = await changedPaths($)
-    const missing = await uiEvidenceRefusal($, t.id, paths, typeof paths === 'string' ? [] : await storyContent($, paths))
+    const missing = await uiRefusal($, t.id)
     if (missing !== undefined) return missing
     // The repository's own stale-copy check (its package.json copies:check script) must pass: a failure refuses the move and changes nothing. A check that cannot run is only said, with the move.
-    const copies = await runCopiesCheck($)
-    if (copies.kind === 'failed') return copiesRefusal(t.id, copies.output)
-    if (copies.kind === 'unrun') copiesUnrun = copiesNote(copies.why)
+    const copies = await copiesGate($, t.id)
+    if (copies.refusal !== undefined) return copies.refusal
+    copiesUnrun = copies.note
   }
   // Going to review, the ticket's changed lines go with it, for estimate against actual.
   const why = await changeTicket($, t.id, status === 'Ready' ? { status, assignee: null } : { status, changedLines: await measureDiff($), ...(await changedFiles($, status)) })

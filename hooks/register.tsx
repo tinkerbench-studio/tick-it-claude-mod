@@ -11,6 +11,7 @@ export * from './board'
 export * from './tickit'
 export * from './work'
 export * from './reviews'
+export * from './pre-checks'
 export * from './outbox'
 export * from './security-areas'
 
