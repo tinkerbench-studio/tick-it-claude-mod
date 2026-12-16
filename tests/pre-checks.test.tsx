@@ -43,21 +43,25 @@ test('a reviewer prompt for a different head than the one the check ran on carri
 
 test('a copies:check that cannot run gives no copies:check line', async ($, on) => {
   const seen = await review($, on, { lines: 10, copies: 'throw' as const, headNow: HEAD }, COPIES)
+  expect(seen.spawned.length).toBeGreaterThan(0)
   for (const s of seen.spawned) expect(s.prompt).not.toContain('copies:check')
 })
 
 test('a copies:check that fails (the move is refused) gives no copies:check line', async ($, on) => {
   const seen = await review($, on, { lines: 10, copies: { exitCode: 1, stdout: 'hit', stderr: '' }, headNow: HEAD }, COPIES)
-  for (const s of seen.spawned) expect(s.prompt).not.toContain('copies:check')
+  expect(seen.spawned).toHaveLength(0)
+  expect(seen.ticketCalls.some(c => c.tool === 'update_ticket' && c.args.status === 'In review')).toBe(false)
 })
 
 test('a repository with no copies:check script gives no copies:check line', async ($, on) => {
   const seen = await review($, on, { lines: 10, headNow: HEAD }, NO_SCRIPT)
+  expect(seen.spawned.length).toBeGreaterThan(0)
   for (const s of seen.spawned) expect(s.prompt).not.toContain('copies:check')
 })
 
 test('a repository with no package.json gives no copies:check line', async ($, on) => {
   const seen = await review($, on, { lines: 10, headNow: HEAD }, {})
+  expect(seen.spawned.length).toBeGreaterThan(0)
   for (const s of seen.spawned) expect(s.prompt).not.toContain('copies:check')
 })
 
