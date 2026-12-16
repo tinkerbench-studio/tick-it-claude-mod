@@ -601,6 +601,23 @@ export async function failLostRuns($: EngineInterface, ticket: string): Promise<
   return boxed + (await failRuns($, r => r.ticket === ticket && !live.has(r.agentId), { failure: 'run-failed' }))
 }
 
+/** The timer that cuts a stuck reviewer while a round runs (TCK-138): one at a time, ended when the round is no longer reviewing. */
+let boxTimer: { cancel(): void } | undefined
+
+/** Once a minute, while the steward is reviewing: a run past its time is ended and the round settles without it. */
+export function watchTimeBox($: EngineInterface): void {
+  if (boxTimer !== undefined) return
+  boxTimer = $.clock.every(60_000, async () => {
+    const s = await read($, steward)
+    if (s === null || s.phase !== 'reviewing') {
+      boxTimer?.cancel()
+      boxTimer = undefined
+      return
+    }
+    if ((await failTimeBoxed($, s.ticket)) > 0) await settleRound($, s)
+  })
+}
+
 /** A running reviewer run that has used TIME_BOX_MS ends as failed with failure `run-failed` and `timeBox` (TCK-138); answers how many. */
 export async function failTimeBoxed($: EngineInterface, ticket: string): Promise<number> {
   const now = await $.clock.now()
@@ -1028,6 +1045,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   const oddPaths = skills.flatMap(({ folder, skill }) => (skill.unknownPaths === undefined ? [] : [`${folder} lists ${skill.unknownPaths.join(', ')} in paths, which can match no path (no bracket, brace, quote or leading ! in a glob), so ${skill.paths === undefined ? 'it runs on every path' : 'they are left out'}.`]))
   const odd = skills.flatMap(({ folder, skill }) => (skill.unknownChanges === undefined ? [] : [`${folder} lists ${skill.unknownChanges.join(', ')} in changes, which ${skill.unknownChanges.length === 1 ? 'is' : 'are'} no area (${AREA_NAMES.join(', ')}, all, none) and no glob.`]))
 
+  watchTimeBox($)
   await log($, 'debug', 'round-started', { ticket: t.id, round, why: trigger, skills: started.map(r => r.skill).join(','), ...(refused.length === 0 ? {} : { refused: failedRuns.map(r => r.skill).join(',') }), ...(touched.length === 0 ? {} : { touches: touched.map(x => x.area).join(',') }) })
   return `Round ${round}: ${started.map(r => r.skill).join(', ')} reviewing ${t.id} in this session.${refused.length === 0 ? '' : ` Could not be started, so the round is not clean: ${refused.join('; ')}.`}${[without.trim(), ...reasons, ...odd, ...oddPaths].filter(x => x !== '').map(x => ` ${x}`).join('')}`
 }

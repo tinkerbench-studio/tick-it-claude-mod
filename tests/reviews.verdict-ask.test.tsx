@@ -79,3 +79,22 @@ test('a run under 10 minutes is left running', async ($, on) => {
   expect(await report($ as never)).toContain('running')
   await ui.unmount()
 })
+
+test('the timer ends a stuck reviewer past 10 minutes with no other event, and the round stops with run-failed and the time-box in the note', async ($, on) => {
+  const waits: (() => void)[] = []
+  on('clock.every', () => new Promise<{ value: undefined }>(resolve => waits.push(() => resolve({ value: undefined }))) as never)
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL)
+  await toReview($)
+  expect(waits).toHaveLength(1)
+  // Under 10 minutes: the minute passes and the reviewer is left running.
+  seen.advance(5 * 60_000)
+  waits.shift()?.()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  expect(stops(seen)).toHaveLength(0)
+  seen.advance(6 * 60_000)
+  waits.shift()?.()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  expect(stops(seen)).toHaveLength(1)
+  expect(stops(seen)[0]).toMatchObject({ stop: { code: 'reviewer-no-verdict', skills: ['principal'], failure: 'run-failed' }, needsHuman: { kind: 'no-clean-round', note: expect.stringContaining('Cause: run-failed, time-box.') } })
+  expect(seen.spawned).toHaveLength(1)
+})

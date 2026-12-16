@@ -292,7 +292,7 @@ export const registerTurn: Register = on => {
         const known = new Set((await read($, reviews)).map(r => r.agentId))
         const agentId = spawned.deny === undefined ? (spawned.agentId ?? (await $.agent.list()).find(a => a.description === description && !known.has(a.id))?.id) : undefined
         if (agentId !== undefined) {
-          retry = { ...run, description, agentId, model: spawned.model ?? run.model, startedAt: started, status: 'running', ...(ask ? { asked: true as const, retry: undefined } : { retry: true as const }), failure: undefined, tail: undefined, blocking: undefined, optional: undefined, findings: undefined, items: undefined, verdicts: undefined, usage: undefined, costUsd: undefined, durationMs: undefined }
+          retry = { ...run, description, agentId, model: spawned.model ?? run.model, startedAt: started, status: 'running', ...(ask ? { asked: true as const, retry: undefined } : { retry: true as const, asked: undefined }), failure: undefined, tail: undefined, blocking: undefined, optional: undefined, findings: undefined, items: undefined, verdicts: undefined, usage: undefined, costUsd: undefined, durationMs: undefined }
         } else notRetried = { why: 'spawn-refused', error: (spawned.deny ?? 'no agent id').replace(/[^A-Za-z0-9_.:#/,-]+/g, '_').slice(0, 100) }
       }
       if (notRetried !== undefined) await log($, 'debug', 'run-not-run-again', { ticket: run.ticket, round: run.round, skill: run.skill, ...notRetried })
