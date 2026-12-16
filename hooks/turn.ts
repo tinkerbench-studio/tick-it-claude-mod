@@ -4,7 +4,7 @@ import type { ReviewRun, ReviewUsage, WorkRun } from '../types'
 import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS } from './state'
 import { findCurrent, refreshPullRequest, statusOnTickit, showStatus } from './board'
 import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish } from './work'
-import { gaveVerdict, optionalOnly, correction, failure, withoutStopMarks, costOf, openVerdictLines, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn } from './reviews'
+import { gaveVerdict, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn } from './reviews'
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
 import { log, noteTurn, takeTurn } from './log'
@@ -285,10 +285,14 @@ export const registerTurn: Register = on => {
       else {
         const started = await $.clock.now()
         const description = run.description ?? `tick-it review: ${run.skill} on ${run.ticket}, round ${run.round}`
-        const spawned = await $.agent.spawn({ prompt: optionalOnly(e.answer, e.reason, blockingCount) ? correction(run.prompt) : run.prompt, description, subagentType: 'general-purpose', model: run.model }).catch(error => ({ deny: error instanceof Error ? error.message : String(error) }) as { deny?: string; agentId?: string; model?: string })
-        const agentId = spawned.deny === undefined ? (spawned.agentId ?? (await $.agent.list()).find(a => a.description === description && a.id !== run.agentId)?.id) : undefined
+        // An answer with no VERDICT line is first asked once for that line alone; a run that was itself that ask, or gives none after it, is run again in full.
+        const ask = run.asked !== true && missingVerdict(e.answer, e.reason)
+        const spawned = await $.agent.spawn({ prompt: ask ? askVerdict(e.answer) : optionalOnly(e.answer, e.reason, blockingCount) ? correction(run.prompt) : run.prompt, description, subagentType: 'general-purpose', model: run.model }).catch(error => ({ deny: error instanceof Error ? error.message : String(error) }) as { deny?: string; agentId?: string; model?: string })
+        // Every run of this ticket has the same description, so the agent found by it is one no saved run has.
+        const known = new Set((await read($, reviews)).map(r => r.agentId))
+        const agentId = spawned.deny === undefined ? (spawned.agentId ?? (await $.agent.list()).find(a => a.description === description && !known.has(a.id))?.id) : undefined
         if (agentId !== undefined) {
-          retry = { ...run, description, agentId, model: spawned.model ?? run.model, startedAt: started, status: 'running', retry: true, blocking: undefined, optional: undefined, findings: undefined, items: undefined, verdicts: undefined, usage: undefined, costUsd: undefined, durationMs: undefined }
+          retry = { ...run, description, agentId, model: spawned.model ?? run.model, startedAt: started, status: 'running', ...(ask ? { asked: true as const, retry: undefined } : { retry: true as const }), failure: undefined, tail: undefined, blocking: undefined, optional: undefined, findings: undefined, items: undefined, verdicts: undefined, usage: undefined, costUsd: undefined, durationMs: undefined }
         } else notRetried = { why: 'spawn-refused', error: (spawned.deny ?? 'no agent id').replace(/[^A-Za-z0-9_.:#/,-]+/g, '_').slice(0, 100) }
       }
       if (notRetried !== undefined) await log($, 'debug', 'run-not-run-again', { ticket: run.ticket, round: run.round, skill: run.skill, ...notRetried })
@@ -300,6 +304,7 @@ export const registerTurn: Register = on => {
               ...r,
               model,
               status,
+              ...(status === 'failed' ? { failure: failureOf(e.answer, e.reason), tail: tailOf(e.answer) } : {}),
               durationMs: e.durationMs,
               usage,
               costUsd: usage === undefined ? undefined : costOf(model, usage),

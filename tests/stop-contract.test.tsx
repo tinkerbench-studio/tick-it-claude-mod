@@ -32,7 +32,7 @@ const CASES: { code: string; net: Net; run: ($: Ctx, seen: ReturnType<typeof eng
       await $.turn.complete(finishTurn('agent-1', 'Looks fine to me.'))
       await $.turn.complete(finishTurn(seen.spawned.at(-1)?.agentId, 'Still no verdict.'))
     },
-    stop: { code: 'reviewer-no-verdict', skills: ['principal'], round: 1 },
+    stop: { code: 'reviewer-no-verdict', skills: ['principal'], round: 1, failure: 'no-verdict-line' },
     need: 'principal failed or gave no VERDICT, twice in round 1',
   },
   { code: 'ci-pending', net: { pullRequests: pr({ ci: 'failure', headSha: '0123abc' }) }, run: async $ => void (await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))), stop: { code: 'ci-pending', round: 1 }, need: 'not confirmed' },

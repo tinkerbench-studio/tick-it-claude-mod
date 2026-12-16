@@ -9,7 +9,7 @@ import type { StopReport } from './work'
 import { queue, flush, plural } from './outbox'
 import { AREA_SKILL_DIR, AREA_NAMES, areaSkill, changesFor, parseChanges, touchedAreas, touchedLine, unknownChanges } from './security-areas'
 import type { Changes, Touched } from './security-areas'
-import { log } from './log'
+import { log, quote } from './log'
 import { saveResume } from './resume'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
@@ -216,11 +216,34 @@ export const optionalOnly = (answer: string, reason: string, blocking: number): 
 export const correction = (prompt: string): string =>
   `${prompt}\n\nYour earlier answer listed only OPTIONAL findings and no BLOCKING line, yet ended "VERDICT: changes". "VERDICT: changes" is only for a report that lists a BLOCKING line. Answer again: end with "VERDICT: clean" if nothing is blocking, or list the BLOCKING line (file:line and what is wrong) and end with "VERDICT: changes".`
 
+/** A reviewer run that has used this long is ended as failed, reason `time-box` (TCK-138). */
+export const TIME_BOX_MS = 10 * 60_000
+
+/** How a run failed, for the stop: `no-verdict-line` when its turn ended with an answer that has no VERDICT line, else `run-failed`. */
+export const failureOf = (answer: string, reason: string): 'run-failed' | 'no-verdict-line' => (reason === 'answer' && answer.trim() !== '' && readVerdict(answer) === undefined ? 'no-verdict-line' : 'run-failed')
+
+/** A statement of a review, not a passing remark: an answer this long (in characters) with no finding line. */
+export const STATEMENT_CHARS = 200
+
+/** Whether a run's answer has findings or a statement but no VERDICT line: the reviewer is first asked for that line alone. A short remark with no finding is no review to ask a line of, so it is run again in full. */
+export const missingVerdict = (answer: string, reason: string): boolean => {
+  if (failureOf(answer, reason) !== 'no-verdict-line') return false
+  const found = readFindings(answer)
+  return found.blocking.length + found.optional.length > 0 || answer.trim().length >= STATEMENT_CHARS
+}
+
+/** The one short turn that asks a reviewer for the verdict line: its earlier answer, then what to end with. */
+export const askVerdict = (answer: string): string =>
+  `Your earlier answer to a review ended with no "VERDICT:" line. Do not review again. Your earlier answer:\n\n${answer.slice(-6000)}\n\nAnswer with the "BLOCKING:" and "OPTIONAL:" lines of it (file:line and what is wrong; keep any "FINDING:" lines), then end with "VERDICT: clean" if no BLOCKING line is left, or with "VERDICT: changes" when you list a BLOCKING line.`
+
 /** Why a run was marked failed, for the audit log: the turn's end reason, whether a VERDICT line was found and which, and the last lines of the answer. */
 export const failure = (answer: string, reason: string): { fields: Record<string, unknown>; tail: string } => ({
   fields: { reason, verdict: readVerdict(answer) ?? 'none' },
   tail: answer.split('\n').filter(l => l.trim() !== '').slice(-3).join(' | '),
 })
+
+/** The last 3 lines of an answer as the stop's note carries them: control characters flattened, a credential-shaped word left out. */
+export const tailOf = (answer: string): string => quote(failure(answer, 'answer').tail).slice(-120)
 
 /** A BLOCKING or OPTIONAL line as a finding: "BLOCKING: path/file.ts:12 what is wrong" gives its file and line; otherwise it is all text. */
 export const parseFinding = (line: string): { severity: 'blocking' | 'optional'; file?: string; line?: number; text: string } => {
@@ -560,21 +583,28 @@ export async function hereRuns($: EngineInterface): Promise<ReviewRun[]> {
 }
 
 /** Marks the running runs `pick` chooses failed (not queued: Tick-it hears of a run only from its answer). Answers how many. */
-export async function failRuns($: EngineInterface, pick: (r: ReviewRun) => boolean): Promise<number> {
+export async function failRuns($: EngineInterface, pick: (r: ReviewRun) => boolean, marks: Partial<ReviewRun> = {}): Promise<number> {
   const repository = await repositoryHere($)
   const mine = (r: ReviewRun) => r.status === 'running' && madeHere(r, repository) && pick(r)
   const n = (await read($, reviews)).filter(mine).length
-  if (n > 0) await saveReviews($, list => list.map(r => (mine(r) ? { ...r, status: 'failed' as const } : r)))
+  if (n > 0) await saveReviews($, list => list.map(r => (mine(r) ? { ...r, status: 'failed' as const, ...marks } : r)))
   return n
 }
 
 /** A run is running only while its agent can still answer: a ticket's running run whose agent is not listed, or is listed finished, is failed. Unreadable list: nothing changes. */
 export async function failLostRuns($: EngineInterface, ticket: string): Promise<number> {
   if (!(await hereRuns($)).some(r => r.ticket === ticket && r.status === 'running')) return 0
+  const boxed = await failTimeBoxed($, ticket)
   const listed = await $.agent.list().catch(() => undefined)
   if (listed === undefined) return 0
   const live = new Set(listed.filter(a => a.status === 'running').map(a => a.id))
-  return failRuns($, r => r.ticket === ticket && !live.has(r.agentId))
+  return boxed + (await failRuns($, r => r.ticket === ticket && !live.has(r.agentId), { failure: 'run-failed' }))
+}
+
+/** A running reviewer run that has used TIME_BOX_MS ends as failed with failure `run-failed` and `timeBox` (TCK-138); answers how many. */
+export async function failTimeBoxed($: EngineInterface, ticket: string): Promise<number> {
+  const now = await $.clock.now()
+  return failRuns($, r => r.ticket === ticket && r.notApplicable === undefined && now - r.startedAt >= TIME_BOX_MS, { failure: 'run-failed', timeBox: true })
 }
 
 export async function saveReviews($: EngineInterface, fn: (list: ReviewRun[]) => ReviewRun[]) {
@@ -626,9 +656,9 @@ export async function setSteward($: EngineInterface, next: Steward | null, stop?
 }
 
 /** The mod stops stewarding: one report_session call with status stopped, the stop reason and the need, never a report followed by set_needs_human. */
-async function stopByMod($: EngineInterface, s: Steward, code: string, note: string, needNote = note, skills?: string[], extra: Partial<Steward> = {}) {
+async function stopByMod($: EngineInterface, s: Steward, code: string, note: string, needNote = note, skills?: string[], extra: Partial<Steward> = {}, failure?: 'run-failed' | 'no-verdict-line') {
   const head = await checkedOut($)
-  await setSteward($, { ...s, ...extra, phase: 'stopped', stoppedBy: 'mod', note }, { code, round: s.round, ...(skills === undefined ? {} : { skills }), ...(head === undefined ? {} : { head }), need: { kind: 'no-clean-round', note: needNote } })
+  await setSteward($, { ...s, ...extra, phase: 'stopped', stoppedBy: 'mod', note }, { code, round: s.round, ...(skills === undefined ? {} : { skills }), ...(head === undefined ? {} : { head }), ...(failure === undefined ? {} : { failure }), need: { kind: 'no-clean-round', note: needNote } })
 }
 
 const BACKSLASH = String.fromCharCode(92)
@@ -1271,8 +1301,14 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
     await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'stopped-no-verdict', skills: unreviewed.join(',') })
     // "Twice" only where the run was started again: a lost or stopped run, or one saved before retries, ran once.
     const again = [...newest.values()].filter(r => r.status === 'failed').every(r => r.retry === true)
+    // Why they failed: no-verdict-line only when every one ended with an answer that had no VERDICT line; the last 3 lines of the answer and the time-box go in the note, so the cause is on the ticket.
+    const failed = [...newest.values()].filter(r => r.status === 'failed')
+    const how = failed.every(r => r.failure === 'no-verdict-line') ? 'no-verdict-line' : 'run-failed'
+    const tail = failed.find(r => r.tail !== undefined && r.tail !== '')?.tail
     const note = `${unreviewed.join(', ')} failed or gave no VERDICT${again ? ', twice' : ''} in round ${s.round}: not a clean review, so the round is not read as clean.`
-    await stopByMod($, s, 'reviewer-no-verdict', note, note, unreviewed)
+    const cause = ` Cause: ${how}${failed.some(r => r.timeBox === true) ? ', time-box' : ''}.`
+    const needNote = tail === undefined ? `${note}${cause}` : `${note}${cause} Last lines: ${tail.slice(-Math.max(20, 200 - note.length - cause.length - 13))}`
+    await stopByMod($, s, 'reviewer-no-verdict', note, needNote, unreviewed, {}, how)
     $.ui.toast(`tick-it: ${unreviewed.join(', ')} gave no review of ${t.id} in round ${s.round}, so it is not read as clean. Over to you.`)
     return
   }

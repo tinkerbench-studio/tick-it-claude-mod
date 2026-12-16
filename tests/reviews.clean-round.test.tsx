@@ -133,7 +133,7 @@ for (const [name, first, second] of [
     await $.turn.complete(second as never)
     expect(seen.spawned).toHaveLength(2)
     expect(seen.server.find(t => t.key === 'TCK-143')?.status).toBe('In review')
-    expect(noReview(seen)).toEqual([{ repository: 'acme/web-app', key: 'TCK-143', kind: 'no-clean-round', note: 'principal failed or gave no VERDICT, twice in round 1: not a clean review, so the round is not read as clean.' }])
+    expect(noReview(seen)).toEqual([{ repository: 'acme/web-app', key: 'TCK-143', kind: 'no-clean-round', note: expect.stringContaining('principal failed or gave no VERDICT, twice in round 1: not a clean review, so the round is not read as clean.') }])
     expect(seen.submitted).toHaveLength(0)
     // The mod itself stopped (stoppedBy mod, not the stop button): a later move to In review has its fix reviewed once, which a stop button stop would not.
     expect(reports(seen).at(-1)).toMatchObject({ status: 'stopped' })
@@ -163,7 +163,7 @@ test('a round with one clean reviewer and one failed reviewer is not clean', asy
   await $.turn.complete({ ...finishTurn('agent-2', 'VERDICT: clean'), reason: 'error' as never } as never)
   await $.turn.complete({ ...finishTurn('agent-3', 'VERDICT: clean'), reason: 'error' as never } as never)
   expect(seen.server.find(t => t.key === 'TCK-143')?.status).toBe('In review')
-  expect(noReview(seen)).toEqual([{ repository: 'acme/web-app', key: 'TCK-143', kind: 'no-clean-round', note: 'security failed or gave no VERDICT, twice in round 1: not a clean review, so the round is not read as clean.' }])
+  expect(noReview(seen)).toEqual([{ repository: 'acme/web-app', key: 'TCK-143', kind: 'no-clean-round', note: expect.stringContaining('security failed or gave no VERDICT, twice in round 1: not a clean review, so the round is not read as clean.') }])
   // Stopped by the mod itself, so a later move to In review has its fix reviewed once.
   expect(reports(seen).at(-1)).toMatchObject({ status: 'stopped' })
   await $.tool.call({ tool: 'mcp__plugin_tick-it_tickit__update_ticket', tool_use_id: 'tu-again', repository: 'acme/web-app', key: 'TCK-143', status: 'In review' } as never)
@@ -189,7 +189,7 @@ test('a reviewer whose agent was lost is not started again: the round stops for 
   await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
   expect(seen.spawned).toHaveLength(2)
   expect(seen.server.find(t => t.key === 'TCK-143')?.status).toBe('In review')
-  expect(noReview(seen)).toEqual([{ repository: 'acme/web-app', key: 'TCK-143', kind: 'no-clean-round', note: 'security failed or gave no VERDICT in round 1: not a clean review, so the round is not read as clean.' }])
+  expect(noReview(seen)).toEqual([{ repository: 'acme/web-app', key: 'TCK-143', kind: 'no-clean-round', note: expect.stringContaining('security failed or gave no VERDICT in round 1: not a clean review, so the round is not read as clean.') }])
 })
 
 test('a round whose only BLOCKING line says none settles as clean', async ($, on) => {
