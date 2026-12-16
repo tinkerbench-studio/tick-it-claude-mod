@@ -23,7 +23,7 @@ test('a fourth round starts when three rounds still have blocking findings, and 
 })
 
 test('an M ticket with a limit of 4 gets rounds 1 to 4, one further round 5, and is then marked no-clean-round', async ($, on) => {
-  const seen = engine(on, { lines: 10 }, true, { '.tick-it/skills/principal/SKILL.md': SKILLS['.tick-it/skills/principal/SKILL.md'] ?? '' }, { reviewRounds: { XS: 2, S: 3, M: 4, L: 6 } })
+  const seen = engine(on, { lines: 500 }, true, { '.tick-it/skills/principal/SKILL.md': SKILLS['.tick-it/skills/principal/SKILL.md'] ?? '' }, { reviewRounds: { XS: 2, S: 3, M: 4, L: 6 } })
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-149' })
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
@@ -42,7 +42,7 @@ test('an M ticket with a limit of 4 gets rounds 1 to 4, one further round 5, and
 })
 
 test('stewarding a ticket not taken in this session reads the limit of its size from Tick-it as round 1 starts', async ($, on) => {
-  const seen = engine(on, { lines: 10 }, true, { '.tick-it/skills/principal/SKILL.md': SKILLS['.tick-it/skills/principal/SKILL.md'] ?? '' }, { reviewRounds: { XS: 2, S: 3, M: 4, L: 6 } })
+  const seen = engine(on, { lines: 500 }, true, { '.tick-it/skills/principal/SKILL.md': SKILLS['.tick-it/skills/principal/SKILL.md'] ?? '' }, { reviewRounds: { XS: 2, S: 3, M: 4, L: 6 } })
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'steward TCK-149' })
   for (const round of [1, 2, 3, 4]) {
@@ -54,7 +54,7 @@ test('stewarding a ticket not taken in this session reads the limit of its size 
 
 test('when Tick-it cannot say, or says something unusable, the mod keeps the limits it last had', async ($, on) => {
   const net: Net = { reviewRounds: { XS: 2, S: 3, M: 4, L: 6 } }
-  const seen = engine(on, { lines: 10 }, true, { '.tick-it/skills/principal/SKILL.md': SKILLS['.tick-it/skills/principal/SKILL.md'] ?? '' }, net)
+  const seen = engine(on, { lines: 500 }, true, { '.tick-it/skills/principal/SKILL.md': SKILLS['.tick-it/skills/principal/SKILL.md'] ?? '' }, net)
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-149' })
   // The next read of the settings gives no limit for M and a wrong one for S: M keeps 4.
@@ -196,7 +196,7 @@ test('reviewPrompt and the round limit use the same words as the cloud procedure
     expect(prompt.includes(word), `reviewPrompt (mod/hooks/reviews.ts) no longer says "${word}"; the cloud procedure in apps/mcp/src/sessions.ts uses it, so change both together`).toBe(true)
   }
   // The limit is the ticket size's (reviewRounds), here 4 for M: the mod's fix prompt says what startText says for the same limit.
-  const seen = engine(on, { lines: 10 }, true, { '.tick-it/skills/principal/SKILL.md': SKILLS['.tick-it/skills/principal/SKILL.md'] ?? '' }, { reviewRounds: { XS: 2, S: 3, M: 4, L: 6 } })
+  const seen = engine(on, { lines: 500 }, true, { '.tick-it/skills/principal/SKILL.md': SKILLS['.tick-it/skills/principal/SKILL.md'] ?? '' }, { reviewRounds: { XS: 2, S: 3, M: 4, L: 6 } })
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-149' })
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
@@ -229,4 +229,68 @@ test('a round whose only reviewer answers a bold BLOCKING line leaves the ticket
   await $.turn.complete(finishTurn('agent-1', '**BLOCKING:** src/a.ts:3 leaks the token\nVERDICT: changes'))
   expect(seen.server.find(t => t.key === 'TCK-143')?.status).toBe('In review')
   expect(seen.submitted.some(t => t.includes('leaks the token'))).toBe(true)
+})
+
+// TCK-135: the ceiling follows the size of the change from its changed lines, not the size the ticket declares.
+test('a ticket declared XS whose change is M gets the M round ceiling, and a ticket declared M with a small change gets the XS one', async ($, on) => {
+  const rounds = { XS: 2, S: 3, M: 4, L: 6 }
+  const big = engine(on, { lines: 500 }, true, PRINCIPAL, { reviewRounds: rounds })
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  for (const round of [1, 2, 3, 4, 5]) {
+    await $.turn.complete(finishTurn(`agent-${round}`, 'BLOCKING: still wrong'))
+    if (round < 5) await $.turn.complete(finishTurn(undefined, 'Tried again.'))
+  }
+  // TCK-143 declares XS (a ceiling of 2), its 500 changed lines are M (4): rounds 1 to 4 and the one further round 5.
+  expect(big.spawned).toHaveLength(5)
+  expect(big.submitted[3]).toContain('round 5, is the last: 4 rounds are the limit')
+})
+
+test('a ticket declared M whose change is XS stops at the XS ceiling', async ($, on) => {
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL, { reviewRounds: { XS: 2, S: 3, M: 4, L: 6 } })
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-149' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  for (const round of [1, 2, 3]) {
+    await $.turn.complete(finishTurn(`agent-${round}`, 'BLOCKING: still wrong'))
+    if (round < 3) await $.turn.complete(finishTurn(undefined, 'Tried again.'))
+  }
+  expect(seen.spawned).toHaveLength(3)
+  expect(seen.submitted[1]).toContain('round 3, is the last: 2 rounds are the limit')
+})
+
+test('the size is reread each round: a change that grows past the line of its size gets the larger ceiling', async ($, on) => {
+  const net: Net = { reviewRounds: { XS: 2, S: 3, M: 4, L: 6 } }
+  const diff = { lines: 10 }
+  const seen = engine(on, diff, true, PRINCIPAL, net)
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: still wrong'))
+  expect(seen.submitted[0]).not.toContain('is the last')
+  // The fix made the change M: the ceiling is now 4, so round 3 is not the last.
+  diff.lines = 500
+  await $.turn.complete(finishTurn(undefined, 'Tried again.'))
+  await $.turn.complete(finishTurn('agent-2', 'BLOCKING: still wrong'))
+  expect(seen.submitted.at(-1)).not.toContain('is the last')
+})
+
+// TCK-135: which reviewers run follows the size of the change (a skill's `sizes`), not the ticket's declared size.
+const BIG_ONLY = { '.tick-it/skills/principal/SKILL.md': '---\nname: principal\nsizes: M, L\n---\nBig changes only.' }
+
+test('a reviewer of sizes M and L runs for a ticket declared XS whose change is M', async ($, on) => {
+  const seen = engine(on, { lines: 500 }, true, BIG_ONLY)
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  expect(seen.spawned).toHaveLength(1)
+})
+
+test('a reviewer of sizes M and L does not run for a ticket declared M whose change is XS', async ($, on) => {
+  const seen = engine(on, { lines: 10 }, true, BIG_ONLY)
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-149' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  expect(seen.spawned).toHaveLength(0)
 })

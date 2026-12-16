@@ -177,3 +177,30 @@ test('the status read when a turn of a taken ticket ends asks for the core only'
   expect(reads.length).toBeGreaterThan(0)
   for (const c of reads) expect(c.args.include).toEqual([])
 })
+
+// ---- TCK-135: the budget follows the size of the change, not the ticket's declared size ----
+
+/** Round 1 of `ticket`, with a change of `lines` lines whose reviewer blocks; reviewSpend carries the budget Tick-it counts for the declared size. */
+const sizedRound = async ($: Ctx, on: On, ticket: string, lines: number, budgets: Record<string, number>, spent: ReturnType<typeof spend>) => {
+  const seen = engine(on, { lines }, true, PRINCIPAL, { reviewBudgets: budgets, modConfig: served({ reviewRounds: 3, reviewBudget: 1 }), reviewSpend: spent })
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: `take ${ticket}` })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: still wrong'))
+  return seen
+}
+
+test("a ticket declared XS whose change is M is held to the M budget: spend over the XS budget but under the M budget goes on", async ($, on) => {
+  // The XS budget is $1 and $2 are spent; the M budget is $5, so $3 remain and the fix is asked for.
+  const seen = await sizedRound($, on, 'TCK-143', 500, { XS: 1, S: 3, M: 5 }, spend(2, 1))
+  expect(seen.submitted).toHaveLength(1)
+  expect(seen.submitted[0]).toContain('found 1 blocking finding')
+  expect(needsHuman(seen)).toEqual([])
+})
+
+test('a ticket declared M whose change is XS is held to the XS budget: spend under the M budget but over the XS budget stops', async ($, on) => {
+  const seen = await sizedRound($, on, 'TCK-149', 10, { XS: 1, S: 3, M: 5 }, spend(2, 5))
+  expect(seen.submitted).toHaveLength(0)
+  expect(needsHuman(seen)).toHaveLength(1)
+  expect(String(needsHuman(seen)[0]?.note)).toContain('$1')
+})

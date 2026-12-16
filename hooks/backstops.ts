@@ -100,10 +100,24 @@ const haltReason = (value: unknown): string | undefined => {
   return text(halt) || undefined
 }
 
+/** Whether a halt names a ticket spending cap: its `cap` or `code` says so, or its reason does. */
+const isSpendingCap = (value: unknown): boolean => {
+  const halt = typeof value === 'object' && value !== null ? (value as { halt?: unknown }).halt : undefined
+  if (typeof halt !== 'object' || halt === null) return typeof halt === 'string' && /spending cap/i.test(halt)
+  const h = halt as { cap?: unknown; code?: unknown; reason?: unknown }
+  return (h.cap !== undefined && h.cap !== null) || h.code === 'spending-cap' || (typeof h.reason === 'string' && /spending cap/i.test(h.reason))
+}
+
 /** Any Tick-it answer that carries `halt` stops the session with code `halted` and the reason. */
 export async function heardHalt($: EngineInterface, value: unknown): Promise<void> {
   const reason = haltReason(value)
   if ((await read($, started)) === null) return
+  // A ticket spending cap warns and never stops the session (TCK-135): Tick-it raises the need, the mod says so and goes on.
+  if (reason !== undefined && isSpendingCap(value)) {
+    $.ui.toast(`tick-it: a spending cap was reached (${reason}). The session goes on; Tick-it has raised the need.`)
+    await log($, 'info', 'spending-cap-warned', { reason })
+    return
+  }
   const check = await checked($, 'remote-halt', reason === undefined ? 0 : 1, 0)
   if (reason !== undefined) await stopWith($, 'halted', reason, check)
 }

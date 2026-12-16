@@ -77,9 +77,7 @@ test('a repository’s own glob in changes runs the skill and is named to the re
 })
 
 test('a skill running for its size is still told what the change touches, without the note on sizes', async ($, on) => {
-  const seen = engine(on, { lines: 10, numstatZ: '3\t0\tapi/login.ts\0' }, true, SKILLS)
-  const sized = seen.server.find(t => t.key === 'TCK-143')
-  if (sized !== undefined) sized.size = 'M'
+  const seen = engine(on, { lines: 500, numstatZ: '500\t0\tapi/login.ts\0' }, true, SKILLS)
   const said = await done($, 'TCK-143')
   const prompt = seen.spawned[0]?.prompt ?? ''
   expect(prompt).toContain('authentication (api/login.ts)')
