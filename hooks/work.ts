@@ -317,7 +317,7 @@ export async function refreshDiff($: EngineInterface) {
 export const instructionsOf = (sent: Called): string[] => (sent.ok && Array.isArray(sent.value.instructions) ? sent.value.instructions.filter((i): i is string => typeof i === 'string') : [])
 
 /** Why the mod stopped (the typed stop of report_session) and the need that goes with it, in the same call. */
-export type StopReport = { code: string; skills?: string[]; round?: number; head?: string; need: { kind: 'no-clean-round' | 'session-stopped' | 'decide-finding'; note: string } }
+export type StopReport = { code: string; skills?: string[]; round?: number; head?: string; failure?: 'run-failed' | 'no-verdict-line'; need: { kind: 'no-clean-round' | 'session-stopped' | 'decide-finding'; note: string } }
 
 async function saveStops($: EngineInterface, list: PendingStop[]) {
   await update($, unsentStops, () => list)
@@ -500,7 +500,7 @@ export async function report($: EngineInterface, status: StartedSession['status'
     status,
     changedLines: await read($, diffLines),
     ...(summary === undefined ? {} : { summary: summary.slice(0, 500) }),
-    ...(stop === undefined ? {} : { stop: { code: stop.code, ...(stop.skills === undefined ? {} : { skills: stop.skills }), ...(stop.round === undefined ? {} : { round: stop.round }), ...(stop.head === undefined ? {} : { head: stop.head }) }, needsHuman: { kind: stop.need.kind, note: stop.need.note.slice(0, 200) } }),
+    ...(stop === undefined ? {} : { stop: { code: stop.code, ...(stop.skills === undefined ? {} : { skills: stop.skills }), ...(stop.round === undefined ? {} : { round: stop.round }), ...(stop.head === undefined ? {} : { head: stop.head }), ...(stop.failure === undefined ? {} : { failure: stop.failure }) }, needsHuman: { kind: stop.need.kind, note: stop.need.note.slice(0, 200) } }),
   }
   const sent = await callTickit($, REPORT_TOOL, args).catch(() => ({ ok: false as const, why: 'unreachable' }))
   await noteTurn($, { report: sent.ok ? 'sent' : 'failed', status })

@@ -103,6 +103,13 @@ export type ReviewRun = {
   description?: string
   /** Set on the second run of a reviewer in a round, started because the first failed or gave no verdict: it is not retried again. */
   retry?: true
+  /** Set on the short run that asks a reviewer for the VERDICT line its answer left out (TCK-138): it is not the retry; a run that gives no verdict after it is run again in full. */
+  asked?: true
+  /** Set on a failed run: `no-verdict-line` when its turn ended with an answer with no VERDICT line, else `run-failed`; sent as the stop's `failure`. `timeBox` is set when the run was ended for using 10 minutes. */
+  failure?: 'run-failed' | 'no-verdict-line'
+  timeBox?: true
+  /** The last 3 lines of a failed run's answer, clipped and with credential-shaped words left out: the stop's note says them. */
+  tail?: string
   /** The reviewer's verdict on each of those, sent to Tick-it as the run's verdicts. */
   verdicts?: { /** The Tick-it id of the finding, when it came from Tick-it: Tick-it closes that finding on a fixed or gone verdict. */ finding?: string; file?: string; text: string; verdict: 'fixed' | 'open' | 'gone'; reason: string }[]
 }
