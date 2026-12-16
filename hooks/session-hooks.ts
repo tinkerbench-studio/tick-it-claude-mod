@@ -4,7 +4,7 @@ import type { DroppedRun, OutboxRun, PendingLink, PendingStop, ReviewRun, Starte
 import { APPROVAL_MESSAGE, answeredIds, STORE_KEY, STORE_REPOSITORY_KEY, STARTED_KEY, START_LINE, CONTINUE_LINE, MERGE_LINE, BREAKDOWN_LINE, BREAKDOWN_KEY, REPORT_TOOL, REVIEWS_KEY, OUTBOX_KEY, DROPPED_KEY, UNLINKED_KEY, STOPS_KEY, RECORD_TOOL, AGENTS_TOOL } from './state'
 import { callTickit, originHere, checkoutBeside, freshBriefOf, repositoryHere, sameRepository } from './tickit'
 import { refreshBoard, showStatus } from './board'
-import { reportsForItself, instructionsOf, take, resume, report, stopWatching, watchApproval } from './work'
+import { reportsForItself, instructionsOf, take, resume, report, stopWatching, watchApproval, startHeartbeat } from './work'
 import { reportAgents, flush } from './outbox'
 import { failRuns } from './reviews'
 import { log, takeTurn } from './log'
@@ -143,6 +143,7 @@ export const registerSession: Register = on => {
       // What a command, the pane or a poll noted since the last turn end belongs to no turn: this turn's end starts from nothing (TCK-112).
       await takeTurn($)
       await update($, turnRunning, () => true)
+      await startHeartbeat($).catch(() => undefined)
       await update($, wrote, () => false)
       // A prompt the mod did not submit is a person's: the plugin-prompt loop count starts again, and prompts may follow (TCK-98).
       // The mod's own prompt matches once: the same text typed again in that turn is a person's.
@@ -212,7 +213,8 @@ export const registerSession: Register = on => {
     }
     await update($, takeFailed, () => null)
     await log($, 'debug', 'ticket-taken', { ticket: t.id, session: id, claudeSession: await $.session.id() })
-    const s: StartedSession = { id, repository, ticket: t.id, status: 'working', reportedAt: 0, claudeSession: await $.session.id(), ...(merging !== null ? { mergeOnly: true } : continuing && !APPROVAL_MESSAGE.test(e.text) ? { continued: true } : {}) }
+    const summary = continuing ? `Continuing ${t.id}.` : `Took ${t.id}.`
+    const s: StartedSession = { id, repository, ticket: t.id, status: 'working', summary, reportedAt: 0, claudeSession: await $.session.id(), ...(merging !== null ? { mergeOnly: true } : continuing && !APPROVAL_MESSAGE.test(e.text) ? { continued: true } : {}) }
     await update($, startedSession, () => s)
     await $.store.set(STARTED_KEY, s)
     const sent = await callTickit($, REPORT_TOOL, {
@@ -220,7 +222,7 @@ export const registerSession: Register = on => {
       session: id,
       status: 'working',
       claudeSessionId: await $.session.id(),
-      summary: continuing ? `Continuing ${t.id}.` : `Took ${t.id}.`,
+      summary,
     }).catch(() => ({ ok: false as const, why: 'unreachable' }))
     if (sent.ok) {
       const reported = { ...s, reportedAt: await $.clock.now() }

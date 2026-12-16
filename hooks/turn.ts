@@ -3,7 +3,7 @@ import type { Register } from 'claude-code'
 import type { ReviewRun, ReviewUsage, WorkRun } from '../types'
 import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS } from './state'
 import { findCurrent, refreshPullRequest, statusOnTickit, showStatus } from './board'
-import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish } from './work'
+import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish, stopHeartbeat } from './work'
 import { gaveVerdict, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn } from './reviews'
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
@@ -171,6 +171,7 @@ export const registerTurn: Register = on => {
         else {
           // Still waiting, but the turn is over: a throttled report asks Tick-it whether the request has been answered, and an answer that comes back with no turn running is a toast, submitted as a prompt by the approval timer.
           await update($, turnRunning, () => false)
+          stopHeartbeat()
           await report($, 'waiting', firstLine(e.answer))
         }
       }
@@ -345,6 +346,7 @@ export const registerTurn: Register = on => {
         const session = await read($, startedSession)
         await log($, 'info', 'turn-ended', { ticket: session?.ticket, report: facts.report ?? 'none', reportWhy: facts.reportWhy ?? (facts.report === undefined ? (session === null ? 'no-session' : 'not-reported') : 'none'), status: facts.status ?? 'none', prompt: facts.prompt ?? 'none', promptResult: facts.promptResult ?? 'none' }, { auditOnly: true, ...(facts.answer === undefined ? {} : { cause: facts.answer }) })
         await update($, turnRunning, () => false)
+        stopHeartbeat()
         // A turn end that ended in another branch (a review round, a fix, a merge-only end) is not a plugin prompt's idle turn: the count starts again.
         if (!counted) await update($, promptLoop, v => ({ ...v, count: 0 }))
       }

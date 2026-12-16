@@ -38,11 +38,17 @@ async function nudgeFor($: EngineInterface, ticket: string, file: string, text: 
 /** A tool that writes ran in the turn now running. */
 const wrote = atom({ plugin: 'tick-it', key: 'wrote' } as const, false)
 
+/** What the turn running has done since the last heartbeat (TCK-136): read and sent by work.ts. */
+const heartbeat = atom({ plugin: 'tick-it', key: 'heartbeat' } as const, { toolCalls: 0, filesWritten: 0, commands: 0, sentAt: 0, refused: false })
+
 export const registerTools: Register = on => {
   // Edit tracking: an edit is never refused or delayed for the ticket's size (TCK-133). The size is an estimate.
   on('tool.call', async ($, e, next) => {
     // A tool that writes: the plugin-prompt loop breaker counts only turns that wrote nothing (TCK-98).
-    if (e.tool === 'Edit' || e.tool === 'Write' || (e.tool as string) === 'MultiEdit' || (e.tool as string) === 'NotebookEdit') await update($, wrote, () => true)
+    const writes = e.tool === 'Edit' || e.tool === 'Write' || (e.tool as string) === 'MultiEdit' || (e.tool as string) === 'NotebookEdit'
+    if (writes) await update($, wrote, () => true)
+    // Counts for the heartbeat (TCK-136): every tool call, each write, each shell command. Counting never refuses or delays a call.
+    await update($, heartbeat, v => ({ ...v, toolCalls: v.toolCalls + 1, filesWritten: v.filesWritten + (writes ? 1 : 0), commands: v.commands + (e.tool === 'Bash' ? 1 : 0) })).catch(() => undefined)
     if (e.tool !== 'Edit' && e.tool !== 'Write' && (e.tool as string) !== 'MultiEdit') return next(e)
     const t = await findCurrent($)
     if (t === undefined) return next(e)

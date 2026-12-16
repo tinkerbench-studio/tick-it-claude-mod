@@ -193,6 +193,8 @@ export type StartedSession = {
   waitingLines?: number
   /** When it last reported, by the engine's clock. */
   reportedAt: number
+  /** The summary of its last report that carried one: the heartbeat repeats it unchanged (TCK-136). */
+  summary?: string
   /** The Claude Code session it belongs to: a later session in the same folder does not pick it up. */
   claudeSession?: string
   /** Started by a continue line: the ticket was already In review or Ready to merge and is not moved, so the session is done when its turn ends with the ticket not In review. */
