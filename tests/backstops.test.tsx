@@ -190,3 +190,16 @@ test('a Tick-it answer whose halt names a spending cap warns and the session goe
   expect(seen.toasts.some(t => t.includes('spending cap was reached'))).toBe(true)
   expect(seen.submitted).toContain('Do thing 1.')
 })
+
+test('a halt string that names a spending cap warns; any other halt still stops', async ($, on) => {
+  const net: Net = {}
+  const seen = await begin($, on, net)
+  net.reportAnswers = [{ halt: 'The ticket reached its spending cap', waitingOn: 'session', next: 'Do thing 1.' }]
+  await edit($, 1)
+  await $.turn.complete(finishTurn(undefined, 'Turn 1.'))
+  expect(stops(seen)).toHaveLength(0)
+  net.reportAnswers = [{ halt: { reason: 'Released by a person' }, waitingOn: 'session', next: 'Do thing 2.' }]
+  await edit($, 2)
+  await $.turn.complete(finishTurn(undefined, 'Turn 2.'))
+  expect(stops(seen)[0]).toMatchObject({ stop: { code: 'halted' } })
+})

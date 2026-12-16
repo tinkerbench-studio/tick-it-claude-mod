@@ -275,3 +275,22 @@ test('the size is reread each round: a change that grows past the line of its si
   await $.turn.complete(finishTurn('agent-2', 'BLOCKING: still wrong'))
   expect(seen.submitted.at(-1)).not.toContain('is the last')
 })
+
+// TCK-135: which reviewers run follows the size of the change (a skill's `sizes`), not the ticket's declared size.
+const BIG_ONLY = { '.tick-it/skills/principal/SKILL.md': '---\nname: principal\nsizes: M, L\n---\nBig changes only.' }
+
+test('a reviewer of sizes M and L runs for a ticket declared XS whose change is M', async ($, on) => {
+  const seen = engine(on, { lines: 500 }, true, BIG_ONLY)
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  expect(seen.spawned).toHaveLength(1)
+})
+
+test('a reviewer of sizes M and L does not run for a ticket declared M whose change is XS', async ($, on) => {
+  const seen = engine(on, { lines: 10 }, true, BIG_ONLY)
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-149' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  expect(seen.spawned).toHaveLength(0)
+})
