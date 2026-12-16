@@ -72,7 +72,7 @@ test('a skill keeps the description, model and sizes it sets, and its own name a
 test('the reviewer prompt names the size of the change, from its changed lines', async ($, on) => {
   const seen = engine(on, { lines: 10 }, true, { [OWN]: own.replace('base: principal', 'base: nonesuch') })
   await done($, 'TCK-143')
-  expect(seen.spawned[0]?.prompt).toContain('Size of the change (from its changed lines): XS.')
+  expect(seen.spawned[0]?.prompt).toContain('Ticket size: XS (the size of the change, measured from its changed lines).')
 })
 
 const ticket = { id: 'TCK-1', title: 't', epic: 'e', acceptance: [] } as never

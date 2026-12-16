@@ -206,7 +206,7 @@ export type Steward = {
   ticket: string
   round: number
   phase: StewardPhase
-  /** Shown as round x/y; the stop is the ticket size's round limit plus the round past it. */
+  /** Shown as round x/y; the stop is the round limit of the change's size plus the round past it. */
   maxRounds: number
   note?: string
   /** Stopped while a fix turn was running: that turn has not ended yet. */

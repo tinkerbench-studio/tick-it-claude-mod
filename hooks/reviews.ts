@@ -428,6 +428,7 @@ export const buildRulesOf = (body: string): string[] => {
  */
 export const buildRulesLines = (t: Ticket, skills: { folder: string; skill: ReviewSkill }[]): string[] => {
   const parts = skills
+    // The brief is written before any change exists, so this is the declared size (TCK-135).
     .filter(({ skill }) => skill.sizes === undefined || skill.sizes.includes(t.size))
     .flatMap(({ folder, skill }) => {
       const rules = buildRulesOf(`${skill.baseBody ?? ''}\n${skill.body}`)
@@ -554,7 +555,7 @@ export const contextLines = (c: ReviewContext | undefined): string[] => {
 export const reviewPrompt = (t: Ticket, skill: ReviewSkill, round: number, earlier: Earlier[] = [], head?: string, change?: ChangeReview, base?: string, context?: ReviewContext, checked: readonly string[] = []): string =>
   [
     `You are the "${skill.name}" reviewer for ticket ${t.id}: ${t.title} (epic: ${t.epic}), review round ${round}.`,
-    `Size of the change (from its changed lines): ${t.size}.`,
+    `Ticket size: ${t.size} (the size of the change, measured from its changed lines).`,
     'Acceptance:',
     ...t.acceptance.map(a => `- ${a}`),
     base === undefined
