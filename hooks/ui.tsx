@@ -1,7 +1,7 @@
 import type { MilestoneView, TicketStatus } from '../types'
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
-import { PANE, TICKET_PANE, WARN_AT, groupsOf, COLOR } from './state'
+import { PANE, TICKET_PANE, groupsOf, COLOR } from './state'
 import { linkTickets, boardStops, heldUntil, nextToTake, pickMilestone, nextMilestone, milestoneLine, milestoneOf, findCurrent, readTicket, itemCounts, waitedFor, pullRequestLine, startSession, fixCi, rerunFailed, openPullRequest } from './board'
 import { take } from './work'
 import { backstopLine } from './backstops'

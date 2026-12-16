@@ -111,3 +111,16 @@ test('the pane has no pull request actions without a pull request or a taken tic
   expect(await taken.find({ type: 'Button', key: 'open-pr' })).toBeUndefined()
   await taken.unmount()
 })
+
+test('the status line and the pane show changed lines beside the size as an estimate, never n/budget', async ($, on) => {
+  const seen = engine(on, { lines: 12 }, true, {}, { pullRequests: [{ number: 12, state: 'open', draft: false, ci: 'success' }] })
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.turn.complete({ turnId: 't1', reason: 'answer', answer: 'ok', durationMs: 1 } as never)
+  expect(seen.statuses.join('\n')).toContain('TCK-143 · 12 lines · est. XS')
+  expect(seen.statuses.join('\n')).not.toMatch(/\/100/)
+  const pane = await $.ui.mount({ plugin: 'tick-it', surface: 'desktop', component: 'Pane', requestId: 'tick-it-ticket', props: { title: 'TCK-143', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} } } as const)
+  expect(await pane.find({ type: 'Text', text: '12 lines · est. XS' })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: /\/100/ })).toBeUndefined()
+  await pane.unmount()
+})

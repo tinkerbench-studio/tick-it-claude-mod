@@ -4,7 +4,7 @@ import { withUiEvidence } from './ui-evidence'
 import { SECURE_CODING_LINE } from './security-areas'
 import type { Design } from './ui-evidence'
 import type { Approval, AttachmentRef, MemoryRef, MilestoneView, PullRequestView, Ticket, TicketSize, TicketStatus } from '../types'
-import { PANE, STORE_KEY, STORE_REPOSITORY_KEY, SIZES, MONTHS } from './state'
+import { PANE, STORE_KEY, STORE_REPOSITORY_KEY, MONTHS } from './state'
 import { callTickit, repositoryHere } from './tickit'
 import { submitPrompt } from './work'
 
@@ -81,24 +81,6 @@ export const milestoneLine = (m: MilestoneView): string => {
   const day = m.dueOn === null ? null : /^\d{4}-(\d{2})-(\d{2})$/.exec(m.dueOn)
   const due = day === null ? '' : ` · due ${MONTHS[Number(day[1]) - 1] ?? day[1]} ${Number(day[2])}`
   return `${m.title} · ${m.done}/${m.tickets} done${due}`
-}
-
-/** Lines a change touches, counted like `git diff --numstat` (added + removed). */
-export const changedLines = (before: string, after: string): number => {
-  const count = (text: string) => {
-    const lines = new Map<string, number>()
-    for (const line of text === '' ? [] : text.split('\n')) {
-      lines.set(line, (lines.get(line) ?? 0) + 1)
-    }
-    return lines
-  }
-  const was = count(before)
-  const now = count(after)
-  let changed = 0
-  for (const [line, n] of now) changed += Math.max(0, n - (was.get(line) ?? 0))
-  for (const [line, n] of was) changed += Math.max(0, n - (now.get(line) ?? 0))
-
-  return changed
 }
 
 /** Names tickets for the brief: key, title and status when the board has them. */
@@ -229,8 +211,6 @@ export const brief = (t: Ticket, board: Ticket[] = [], instructions = '', files:
     ...(instructions.trim() === '' ? [] : ['Instructions for every brief in this repository:', instructions.trim()]),
   ].join('\n')
 }
-
-/** The size after this one, or undefined for the largest. */
 
 export async function findCurrent($: EngineInterface): Promise<Ticket | undefined> {
   const id = await read($, current)
