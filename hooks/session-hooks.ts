@@ -4,7 +4,7 @@ import type { DroppedRun, OutboxRun, PendingLink, PendingStop, ReviewRun, Starte
 import { APPROVAL_MESSAGE, answeredIds, STORE_KEY, STORE_REPOSITORY_KEY, STARTED_KEY, START_LINE, CONTINUE_LINE, MERGE_LINE, BREAKDOWN_LINE, BREAKDOWN_KEY, REPORT_TOOL, REVIEWS_KEY, OUTBOX_KEY, DROPPED_KEY, UNLINKED_KEY, STOPS_KEY, RECORD_TOOL, AGENTS_TOOL } from './state'
 import { callTickit, originHere, checkoutBeside, freshBriefOf, repositoryHere, sameRepository } from './tickit'
 import { refreshBoard, showStatus } from './board'
-import { reportsForItself, instructionsOf, take, resume, report, stopWatching, watchApproval, startHeartbeat } from './work'
+import { reportsForItself, instructionsOf, take, resume, report, stopWatching, watchApproval, startHeartbeat, stopHeartbeat } from './work'
 import { reportAgents, flush } from './outbox'
 import { failRuns } from './reviews'
 import { log, takeTurn } from './log'
@@ -238,6 +238,7 @@ export const registerSession: Register = on => {
 
   on('session.end', async ($, e, next) => {
     stopWatching()
+    stopHeartbeat()
     await flush($).catch(() => undefined)
     return next(e)
   })
