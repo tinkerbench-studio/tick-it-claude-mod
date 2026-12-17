@@ -316,3 +316,11 @@ test('draft-ticket and plan-epic ask owner-only inputs as decisions, make manual
     for (const words of ['only the owner has', 'asked as one of the ticket\'s decisions when the ticket is created', 'Work only a person can do', 'never a plain acceptance check of a build ticket', 'Search the merged tickets', 'name it in the ticket and ask a decision']) expect(skill).toContain(words, `${name} no longer says "${words}"`)
   }
 })
+
+test('draft-ticket and plan-epic aim for S, name the reason for an M or L and report splitHint', () => {
+  for (const name of ['draft-ticket', 'plan-epic']) {
+    const skill = read(`skills/${name}/SKILL.md`)
+    for (const words of ['Aim for S', 'M or L', 'one line', '`splitHint`', 'do not restate it']) expect(skill).toContain(words, `${name} no longer says "${words}"`)
+  }
+  expect(read('README.md')).toContain('reports the `splitHint`')
+})
