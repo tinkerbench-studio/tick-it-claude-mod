@@ -78,6 +78,8 @@ test('an approval answer handed over with no turn running logs kind approval, ne
   await $.prompt.submit(typed(STARTED))
   await $.tool.call({ tool: REQUEST, tool_use_id: 'tu-r', repository: 'acme/web-app', key: 'TCK-151', session: 's_abc12345' } as never)
   await $.turn.complete(finishTurn(undefined, 'Asked for approval.'))
+  // The heartbeat timer's wait (TCK-136) is not the approval timer's.
+  waits.shift()
   instructions.push(ANSWER)
   waits.shift()?.()
   await new Promise(resolve => setTimeout(resolve, 20))

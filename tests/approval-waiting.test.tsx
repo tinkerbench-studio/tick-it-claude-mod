@@ -117,6 +117,8 @@ const idleWaiting = async ($: Parameters<Parameters<typeof test>[1]>[0], on: Par
   await $.prompt.submit(typed(STARTED))
   await ask($)
   await $.turn.complete(finishTurn(undefined, 'Asked for approval.'))
+  // The heartbeat timer (TCK-136) ended with the turn: its pending wait is not the approval timer's.
+  clock.waits.shift()
   return { seen, clock, diff }
 }
 

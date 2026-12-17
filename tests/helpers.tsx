@@ -119,6 +119,8 @@ export type Net = {
   mergeQueue?: boolean
   /** What report_session answers as the session's instructions, such as resolving a merge conflict. */
   reportInstructions?: string[]
+  /** A report_session call that carries a heartbeat is refused with this text (a Tick-it without the field). */
+  heartbeatRefusal?: string
   /** The next this many report_session calls are refused (Tick-it is down). */
   reportFails?: number
   /** A done report_session is refused with this text while it is set (Tick-it's refusal of a pull request that is behind its base). */
@@ -223,6 +225,7 @@ export const engine = (
       if (e.tool === 'get_repository_settings') return net.instructions === undefined ? answer({ instructions: '', canEdit: true, autoMerge: net.autoMerge, ...(net.mergeQueue === undefined ? {} : { mergeQueue: net.mergeQueue }), reviewRounds: net.reviewRounds, reviewBudgets: net.reviewBudgets, config: net.config }) : refuseOr(net.instructions)
       if (e.tool === 'report_review_agents') return answer({ agents: a.agents })
       if (e.tool === 'report_session' && net.doneRefusal !== undefined && a.status === 'done') return refuse(net.doneRefusal)
+      if (e.tool === 'report_session' && a.heartbeat !== undefined && net.heartbeatRefusal !== undefined) return refuse(net.heartbeatRefusal)
       if (refusing) {
         net.reportFails = (net.reportFails ?? 1) - 1
         return refuse('Tick-it is down')

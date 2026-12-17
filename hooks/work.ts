@@ -8,7 +8,7 @@ import { sendTickit, callTickit, repositoryHere, sameRepository } from './tickit
 import type { Called } from './tickit'
 import { findCurrent, changeTicket, showStatus, save, fromRemote, readTicket, heldUntil } from './board'
 import type { RemoteTicket } from './board'
-import { findSkills, setSteward } from './reviews'
+import { findSkills, setSteward, hereRuns } from './reviews'
 import { uiEvidenceRefusal } from './ui-check'
 import { TESTABLE_UI_FILE } from '../scripts/ui-paths.mjs'
 import { runCopiesCheck, copiesRefusal, copiesNote } from './copies-check'
@@ -507,7 +507,7 @@ export async function report($: EngineInterface, status: StartedSession['status'
   await log($, sent.ok ? 'info' : 'warn', 'report', { ticket: s.ticket, session: s.id, claudeSession: s.claudeSession, status, sent: sent.ok, ...(stop === undefined ? {} : { stop: stop.code }) })
   // A stopped session is final until a person types a prompt or Tick-it asks to resume: no prompt of the mod's own follows (TCK-98).
   if (status === 'stopped') await update($, promptLoop, v => ({ ...v, stopped: true }))
-  const next = { ...s, status, reportedAt: sent.ok ? now : s.reportedAt, ...(status === 'waiting' ? { waitingLines: await read($, diffLines) } : {}) }
+  const next = { ...s, status, ...(summary === undefined ? {} : { summary: summary.slice(0, 500) }), reportedAt: sent.ok ? now : s.reportedAt, ...(status === 'waiting' ? { waitingLines: await read($, diffLines) } : {}) }
   await update($, startedSession, () => next)
   await $.store.set(STARTED_KEY, next)
   // A stop that did not get through keeps its need; one that did, or a live report after it, makes the waiting one stale.
@@ -571,6 +571,56 @@ export function watchApproval($: EngineInterface): void {
     if ((await read($, startedSession))?.status !== 'waiting') return
     await report($, 'waiting', 'Waiting for the approval to be answered.', true)
     await handOverAnswer($)
+  })
+}
+
+/** What the turn running has done since the last heartbeat (written by the tool hooks), when the last one went, and whether Tick-it refused the field (TCK-136). */
+const heartbeat = atom({ plugin: 'tick-it', key: 'heartbeat' } as const, { toolCalls: 0, filesWritten: 0, commands: 0, sentAt: 0, refused: false })
+/** The heartbeat is sent every minute, and with nothing done only once in this long, so the 2-hour staleness rule still sees the session. */
+const QUIET_BEAT_MS = 5 * 60_000
+let heartbeatTimer: { cancel(): void } | undefined
+
+/** Stops the heartbeat timer, if one runs. */
+export function stopHeartbeat(): void {
+  heartbeatTimer?.cancel()
+  heartbeatTimer = undefined
+}
+
+/**
+ * While a turn runs in a started session, once a minute: report_session with the session's status, its last summary and what the turn has done since the last one
+ * (tool calls, writes, shell commands, review subagents running). Never awaited by a turn; a send that fails is dropped; it ends with the turn, the session, a stop, or Tick-it refusing the field (TCK-136).
+ */
+export async function startHeartbeat($: EngineInterface): Promise<void> {
+  if (heartbeatTimer !== undefined) return
+  // The first minute counts from the turn's start.
+  const began = await $.clock.now()
+  await update($, heartbeat, v => ({ ...v, toolCalls: 0, filesWritten: 0, commands: 0, sentAt: began }))
+  if (heartbeatTimer !== undefined) return
+  heartbeatTimer = $.clock.every(REPORT_EVERY_MS, async () => {
+    try {
+      const s = await read($, startedSession)
+      const beat = await read($, heartbeat)
+      if (s === null || s.status === 'done' || s.status === 'stopped' || beat.refused || !(await read($, turnRunning)) || (await stoppedBy($)) !== null) return stopHeartbeat()
+      const now = await $.clock.now()
+      const subagentsRunning = (await hereRuns($)).filter(r => r.ticket === s.ticket && r.status === 'running').length
+      const counts = { toolCalls: beat.toolCalls, filesWritten: beat.filesWritten, commands: beat.commands, subagentsRunning }
+      const quiet = Object.values(counts).every(n => n === 0)
+      if (quiet && now - beat.sentAt < QUIET_BEAT_MS) return
+      await update($, heartbeat, v => ({ ...v, toolCalls: 0, filesWritten: 0, commands: 0, sentAt: now }))
+      // The status is read again just before the send: a report made meanwhile (turn end, waiting) is not overwritten by a stale one.
+      const now2 = (await read($, startedSession)) ?? s
+      const sent = await callTickit($, REPORT_TOOL, { repository: s.repository, session: s.id, status: now2.status, ...(s.summary === undefined ? {} : { summary: s.summary }), heartbeat: counts })
+      if (sent.ok) {
+        // Its answer is handled as any report's: instructions are kept for the turn's end, and a halt stops the session.
+        await takeAnswer($, sent, now2.status)
+        await heardHalt($, sent.value)
+      } else if (sent.refused === true && /heartbeat/i.test(sent.why)) {
+        await update($, heartbeat, v => ({ ...v, refused: true }))
+        stopHeartbeat()
+      }
+    } catch {
+      // A heartbeat that fails is dropped: the next tick tries again.
+    }
   })
 }
 
