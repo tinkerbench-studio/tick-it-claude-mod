@@ -26,6 +26,14 @@ test('retro skill for a milestone compares the priority order, Ready waits and r
   for (const tool of ['get_retrospective', 'list_milestones', 'get_ticket_timeline', 'record_retrospective', 'remember']) expect(retro).toContain(`\`${tool}\``)
 })
 
+test('retro and periodic-retro read the estimate block and write an Estimates section without calling size a budget', () => {
+  for (const path of ['skills/retro/SKILL.md', 'skills/periodic-retro/SKILL.md']) {
+    const skill = read(path)
+    for (const words of ['`estimate` block', 'Estimates section', 'what the estimate missed', 'how to size', '`suggest_size`', 'docs/ticket-breakdown.md', '`remember`', 'never a fault', 'limits building']) expect(skill).toContain(words, `${path} lacks "${words}"`)
+    assert.ok(!/size budget|\bbudget\b/i.test(skill), `${path} calls size a budget`)
+  }
+})
+
 test('plan-epic has Claude reuse the repository’s labels and pass labels to plan_epic', () => {
   const skill = read('skills/plan-epic/SKILL.md')
   for (const words of ['Propose labels', '`list_tickets`', 'reuse the labels', 'every ticket with its `labels`']) expect(skill).toContain(words, `plan-epic no longer says "${words}"`)
