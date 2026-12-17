@@ -36,6 +36,8 @@ export const answeredIds = (texts: string[]): string[] => texts.flatMap(t => [..
 export const BREAKDOWN_SUGGESTION = 'Tick-it suggests breaking '
 
 export const BUDGET: Record<TicketSize, number> = { XS: 100, S: 300, M: 700, L: 1500 }
+/** The size a change of this many changed lines is (the BUDGET ceilings), whatever the ticket declares (TCK-135). */
+export const sizeOfLines = (lines: number): TicketSize => (lines <= BUDGET.XS ? 'XS' : lines <= BUDGET.S ? 'S' : lines <= BUDGET.M ? 'M' : 'L')
 export const WARN_AT = 0.8
 export const STATUSES: TicketStatus[] = ['In progress', 'In review', 'Ready to merge', 'Ready', 'Backlog', 'Done']
 /** The board's groups: Ready to merge shows only while a ticket is in it, so a board without a merge queue looks as it did. */

@@ -97,6 +97,8 @@ export type Net = {
   instructions?: string
   /** The review rounds by ticket size, as get_repository_settings answers them; not answered when absent. */
   reviewRounds?: Record<string, number>
+  /** The review budgets in dollars by ticket size, as get_repository_settings answers them; not answered when absent. */
+  reviewBudgets?: Record<string, number | null>
   /** What get_mod_config answers; 'unreachable' makes the call fail, and absent leaves it unanswered (the mod keeps its own copies). */
   modConfig?: Record<string, unknown> | 'unreachable'
   /** The reviewSpend get_ticket answers with (null when costs cannot be seen); absent leaves it out of the ticket. */
@@ -220,7 +222,7 @@ export const engine = (
         if (net.pullRequests === 'unreachable') return refuse('Tick-it is down')
         return answer({ pullRequests: (net.pullRequests ?? []).map(p => (net.noHeadSha === true ? p : { headSha: 'ab12'.repeat(10), ...p })) })
       }
-      if (e.tool === 'get_repository_settings') return net.instructions === undefined ? answer({ instructions: '', canEdit: true, autoMerge: net.autoMerge, ...(net.mergeQueue === undefined ? {} : { mergeQueue: net.mergeQueue }), reviewRounds: net.reviewRounds, config: net.config }) : refuseOr(net.instructions)
+      if (e.tool === 'get_repository_settings') return net.instructions === undefined ? answer({ instructions: '', canEdit: true, autoMerge: net.autoMerge, ...(net.mergeQueue === undefined ? {} : { mergeQueue: net.mergeQueue }), reviewRounds: net.reviewRounds, reviewBudgets: net.reviewBudgets, config: net.config }) : refuseOr(net.instructions)
       if (e.tool === 'report_review_agents') return answer({ agents: a.agents })
       if (e.tool === 'report_session' && net.doneRefusal !== undefined && a.status === 'done') return refuse(net.doneRefusal)
       if (e.tool === 'report_session' && a.heartbeat !== undefined && net.heartbeatRefusal !== undefined) return refuse(net.heartbeatRefusal)

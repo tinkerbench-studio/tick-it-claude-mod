@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { OutboxRun, PullRequestView, ReviewRun, ReviewUsage, Steward, Ticket, TicketSize, TickitRound } from '../types'
 import { SIZES, REVIEWS_KEY, SKILLS_DIR, OLD_SKILLS_DIR, BASES_DIR, KEEP_REVIEWS, MAX_FINDING_TEXT, PRICES, WARN_AT } from './state'
-import { callTickit, fetchInstructions, fetchModConfig, hasModLimits, madeHere, repositoryHere, reviewBudgetOf, roundLimit } from './tickit'
+import { callTickit, fetchInstructions, fetchModConfig, hasModLimits, madeHere, repositoryHere, reviewBudgetOf, roundLimit, actualSizeOf } from './tickit'
 import { setStatus, showStatus, refreshPullRequest, failingChecksText, servedConfig, RECHECK_LINES } from './board'
 import { report, submitPrompt, changedContent, mergeBaseOfDefault, defaultBase } from './work'
 import type { StopReport } from './work'
@@ -428,6 +428,7 @@ export const buildRulesOf = (body: string): string[] => {
  */
 export const buildRulesLines = (t: Ticket, skills: { folder: string; skill: ReviewSkill }[]): string[] => {
   const parts = skills
+    // The brief is written before any change exists, so this is the declared size (TCK-135).
     .filter(({ skill }) => skill.sizes === undefined || skill.sizes.includes(t.size))
     .flatMap(({ folder, skill }) => {
       const rules = buildRulesOf(`${skill.baseBody ?? ''}\n${skill.body}`)
@@ -554,7 +555,7 @@ export const contextLines = (c: ReviewContext | undefined): string[] => {
 export const reviewPrompt = (t: Ticket, skill: ReviewSkill, round: number, earlier: Earlier[] = [], head?: string, change?: ChangeReview, base?: string, context?: ReviewContext, checked: readonly string[] = []): string =>
   [
     `You are the "${skill.name}" reviewer for ticket ${t.id}: ${t.title} (epic: ${t.epic}), review round ${round}.`,
-    `Ticket size: ${t.size}.`,
+    `Ticket size: ${t.size} (the size of the change, measured from its changed lines).`,
     'Acceptance:',
     ...t.acceptance.map(a => `- ${a}`),
     base === undefined
@@ -822,11 +823,13 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   const ranHere = (await hereRuns($)).filter(r => r.ticket === t.id).reduce((most, r) => Math.max(most, r.round), 0)
   const carried = Math.max(recorded === undefined ? 0 : lastRecordedRound(recorded), ranHere)
   const round = first ? carried + 1 : fromRound
-  const limit = await roundLimit($, t.size, t.id)
+  // The size of the change now, from its changed lines (TCK-135), reread each round: the ceiling, the budget and the reviewers follow it, not the size the ticket declares.
+  const size = await actualSizeOf($, t)
+  const limit = await roundLimit($, size, t.id, t.size)
   // A reviewer of an earlier round still running is given up: a late answer from it changes no round.
   await failRuns($, r => r.ticket === t.id && r.round < round)
   // The fix that followed a round blocked by the pull request alone, with no budget for a reviewer round: no review agent starts, the pull request is read again and settles the round.
-  if (trigger === 'after-fix' && (await read($, steward))?.pullRequestOnly === true && (round > limit || (await read($, steward))?.afterStop === true || (await budgetStop($, t.id, await reviewedRounds($, t.id))) !== undefined)) {
+  if (trigger === 'after-fix' && (await read($, steward))?.pullRequestOnly === true && (round > limit || (await read($, steward))?.afterStop === true || (await budgetStop($, t.id, await reviewedRounds($, t.id), size, t.size)) !== undefined)) {
     // The stop button pressed while the spend was read: that round does not start.
     if ((await read($, steward))?.phase === 'stopped') {
       await update($, steward, v => (v === null ? v : { ...v, fixing: false }))
@@ -896,7 +899,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   for (const r of [...earlierRuns].filter(r => r.ticket === t.id).sort((a, b) => a.round - b.round || a.startedAt - b.startedAt))
     for (const v of r.verdicts ?? []) if (v.finding !== undefined) (v.verdict === 'open' ? closedHere.delete(v.finding) : closedHere.add(v.finding))
   const blockersOf = (folder: string) => withTickit(earlierBlockers(earlierRuns, t.id, folder, round), (remote.get(folder) ?? []).filter(f => f.id === undefined || !closedHere.has(f.id)))
-  const bySize = (skill: ReviewSkill) => skill.sizes === undefined || skill.sizes.includes(t.size)
+  const bySize = (skill: ReviewSkill) => skill.sizes === undefined || skill.sizes.includes(size)
   const sized = all.filter(({ skill }) => bySize(skill))
   // A reviewer of the size runs only when a changed file matches its paths; when the files cannot be listed, every reviewer of the size runs.
   const changedPaths = sized.some(({ skill }) => skill.paths !== undefined) ? gate.changed : null
@@ -955,7 +958,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   if (skills.length === 0) {
     await decided($, 'debug', 'round-not-started', { ticket: t.id, round, why: all.length === 0 ? 'no-skills' : sized.length === 0 ? 'no-skill-for-size' : 'no-skill-for-paths' })
     const untouched = listing ? ', and its change touches nothing that runs one whatever the size' : ''
-    const none = all.length === 0 ? `No review skills in ${SKILLS_DIR}.` : sized.length === 0 ? `None of the review skills in ${SKILLS_DIR} (${all.map(f => f.folder).join(', ')}) review a ticket of size ${t.size}${untouched}.` : `No changed file matches the paths of the review skills for size ${t.size} (${sized.map(f => f.folder).join(', ')})${untouched}.`
+    const none = all.length === 0 ? `No review skills in ${SKILLS_DIR}.` : sized.length === 0 ? `None of the review skills in ${SKILLS_DIR} (${all.map(f => f.folder).join(', ')}) review a ticket of size ${size}${untouched}.` : `No changed file matches the paths of the review skills for size ${size} (${sized.map(f => f.folder).join(', ')})${untouched}.`
     await setSteward($, { ticket: t.id, round, phase: 'done', maxRounds: limit, note: none })
     const why = await setStatus($, t.id, 'Done', sized.length === 0 ? 'Done without review: no review skill applies to this ticket.' : 'Done without review: no changed file matches the paths of any review skill that applies to this ticket.')
     if (why !== undefined) return `${none} Tick-it did not take ${t.id} to Done: ${why}.`
@@ -994,7 +997,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     if (!bySize(skill) && mine.length > 0) forChanges.push(`${folder} runs for what the change touches: ${mine.map(m => m.area).join(', ')}.`)
     const startedAt = await $.clock.now()
     const description = `tick-it review: ${skill.name} on ${t.id}, round ${round}`
-    const prompt = reviewPrompt(t, skill, round, earlier, head, change, base, context, checked)
+    const prompt = reviewPrompt({ ...t, size }, skill, round, earlier, head, change, base, context, checked)
     const spawn = async (model: string | undefined) => {
       try {
         return await $.agent.spawn({ prompt, description, subagentType: 'general-purpose', ...(model === undefined ? {} : { model }) })
@@ -1177,7 +1180,7 @@ async function autoMergeOn($: EngineInterface, repository: string): Promise<bool
  * average cost of the rounds so far is more than what remains. Undefined, so the round limit alone decides, when the ticket has no budget (get_mod_config),
  * when Tick-it cannot be read, or when reviewSpend is null (costs cannot be seen) or names no budget.
  */
-export async function budgetStop($: EngineInterface, ticket: string, rounds: number): Promise<{ budget: number; costUsd: number; reached: boolean } | undefined> {
+export async function budgetStop($: EngineInterface, ticket: string, rounds: number, size?: TicketSize, declared?: TicketSize): Promise<{ budget: number; costUsd: number; reached: boolean } | undefined> {
   const repository = await repositoryHere($)
   if (repository === undefined) return undefined
   const got = await callTickit($, 'get_ticket', { repository, key: ticket, include: [] }).catch(() => undefined)
@@ -1185,11 +1188,18 @@ export async function budgetStop($: EngineInterface, ticket: string, rounds: num
   // Costs that can no longer be seen leave no after-merge line behind from an earlier read.
   if (spend === null || (got?.ok === true && spend === undefined)) await update($, spendKept, k => ({ ...k, afterMerge: null }))
   if (spend === null || spend === undefined) return undefined
-  const { costUsd, budget, remaining } = spend
+  const { costUsd } = spend
+  let { budget, remaining } = spend
   if (typeof costUsd !== 'number') return undefined
   // The after-merge line has no budget condition: it is kept whatever the budget, and shown from here.
   await update($, spendKept, () => ({ ticket, costUsd, afterMerge: afterMergeOf((spend as { afterMerge?: unknown }).afterMerge) }))
-  if ((await reviewBudgetOf($, ticket)) === null || typeof budget !== 'number' || typeof remaining !== 'number') return undefined
+  const own = await reviewBudgetOf($, ticket, size, declared)
+  if (own === null || typeof budget !== 'number' || typeof remaining !== 'number') return undefined
+  // What Tick-it served is for the size it counts: for the change's own size the repository's figure stands, less what was spent (TCK-135).
+  if (size !== undefined && size !== declared) {
+    budget = own
+    remaining = own - costUsd
+  }
   // The spend covers every session's rounds, so it is divided by the rounds recorded for the ticket, not by this session's count alone.
   const recorded = await recordedReviews($, ticket)
   const ran = recorded === undefined ? rounds : Math.max(rounds, recorded.length)
@@ -1411,7 +1421,8 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
     repeated = stuck
     if (decidedFrom !== s.decidedFrom) s = { ...s, decidedFrom }
   }
-  const limit = await roundLimit($, t.size, t.id)
+  const size = await actualSizeOf($, t)
+  const limit = await roundLimit($, size, t.id, t.size)
   // The review of a fix made after the mod stopped is the last: it asks for no further fix or round, whatever the limit or budget say.
   // Reviewers that found nothing leave only the pull request's own finding: that is fixed and read again below, never a stop that says a reviewer still blocks.
   if ((s.round > limit || s.afterStop === true) && reviewed.length > 0) {
@@ -1433,7 +1444,7 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
     $.ui.toast(`tick-it: ${t.id}'s pull request still has ${blocking.length} blocking findings after the fix and no reviewer round is left. Over to you.`)
     return
   }
-  const over = await budgetStop($, t.id, Math.max(await reviewedRounds($, t.id), 1))
+  const over = await budgetStop($, t.id, Math.max(await reviewedRounds($, t.id), 1), size, t.size)
   // Reviewers found nothing, so what blocks is the pull request's own (CI, base): fixing it needs no reviewer spend to confirm, as the pull request can be read again. The budget does not stop the round; Claude is asked for the fix, and with no room for a reviewer round after it, the pull request alone settles the round.
   const pullRequestOnly = reviewed.length === 0
   if (over !== undefined && !pullRequestOnly) {
