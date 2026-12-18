@@ -6,23 +6,21 @@ const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'
 
 // Run with: node --test checks/*.test.mjs
 
-test('a published release asks for its pin: one rule on release.published with one ticket step, made Ready in the marketplace (TCK-107)', () => {
+test('a published release pins itself: one rule on release.published with one workflow step that runs pin.yml of the marketplace with the tag', () => {
   const rules = JSON.parse(read('.tick-it/config.json')).automations.rules
   assert.equal(rules.length, 1)
   const [rule] = rules
-  assert.equal(rule.name, 'Ticket to pin in the marketplace')
+  assert.equal(rule.name, 'Pin in the marketplace')
   assert.equal(rule.on, 'release.published')
   assert.equal(rule.steps.length, 1)
   const [step] = rule.steps
-  assert.equal(step.kind, 'ticket')
+  assert.equal(step.kind, 'workflow')
   assert.equal(step.repository, 'tinkerbench-studio/marketplace')
-  assert.equal(step.status, 'Ready')
-  assert.equal(step.title, 'Pin tick-it to {tag}')
-  assert.ok(step.acceptance.some(line => line.includes('{tag}')), 'an acceptance line names the tag')
-  assert.ok(step.description.includes('`ref` `{tag}`'), 'the description gives pin.yml its ref')
+  assert.equal(step.workflow, 'pin.yml')
+  assert.deepEqual(step.inputs, { plugin: 'tick-it', ref: '{tag}' })
 })
 
-test('the README says a release asks for its pin and where a failed ticket step shows and is retried', () => {
+test('the README says a release pins itself and where a failed step shows and is retried', () => {
   const readme = read('README.md')
-  for (const words of ['asks for its pin in the marketplace', '`Ticket to pin in the marketplace`', '`list_automation_runs`', '`retry_automation_step`', 'tinkerbench-studio/tick-it#TCK-2225']) assert.ok(readme.includes(words), `README no longer says ${words}`)
+  for (const words of ['pins itself in the marketplace', '`Pin in the marketplace`', '`pin.yml`', '`list_automation_runs`', '`retry_automation_step`']) assert.ok(readme.includes(words), `README no longer says ${words}`)
 })
