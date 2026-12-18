@@ -150,3 +150,12 @@ test('it sends nothing once the session is stopped by the steward', async ($, on
   await clock.pass()
   expect(beats(seen)).toHaveLength(0)
 })
+
+test('once the session has ended, the timer sends nothing', async ($, on) => {
+  on('session.end', () => ({ sessionId: 's' }) as never)
+  const { seen, clock } = await running($, on)
+  await $.session.end({ reason: 'exit' } as never)
+  await tool($, 'Bash', 'e1')
+  await clock.pass()
+  expect(beats(seen)).toHaveLength(0)
+})
