@@ -100,6 +100,26 @@ test('a not-applicable run on an earlier head does not skip the review of this o
   expect(seen.spawned).toHaveLength(1)
 })
 
+const failed = (round: number, headSha: string) => {
+  const e = entry(round, 0, headSha)
+  return { ...e, agents: e.agents.map(a => ({ ...a, failed: true })) }
+}
+
+test('the skill’s newest run on this head failed: its 0 blocking is no verdict, and the reviewer is started again', async ($, on) => {
+  // The clean run before it does not stand in for the failed one.
+  const seen = run(on, { timeline: [entry(1, 0, HEAD), failed(2, HEAD)] })
+  await done($)
+  expect(seen.spawned).toHaveLength(1)
+  expect(seen.spawned[0]?.description).toContain('principal on TCK-143, round 3')
+})
+
+test('a clean run on this head after a failed one, with no failed field, starts no reviewer', async ($, on) => {
+  const seen = run(on, { timeline: [failed(1, HEAD), entry(2, 0, HEAD)] })
+  await done($)
+  expect(seen.spawned).toHaveLength(0)
+  expect(seen.server.find(t => t.key === 'TCK-143')?.status).toBe('Done')
+})
+
 test('round numbers repeat across sessions: the newest entry of a skill decides', async ($, on) => {
   // As on TCK-29: three entries all numbered 1; the last one is clean on this head, an older blocking one does not count.
   const seen = run(on, { timeline: [entry(1, 1, 'cafe'), entry(1, 1, 'f00d'), entry(1, 0, HEAD)] })
