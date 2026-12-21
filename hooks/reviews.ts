@@ -883,7 +883,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   // The head only merged the base and Tick-it carries the review of the earlier commit over (reviewCarriedOver of list_pull_requests, TCK-52): no reviewer starts, and the round settles from the pull request and the acceptance ticks. An older Tick-it does not say, and the round runs as before.
   const pr = await read($, pullRequest)
   if (only === undefined && pr !== null && (await read($, pullRequestError)) === null && pr.state === 'open' && pr.reviewCarriedOver === true && (await cleanTree()) && (await settlesClean())) {
-    const earlier = ((await recordedReviews($, t.id)) ?? []).flatMap(r => r.agents).findLast(a => a.headSha !== undefined)?.headSha
+    const earlier = ((await recordedReviews($, t.id)) ?? []).flatMap(r => r.agents).findLast(a => a.headSha !== undefined && a.failed !== true)?.headSha
     const last = first ? carried : fromRound - 1
     const note = `Review carried over from the earlier commit${earlier === undefined ? '' : ` ${earlier.slice(0, 7)}`}: the head only merged the base, so no reviewer started.`
     const steward: Steward = { ticket: t.id, round: last, phase: 'reviewing', maxRounds: Math.max(limit, last), carriedOver: note, ...(ticking === true ? { ticking } : {}) }
@@ -1302,7 +1302,7 @@ export async function keptSpendPart($: EngineInterface, ticket: string) {
   return spendPart(kept.ticket === ticket ? kept.costUsd : null, await reviewBudgetOf($, ticket))
 }
 
-/** A review round Tick-it has recorded for a ticket, from its timeline: each agent's skill, blocking count and (when Tick-it names it) the head commit it reviewed. */
+/** A review round Tick-it has recorded for a ticket, from its timeline: each agent's skill, blocking count, (when Tick-it names it) the head commit it reviewed, and `failed` when its run gave no verdict. */
 export type RecordedRound = { round: number; agents: { skill: string; blocking: number; headSha?: string; failed?: true }[] }
 
 /** The review rounds Tick-it has recorded for the ticket across every session (get_ticket_timeline, review entries); undefined when they cannot be read. */
@@ -1337,7 +1337,7 @@ export async function otherReviewingSession($: EngineInterface, ticket: string):
   return (sessions as { id?: unknown; status?: unknown; live?: unknown }[]).find(s => typeof s.id === 'string' && s.id !== mine && s.status === 'reviewing' && s.live === true)?.id as string | undefined
 }
 
-/** Whether the skill's newest recorded run (the last in the timeline, which is oldest first) saw this head commit with no blocking finding; a failed run reviewed nothing, so it is not one; a run recorded as not applicable counts when it names this head too. */
+/** Whether the skill's newest recorded run (the last in the timeline, which is oldest first) saw this head commit with no blocking finding; a run recorded as not applicable counts when it names this head too, and a failed one never does (its 0 blocking is no verdict). */
 export const reviewedClean = (rounds: RecordedRound[], skill: string, head: string): boolean => {
   const newest = rounds.flatMap(r => r.agents.filter(a => a.skill === skill)).at(-1)
   return newest !== undefined && newest.failed !== true && newest.blocking === 0 && newest.headSha === head
