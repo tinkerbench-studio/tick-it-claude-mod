@@ -38,7 +38,8 @@ export const SKILLS: Record<string, string> = {
 }
 
 /** A checkout in a workspace: its origin, the commit checked out, the files changed against its base and its .tick-it files. */
-export type Checkout = { origin: string; head: string; changed: string[]; skills: Record<string, string> }
+/** `origin` '' stands for a repository with no origin remote. */
+export type Checkout = { origin: string; head: string; changed: string[]; skills: Record<string, string>; untracked?: Record<string, string> }
 /** A shell that moves among checkouts, all directly below `root`, which is in no repository: a test sets `cwd` as it goes. */
 export type Workspace = { cwd: string; root: string; checkouts: Record<string, Checkout> }
 
@@ -359,6 +360,8 @@ export const engine = (
     }
     const at = inSpace(e.path)
     if (at !== undefined) return { value: at.files[at.within] ?? '' }
+    const top = repoOf(e.path)
+    if (top !== undefined) return { value: space!.checkouts[top]!.untracked?.[e.path.slice(top.length + 1)] ?? '' }
     if (e.as !== 'bytes') return { value: skills[rel(e.path)] ?? diff.files?.[e.path] ?? untracked(e.path) ?? '' }
     const text = untracked(e.path)
     const base64 = binary(e.path) ?? (text === undefined ? undefined : btoa(String.fromCharCode(...new TextEncoder().encode(text))))
@@ -411,7 +414,8 @@ export const engine = (
       const top = repoOf((e as { init?: { cwd?: string } }).init?.cwd ?? space.cwd)
       if (top === undefined) return ok('', 128)
       const repo = space.checkouts[top]!
-      if (sub === 'remote') return ok(repo.origin)
+      if (sub === 'remote') return ok(repo.origin, repo.origin === '' ? 128 : 0)
+      if (sub === 'ls-files') return ok(Object.keys(repo.untracked ?? {}).map(f => `${f}\0`).join(''))
       if (sub === 'rev-parse' && e.argv.includes('--show-toplevel')) return ok(`${top}\n`)
       if (sub === 'rev-parse' && e.argv.at(-1) === 'HEAD') return ok(`${repo.head}\n`)
       if (sub === 'merge-base') return ok(`${'cd34'.repeat(10)}\n`)

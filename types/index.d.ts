@@ -249,6 +249,8 @@ export type ResumeState = {
   takenOnDefault: boolean
   steward: Steward | null
   reviewNext: string | null
+  /** The repository with no origin the ticket was taken in. */
+  local?: string
 }
 
 declare module 'claude-code' {
@@ -259,7 +261,7 @@ declare module 'claude-code' {
       boardError: string | null
       current: string | null
       /** The ticket in hand and the repository it was taken in, which holds wherever the shell goes. */
-      takenIn: { ticket: string; repository: string } | null
+      takenIn: { ticket: string; repository: string; local?: string } | null
       /** The ticket the details pane shows; the taken one when null. */
       viewed: string | null
       /** The link to the session last started from the ticket pane. */

@@ -1100,12 +1100,12 @@ export async function reviewAgain($: EngineInterface, byTickit = false): Promise
 /** The stewarding pane's s: no more rounds; the ticket stays In review. */
 export async function stopStewarding($: EngineInterface): Promise<string> {
   const s = await read($, steward)
-  if (s === null || s.phase === 'done' || s.phase === 'stopped') return 'Nothing is being stewarded.'
+  if (s === null || s.phase === 'done' || (s.phase === 'stopped' && s.noCheckout !== true)) return 'Nothing is being stewarded.'
   const note = `Stopped after round ${s.round}; ${s.ticket} stays In review.`
   // Stopped in the middle of a fix turn: that turn is still running, so r has no turn to start.
   // A person's action follows no decision of the mod's.
   await update($, lastDecision, () => null)
-  await setSteward($, { ...withoutStopMarks(s), phase: 'stopped', note, fixing: s.phase === 'fixing' }, { code: 'person-stopped', round: s.round, need: { kind: 'session-stopped', note } })
+  await setSteward($, { ...withoutStopMarks(s), noCheckout: undefined, phase: 'stopped', note, fixing: s.phase === 'fixing' }, { code: 'person-stopped', round: s.round, need: { kind: 'session-stopped', note } })
 
   return `tick-it: ${note}`
 }

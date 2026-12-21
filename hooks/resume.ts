@@ -9,7 +9,7 @@ const current = atom({ plugin: 'tick-it', key: 'current' } as const, null)
 const baseCommit = atom({ plugin: 'tick-it', key: 'baseCommit' } as const, null)
 const takenOnDefault = atom({ plugin: 'tick-it', key: 'takenOnDefault' } as const, false)
 const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
-const takenIn = atom({ plugin: 'tick-it', key: 'takenIn' } as const, null as { ticket: string; repository: string } | null)
+const takenIn = atom({ plugin: 'tick-it', key: 'takenIn' } as const, null as { ticket: string; repository: string; local?: string } | null)
 const reviewNext = atom({ plugin: 'tick-it', key: 'reviewNext' } as const, null)
 const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null)
 /** A resumed session whose started session came back with no taken ticket and no stewarding: it reports for itself. */
@@ -20,7 +20,7 @@ export async function saveResume($: EngineInterface): Promise<void> {
   try {
     const repository = await repositoryHere($)
     if (repository === undefined) return
-    const state: ResumeState = { claudeSession: await $.session.id(), repository, current: await read($, current), baseCommit: await read($, baseCommit), takenOnDefault: await read($, takenOnDefault), steward: await read($, steward), reviewNext: await read($, reviewNext) }
+    const state: ResumeState = { claudeSession: await $.session.id(), repository, current: await read($, current), baseCommit: await read($, baseCommit), takenOnDefault: await read($, takenOnDefault), steward: await read($, steward), reviewNext: await read($, reviewNext), ...((local) => (local === undefined ? {} : { local }))((await read($, takenIn))?.local) }
     // Once a ticket is taken the session is the mod's to report for, whatever becomes of that ticket afterwards.
     if (state.current !== null || state.steward !== null || state.reviewNext !== null) await update($, resumeUntaken, () => false)
     await $.store.set(RESUME_KEY, state)
@@ -41,7 +41,7 @@ export async function restoreResume($: EngineInterface): Promise<void> {
     if (typeof saved.reviewNext === 'string' && (await read($, reviewNext)) === null) await update($, reviewNext, () => saved.reviewNext)
     // The ticket in hand keeps the repository it was saved with.
     const inHand = saved.current ?? saved.steward?.ticket ?? saved.reviewNext
-    if (typeof inHand === 'string') await update($, takenIn, () => ({ ticket: inHand, repository: saved.repository }))
+    if (typeof inHand === 'string') await update($, takenIn, () => ({ ticket: inHand, repository: saved.repository, ...(typeof saved.local === 'string' ? { local: saved.local } : {}) }))
     // Its reviewers belonged to the old process and no agent is left to answer: restored as fixing, one round back, so the turn's end starts that same round again (a fixing steward at round r starts round r + 1).
     const held = saved.steward
     if (typeof held === 'object' && held !== null && (await read($, steward)) === null) await update($, steward, () => (held.phase === 'reviewing' ? { ...held, phase: 'fixing' as const, round: Math.max(0, held.round - 1) } : held) as Steward)

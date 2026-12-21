@@ -2,7 +2,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { engine, finishTurn, start, STARTED, typed, reports, RUN } from './helpers'
+import { engine, finishTurn, start, STARTED, typed, reports, RUN, PANE } from './helpers'
 import type { Seen, Workspace } from './helpers'
 
 const WEB = '/work/web-app'
@@ -148,4 +148,68 @@ test('after the ticket is given back, the folder the shell is in names the repos
   const before = w.seen.ticketCalls.length
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-147' })
   expect(w.seen.ticketCalls.slice(before).find(c => c.tool === 'get_ticket')?.args.repository).toBe('acme/other')
+})
+
+test('an untracked file is read in the checkout, so what it holds still picks the reviewers', async ($, on) => {
+  const w = world(on)
+  const web = w.shell.checkouts[WEB]!
+  web.skills['.tick-it/skills/keys/SKILL.md'] = '---\nname: keys\nsizes: L\nchanges: secrets\n---\nLook at keys.'
+  web.untracked = { 'app/new.ts': 'const apiKey = read()' }
+  await taken($, w, '/work')
+  await moveToReview($)
+  await $.turn.complete(finishTurn(undefined, 'Built it.'))
+  expect(descriptions(w.seen)).toContain('tick-it review: keys on TCK-151, round 1')
+})
+
+test('a take that fails from another repository leaves the waiting review in the ticket’s', async ($, on) => {
+  const w = world(on)
+  await taken($, w, WEB)
+  await moveToReview($)
+  w.shell.cwd = OTHER
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-999' })
+  await $.turn.complete(finishTurn(undefined, 'Built it.'))
+  expect(descriptions(w.seen)).toEqual(ROUND_ONE)
+  expect(w.seen.spawned.map(a => a.cwd)).toEqual([WEB])
+})
+
+const LOCAL = '/tmp/scratch'
+const scratch = (w: ReturnType<typeof world>): void => {
+  w.shell.checkouts[LOCAL] = { origin: '', head: OTHER_HEAD, changed: ['app/x.ts'], skills: {} }
+}
+
+test('a repository with no origin does not stand for a ticket taken in a checkout', async ($, on) => {
+  const w = world(on)
+  scratch(w)
+  await taken($, w, WEB)
+  w.shell.cwd = LOCAL
+  const moved = await moveToReview($)
+  expect(moved.deny).toContain('was not moved to In review: no checkout of acme/web-app was found from /tmp/scratch.')
+  await $.turn.complete(finishTurn(undefined, 'Built it.'))
+  expect(w.seen.spawned).toEqual([])
+  expect(movedTo(w.seen)).toEqual(['In progress'])
+})
+
+test('a ticket taken in a repository with no origin is still read there when the shell moves', async ($, on) => {
+  const w = world(on)
+  scratch(w)
+  w.shell.checkouts[LOCAL]!.skills = { '.tick-it/skills/principal/SKILL.md': SKILL }
+  delete w.shell.checkouts[WEB]
+  await taken($, w, LOCAL)
+  w.shell.cwd = '/tmp/elsewhere'
+  await moveToReview($)
+  await $.turn.complete(finishTurn(undefined, 'Built it.'))
+  expect(w.seen.spawned.map(a => a.cwd)).toEqual([LOCAL])
+})
+
+test('the stop button ends a round waiting for its checkout', async ($, on) => {
+  const w = world(on)
+  await taken($, w, WEB)
+  await moveToReview($)
+  w.shell.cwd = '/tmp/elsewhere'
+  await $.turn.complete(finishTurn(undefined, 'Built it.'))
+  const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+  await ui.press({ key: 'stop-stewarding' })
+  w.shell.cwd = WEB
+  await $.turn.complete(finishTurn(undefined, 'Changed folder.'))
+  expect(w.seen.spawned).toEqual([])
 })

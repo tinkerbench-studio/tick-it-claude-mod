@@ -27,7 +27,7 @@ const modLimits = atom({ plugin: 'tick-it', key: 'modLimits' } as const, { repos
 const attachments = atom({ plugin: 'tick-it', key: 'attachments' } as const, { ticket: '', files: [], memories: [] } as { ticket: string; files: AttachmentRef[]; memories: MemoryRef[] })
 /** The session Tick-it started this one as: set by its first message, reported to as the work goes on. */
 const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null)
-const takenIn = atom({ plugin: 'tick-it', key: 'takenIn' } as const, null as { ticket: string; repository: string } | null)
+const takenIn = atom({ plugin: 'tick-it', key: 'takenIn' } as const, null as { ticket: string; repository: string; local?: string } | null)
 const current = atom({ plugin: 'tick-it', key: 'current' } as const, null)
 const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
 
@@ -172,7 +172,7 @@ async function heldRepository($: EngineInterface): Promise<string | undefined> {
 /**
  * Where the ticket's git, gh and repository commands run: undefined when that is the shell's own folder, the path of the
  * repository's checkout beside or below it when the shell is elsewhere, and null when no checkout of it can be found.
- * A folder of a repository with no origin stands for the repository when no checkout is found.
+ * A ticket taken in a repository with no origin (a new project) is worked in that one when no checkout with the origin is found.
  */
 export async function checkoutDir($: EngineInterface): Promise<string | null | undefined> {
   const repository = await repositoryHere($)
@@ -181,7 +181,9 @@ export async function checkoutDir($: EngineInterface): Promise<string | null | u
   if (sameRepository(origin, repository)) return undefined
   const found = await checkoutBeside($, repository)
   if (found !== undefined) return found
-  return origin === null && (await $.process.run(['git', 'rev-parse', '--show-toplevel'])).stdout.trim() !== '' ? undefined : null
+  const local = (await read($, takenIn))?.local
+  if (local === undefined) return null
+  return (await $.process.run(['git', 'rev-parse', '--show-toplevel'])).stdout.trim() === local ? undefined : local
 }
 
 /** $.process.run in the ticket's checkout. With none to be found nothing runs and the call fails: another repository is never read in its place. */

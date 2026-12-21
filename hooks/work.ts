@@ -4,7 +4,7 @@ import type { PendingLink, PendingStop, StartedSession, Ticket, TicketStatus } f
 import { patchFiles } from './security-areas'
 import type { ChangedFile } from './security-areas'
 import { STARTED_KEY, REPORT_EVERY_MS, answeredIds, REPORT_TOOL, APPROVAL_MESSAGE, SKILLS_DIR, EMPTY_TREE, UNLINKED_KEY, STOPS_KEY, FILE_TYPES, MAX_ATTACH_BYTES, MAX_FILES, MAX_PATH, MAX_FILE_LINES } from './state'
-import { sendTickit, callTickit, repositoryHere, sameRepository, checkoutDir, noCheckoutText, pathThere, runThere } from './tickit'
+import { sendTickit, callTickit, repositoryHere, originHere, sameRepository, checkoutDir, noCheckoutText, pathThere, runThere } from './tickit'
 import type { Called } from './tickit'
 import { findCurrent, changeTicket, showStatus, save, fromRemote, readTicket, heldUntil } from './board'
 import type { RemoteTicket } from './board'
@@ -20,7 +20,7 @@ import { admit, enforce, heardHalt, noteSent, stoppedBy, typedPrompt } from './b
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
 const current = atom({ plugin: 'tick-it', key: 'current' } as const, null)
-const takenIn = atom({ plugin: 'tick-it', key: 'takenIn' } as const, null as { ticket: string; repository: string } | null)
+const takenIn = atom({ plugin: 'tick-it', key: 'takenIn' } as const, null as { ticket: string; repository: string; local?: string } | null)
 const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
 const diffLines = atom({ plugin: 'tick-it', key: 'diffLines' } as const, null)
 /** The session Tick-it started this one as: set by its first message, reported to as the work goes on. */
@@ -322,7 +322,7 @@ export async function changedContent($: EngineInterface): Promise<ChangedFile[]>
     const patch = await diffAgainstBase($, args)
     const files = new Map(patchFiles(patch !== null && patch.exitCode === 0 ? patch.stdout : '').map(f => [f.path, f.lines]))
     for (const path of numstatFiles((await numstat($, true)) ?? '').keys()) if (!files.has(path)) files.set(path, '')
-    for (const file of (await untrackedFiles($)) ?? []) files.set(file, (await readText($, file)).slice(0, MAX_AREA_TEXT))
+    for (const file of (await untrackedFiles($)) ?? []) files.set(file, (await readText($, await pathThere($, file))).slice(0, MAX_AREA_TEXT))
 
     return [...files].map(([path, lines]) => ({ path, lines }))
   } catch {
@@ -716,9 +716,28 @@ export const firstLine = (answer: string) =>
 
 /** Takes a ticket whose key is known: it is read with get_ticket, never by reading the whole board (list_tickets is for the board command and pane). */
 export async function take($: EngineInterface, id: string): Promise<Ticket | string> {
+  // With no ticket taken, the folder the shell is in names the repository of this one. A take that fails leaves the ticket in hand where it was.
+  const held = await read($, takenIn)
+  const fresh = (await read($, current)) === null
+  if (fresh) await update($, takenIn, () => null)
+  const taken = await takeHere($, id)
+  if (!fresh) return taken
+  if (typeof taken === 'string') {
+    await update($, takenIn, () => held)
+    return taken
+  }
+  // Taken in another repository: what was waiting on the ticket before is not carried on here.
+  const now = await read($, takenIn)
+  if (held !== null && now !== null && !sameRepository(held.repository, now.repository)) {
+    if ((await read($, steward))?.ticket === held.ticket) await update($, steward, () => null)
+    if ((await read($, reviewNext)) === held.ticket) await update($, reviewNext, () => null)
+    await saveResume($)
+  }
+  return taken
+}
+
+async function takeHere($: EngineInterface, id: string): Promise<Ticket | string> {
   const wanted = id.toUpperCase()
-  // With no ticket in hand, the folder the shell is in names the repository of the one taken now.
-  if ((await read($, current)) === null) await update($, takenIn, () => null)
   const problem = await readTicket($, wanted)
   if (problem !== undefined) return /\bno ticket\b/i.test(problem) ? `No ticket ${id}. Try /tick-it board.` : `Could not read ${wanted}: ${problem}.`
   // A mistyped key must not reopen finished work, though Tick-it's move rules allow it: nothing is written.
@@ -756,7 +775,8 @@ export async function take($: EngineInterface, id: string): Promise<Ticket | str
 /** Keeps the repository the ticket in hand was taken in (repositoryHere), so its Tick-it calls and checkout stay with it when the shell moves. */
 async function holdRepository($: EngineInterface, ticket: string) {
   const repository = await repositoryHere($)
-  await update($, takenIn, () => (repository === undefined ? null : { ticket, repository }))
+  const top = (await originHere($)) === null ? (await $.process.run(['git', 'rev-parse', '--show-toplevel'])).stdout.trim() : ''
+  await update($, takenIn, () => (repository === undefined ? null : { ticket, repository, ...(top === '' ? {} : { local: top }) }))
 }
 
 /** Takes a ticket into the session without moving it (a continue line): it is read with get_ticket, and its status and assignee stay as they are. */
