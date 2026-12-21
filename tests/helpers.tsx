@@ -37,6 +37,11 @@ export const SKILLS: Record<string, string> = {
   '.tick-it/skills/migrations/SKILL.md': '---\nname: migrations\nsizes: M, L\n---\nOnly big changes.',
 }
 
+/** A checkout in a workspace: its origin, the commit checked out, the files changed against its base and its .tick-it files. */
+export type Checkout = { origin: string; head: string; changed: string[]; skills: Record<string, string> }
+/** A shell that moves among checkouts, all directly below `root`, which is in no repository: a test sets `cwd` as it goes. */
+export type Workspace = { cwd: string; root: string; checkouts: Record<string, Checkout> }
+
 /** What the fake engine saw: subagents spawned, prompts submitted, toasts raised. */
 export type Seen = {
   /** The audit files the mod wrote (a test's `fs.write` handler puts them here with `audit.write`). */
@@ -47,7 +52,7 @@ export type Seen = {
   /** The Claude Code session id and the origin remote the engine answers, when a test changes them mid-run. */
   claudeSession?: string
   origin?: string
-  spawned: { prompt: string; model?: string; agentId: string; description: string }[]
+  spawned: { prompt: string; model?: string; agentId: string; description: string; cwd?: string }[]
   submitted: string[]
   /** Tick-it refuses to read tickets (a test sets it once the ticket is taken). */
   failTicketReads?: boolean
@@ -153,7 +158,7 @@ export type Net = {
 /** The engine beneath the mod: a store, a repo whose diff is `diff.lines` lines, and quiet UI calls. */
 export const engine = (
   on: On,
-  diff: { lines: number; merged?: boolean; byCommit?: Record<string, { lines?: number; numstatZ?: string; patch?: string }>; failDiff?: boolean; branch?: string; /** HEAD no longer holds the taken commit: another branch was checked out. */ leftTaken?: boolean; defaultBranch?: string; branchThrows?: boolean; siblings?: Record<string, string> | 'unlistable'; pr?: number; origin?: string | null; noCommit?: boolean; numstatZ?: string; failFiles?: boolean; changed?: string[] | null; since?: string[] | null; failUntracked?: boolean; truncateNames?: boolean; bases?: string[]; failNames?: 'exit' | 'throw'; subdir?: string; stored?: Record<string, unknown>; kept?: Map<string, unknown>; refuse?: (model: string | undefined, description: string) => string | undefined; patch?: string; dirty?: boolean; untracked?: Record<string, string>; binary?: Record<string, string>; gh?: (argv: string[]) => { exitCode: number; stdout: string; stderr: string } | undefined; pictures?: { key: string; name: string }[] | 'unreachable' | 'throws' | 'odd'; copies?: { exitCode: number; stdout: string; stderr: string } | 'hang' | 'throw'; required?: { exitCode: number; stdout: string; stderr: string } | 'hang'; ran?: { argv: string[]; stdin: unknown; timeoutMs?: unknown }[]; files?: Record<string, string>; base?: Record<string, string>; ignored?: string[]; throwShow?: boolean; remoteHead?: string; failFetch?: boolean; unpushed?: boolean; localAhead?: boolean; headNow?: string },
+  diff: { lines: number; merged?: boolean; byCommit?: Record<string, { lines?: number; numstatZ?: string; patch?: string }>; failDiff?: boolean; branch?: string; /** HEAD no longer holds the taken commit: another branch was checked out. */ leftTaken?: boolean; defaultBranch?: string; branchThrows?: boolean; siblings?: Record<string, string> | 'unlistable'; pr?: number; origin?: string | null; noCommit?: boolean; numstatZ?: string; failFiles?: boolean; changed?: string[] | null; since?: string[] | null; failUntracked?: boolean; truncateNames?: boolean; bases?: string[]; failNames?: 'exit' | 'throw'; subdir?: string; stored?: Record<string, unknown>; kept?: Map<string, unknown>; refuse?: (model: string | undefined, description: string) => string | undefined; patch?: string; dirty?: boolean; untracked?: Record<string, string>; binary?: Record<string, string>; gh?: (argv: string[]) => { exitCode: number; stdout: string; stderr: string } | undefined; pictures?: { key: string; name: string }[] | 'unreachable' | 'throws' | 'odd'; copies?: { exitCode: number; stdout: string; stderr: string } | 'hang' | 'throw'; required?: { exitCode: number; stdout: string; stderr: string } | 'hang'; ran?: { argv: string[]; stdin: unknown; timeoutMs?: unknown }[]; files?: Record<string, string>; base?: Record<string, string>; ignored?: string[]; throwShow?: boolean; remoteHead?: string; failFetch?: boolean; unpushed?: boolean; localAhead?: boolean; headNow?: string; workspace?: Workspace },
   isPlaced = true,
   skills: Record<string, string> = {},
   net: Net = {},
@@ -290,9 +295,21 @@ export const engine = (
   // A base review skill is read from the plugin's own folder, wherever that is: the map names it from skills/review-agents/bases on.
   // A secure-coding skill is read from the plugin's own folder too: the map names it from skills/secure- on.
   const rel = (path: string) => (path.includes('.tick') ? path.slice(path.indexOf('.tick')) : path.includes(BASES) ? path.slice(path.indexOf(BASES)) : path.includes('skills/secure-') ? path.slice(path.indexOf('skills/secure-')) : /\/(package\.json|node_modules)$/.test(path) ? path.slice(path.lastIndexOf('/') + 1) : path)
-  on('fs.exists', (_$, e) => ({
-    value: e.path.includes(AUDIT) ? seen.audit.files.has(e.path) : Object.keys(skills).some(path => path === rel(e.path) || path.startsWith(`${rel(e.path)}/`)),
-  }))
+  // With a workspace, .tick-it is read from the checkout the path lies in, a relative path from the shell's folder.
+  const space = diff.workspace
+  const repoOf = (dir: string) => Object.keys(space?.checkouts ?? {}).find(top => dir === top || dir.startsWith(`${top}/`))
+  const inSpace = (path: string) => {
+    if (space === undefined || !path.includes('.tick-it/')) return undefined
+    const full = path.startsWith('/') ? path : `${space.cwd}/${path}`
+    const top = repoOf(full)
+    return { files: top === undefined ? {} : space.checkouts[top]!.skills, within: top === undefined ? '' : full.slice(top.length + 1) }
+  }
+  on('session.cwd', () => ({ value: space?.cwd ?? '/repo' }))
+  on('fs.exists', (_$, e) => {
+    const at = inSpace(e.path)
+    if (at !== undefined) return { value: Object.keys(at.files).some(f => f === at.within || f.startsWith(`${at.within}/`)) }
+    return { value: e.path.includes(AUDIT) ? seen.audit.files.has(e.path) : Object.keys(skills).some(path => path === rel(e.path) || path.startsWith(`${rel(e.path)}/`)) }
+  })
   on('fs.write', (_$, e) => {
     if (seen.failWrites === true) throw new Error('EACCES')
     if (e.path.includes(AUDIT)) seen.audit.write(e.path, e.text)
@@ -302,6 +319,13 @@ export const engine = (
   on('fs.remove', (_$, e) => (seen.audit.files.delete(e.path), { value: undefined }))
   on('fs.list', (_$, e) => {
     if (e.path.includes(AUDIT)) return { value: seen.audit.list(e.path) }
+    const folder = (name: string) => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })
+    if (space !== undefined) {
+      if (e.path === space.root) return { value: Object.keys(space.checkouts).map(top => folder(top.slice(space.root.length + 1))) }
+      const at = inSpace(`${e.path}/`)
+      if (at === undefined) return { value: [] }
+      return { value: [...new Set(Object.keys(at.files).filter(f => f.startsWith(at.within)).map(f => f.slice(at.within.length).split('/')[0]!))].map(folder) }
+    }
     if (e.path === '/' && diff.siblings !== undefined) {
       if (diff.siblings === 'unlistable') throw new Error('EACCES')
       return { value: Object.keys(diff.siblings).map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }
@@ -333,6 +357,8 @@ export const engine = (
       const text = seen.audit.files.get(e.path)?.text ?? ''
       return { value: e.as === 'bytes' ? { base64: btoa(text) } : text }
     }
+    const at = inSpace(e.path)
+    if (at !== undefined) return { value: at.files[at.within] ?? '' }
     if (e.as !== 'bytes') return { value: skills[rel(e.path)] ?? diff.files?.[e.path] ?? untracked(e.path) ?? '' }
     const text = untracked(e.path)
     const base64 = binary(e.path) ?? (text === undefined ? undefined : btoa(String.fromCharCode(...new TextEncoder().encode(text))))
@@ -342,7 +368,7 @@ export const engine = (
     const refused = diff.refuse?.(e.model, e.description)
     if (refused !== undefined) return { deny: refused }
     const agentId = `agent-${seen.spawned.length + 1}`
-    seen.spawned.push({ prompt: e.prompt, model: e.model, agentId, description: e.description })
+    seen.spawned.push({ prompt: e.prompt, model: e.model, agentId, description: e.description, ...(e.cwd === undefined ? {} : { cwd: e.cwd }) })
     return { model: e.model ?? 'claude-opus-5-5', agentId }
   })
   on('agent.list', () => ({
@@ -379,6 +405,18 @@ export const engine = (
     const [cmd, sub] = e.argv
     seen.processes.push(e.argv.join(' '))
     const ok = (stdout = '', exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+    // In a workspace git answers for the folder it runs in: the call's cwd, else the shell's.
+    if (space !== undefined && cmd === 'git') {
+      if (sub === '-C') return ok(space.checkouts[e.argv[2] ?? '']?.origin ?? '', space.checkouts[e.argv[2] ?? ''] === undefined ? 128 : 0)
+      const top = repoOf((e as { init?: { cwd?: string } }).init?.cwd ?? space.cwd)
+      if (top === undefined) return ok('', 128)
+      const repo = space.checkouts[top]!
+      if (sub === 'remote') return ok(repo.origin)
+      if (sub === 'rev-parse' && e.argv.includes('--show-toplevel')) return ok(`${top}\n`)
+      if (sub === 'rev-parse' && e.argv.at(-1) === 'HEAD') return ok(`${repo.head}\n`)
+      if (sub === 'merge-base') return ok(`${'cd34'.repeat(10)}\n`)
+      if (sub === 'diff' && e.argv.includes('--name-only')) return ok(repo.changed.map(f => `${f}\0`).join(''))
+    }
     if (cmd === 'git' && sub === 'fetch') return ok('', diff.failFetch === true ? 1 : 0)
     if (cmd === 'git' && sub === 'rev-parse' && e.argv.at(-1) === 'FETCH_HEAD') return ok(`${diff.remoteHead ?? 'ab12'.repeat(10)}\n`)
     if (cmd === 'git' && sub === 'rev-list') return e.argv[2]?.startsWith('refs/heads/') ? ok(diff.localAhead === true ? 'ee55\n' : '') : ok(diff.unpushed === true ? 'ff66\n' : '')

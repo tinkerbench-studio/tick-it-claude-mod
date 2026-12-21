@@ -7,6 +7,7 @@ import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, f
 import { gaveVerdict, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn } from './reviews'
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
+import { checkoutDir, runThere } from './tickit'
 import { log, noteTurn, takeTurn } from './log'
 import { addSpend } from './backstops'
 import { saveResume } from './resume'
@@ -112,7 +113,7 @@ export const registerTurn: Register = on => {
             const moved = await finish($, 'In review')
             // Refused (a UI change with no pictures): Claude is told what is missing with its next turn.
             stillTaken = (await read($, current)) !== null
-            if (stillTaken && moved.includes(' changes the UI') && (await read($, lastUiRefusal)) !== moved) {
+            if (stillTaken && (moved.includes(' changes the UI') || moved.includes(' was not moved to In review:')) && (await read($, lastUiRefusal)) !== moved) {
               await update($, lastUiRefusal, () => moved)
               await update($, pendingInstructions, pending => [...pending, `tick-it: ${moved}`])
             }
@@ -173,7 +174,7 @@ export const registerTurn: Register = on => {
         // A session waiting on an approval stays waiting through a turn that only read: its changed lines are as they were when it began waiting.
         const onlyRead = session.status === 'waiting' && session.waitingLines === (await read($, diffLines))
         // A working report keeps Tick-it's 2-hour release away, so a turn that wrote nothing, changed no lines and moved no HEAD sends none (a change of status always goes); a stopped session sends none until a person types or Tick-it resumes it (TCK-98).
-        const headNow = (await $.process.run(['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
+        const headNow = (await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
         const linesNow = await read($, diffLines)
         const mark = await read($, workingMark)
         const progressed = mark === null || (await read($, wrote)) || mark.head !== headNow || mark.lines !== linesNow
@@ -214,7 +215,11 @@ export const registerTurn: Register = on => {
         await saveResume($)
       }
       const suggested = fixingNow?.phase === 'fixing' ? (await read($, pendingInstructions)).filter(i => i.startsWith(BREAKDOWN_SUGGESTION)) : []
-      if (fixingNow?.phase === 'fixing' && suggested.length > 0) {
+      if (fixingNow?.noCheckout === true && (await checkoutDir($)) !== null) {
+        // The checkout a round waited for is found: it starts, numbered from the rounds Tick-it has.
+        const t = (await read($, tickets)).find(one => one.id === fixingNow.ticket)
+        if (t !== undefined) await startRound($, t, 1, undefined, 'moved-by-claude')
+      } else if (fixingNow?.phase === 'fixing' && suggested.length > 0) {
         // Tick-it suggests breaking the ticket down: no further fix round starts. Claude offers the breakdown to the person, and r starts the next round if they decline.
         const note = `Breakdown suggested for ${fixingNow.ticket} after ${fixingNow.round} rounds; it stays In review until you decide (r starts round ${fixingNow.round + 1}).`
         // The offer is a turn of its own: fixing stays true while it runs, as for the stop button, so r then waits for its end rather than queueing a turn of nothing to fix.
@@ -244,7 +249,7 @@ export const registerTurn: Register = on => {
         }
         // The plugin-prompt loop breaker (TCK-98): a plugin prompt's turn that changed nothing counts; three in a row stop the prompts.
         if (began !== null) await refreshDiff($).catch(() => undefined)
-        const headNow = (await $.process.run(['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
+        const headNow = (await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
         const unchanged = began !== null && !(await read($, wrote)) && began.head === headNow && began.lines === (await read($, diffLines))
         counted = true
         await update($, promptLoop, v => ({ ...v, count: unchanged ? v.count + 1 : 0 }))
@@ -310,7 +315,8 @@ export const registerTurn: Register = on => {
         const description = run.description ?? `tick-it review: ${run.skill} on ${run.ticket}, round ${run.round}`
         // An answer with no VERDICT line is first asked once for that line alone; a run that was itself that ask, or gives none after it, is run again in full.
         const ask = run.asked !== true && missingVerdict(e.answer, e.reason)
-        const spawned = await $.agent.spawn({ prompt: ask ? askVerdict(e.answer) : optionalOnly(e.answer, e.reason, blockingCount) ? correction(run.prompt) : run.prompt, description, subagentType: 'general-purpose', model: run.model }).catch(error => ({ deny: error instanceof Error ? error.message : String(error) }) as { deny?: string; agentId?: string; model?: string })
+        const checkout = await checkoutDir($)
+        const spawned = await $.agent.spawn({ ...(typeof checkout === 'string' ? { cwd: checkout } : {}), prompt: ask ? askVerdict(e.answer) : optionalOnly(e.answer, e.reason, blockingCount) ? correction(run.prompt) : run.prompt, description, subagentType: 'general-purpose', model: run.model }).catch(error => ({ deny: error instanceof Error ? error.message : String(error) }) as { deny?: string; agentId?: string; model?: string })
         // Every run of this ticket has the same description, so the agent found by it is one no saved run has.
         const known = new Set((await read($, reviews)).map(r => r.agentId))
         const agentId = spawned.deny === undefined ? (spawned.agentId ?? (await $.agent.list()).find(a => a.description === description && !known.has(a.id))?.id) : undefined

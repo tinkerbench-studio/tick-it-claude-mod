@@ -1,0 +1,151 @@
+// The shell outside the ticket's checkout (TCK-148): the review reads the ticket's repository, or does not start.
+import { expect, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
+
+import { engine, finishTurn, start, STARTED, typed, reports, RUN } from './helpers'
+import type { Seen, Workspace } from './helpers'
+
+const WEB = '/work/web-app'
+const OTHER = '/work/other'
+const WEB_HEAD = 'aa11'.repeat(10)
+const OTHER_HEAD = 'bb22'.repeat(10)
+const SKILL = '---\nname: principal\npaths: app/**\n---\nCheck the tests prove each decision.'
+
+/** Two checkouts under /work, which is in no repository; /tmp/elsewhere holds nothing. */
+const world = (on: On, over: { skills?: boolean; stored?: Record<string, unknown> } = {}) => {
+  const shell: Workspace = {
+    cwd: '/work',
+    root: '/work',
+    checkouts: {
+      [WEB]: { origin: 'git@github.com:acme/web-app.git\n', head: WEB_HEAD, changed: ['app/cards.ts'], skills: over.skills === false ? {} : { '.tick-it/skills/principal/SKILL.md': SKILL } },
+      [OTHER]: { origin: 'git@github.com:acme/other.git\n', head: OTHER_HEAD, changed: ['docs/notes.md'], skills: { '.tick-it/skills/wrong/SKILL.md': '---\nname: wrong\n---\nAnother repository.' } },
+    },
+  }
+  const seen = engine(on, { lines: 4, changed: ['app/cards.ts'], stored: over.stored, workspace: shell })
+  return { seen, shell }
+}
+
+type Engine$ = Parameters<typeof start>[0] & Parameters<Parameters<typeof test>[1]>[0]
+
+/** A session Tick-it started for TCK-151, with the shell where `cwd` says. */
+const taken = async ($: Engine$, w: ReturnType<typeof world>, cwd: string) => {
+  w.shell.cwd = cwd
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+}
+/** Ends the one reviewer's turn, and gives the commit its recorded run names. */
+const reviewedHead = async ($: Engine$, seen: Seen) => {
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  return seen.recorded.flatMap(c => c.args.runs).find(r => r.kind === undefined || r.kind === 'review')?.headSha
+}
+const moveToReview = ($: Engine$) => $.tool.call({ tool: 'mcp__plugin_tick-it_tickit__update_ticket', tool_use_id: 'tu-1', repository: 'acme/web-app', key: 'TCK-151', status: 'In review' } as never) as Promise<{ deny?: string; context?: string[] }>
+const ticket = (seen: Seen) => seen.server.find(t => t.key === 'TCK-151')
+const movedTo = (seen: Seen) => seen.ticketCalls.filter(c => c.tool === 'update_ticket').map(c => c.args.status)
+const descriptions = (seen: Seen) => seen.spawned.map(a => a.description)
+const ROUND_ONE = ['tick-it review: principal on TCK-151, round 1']
+
+test('with the shell above the checkout, in no repository, a round starts with the checkout’s review skills', async ($, on) => {
+  const w = world(on)
+  await taken($, w, '/work')
+  await moveToReview($)
+  await $.turn.complete(finishTurn(undefined, 'Built it.'))
+  expect(descriptions(w.seen)).toEqual(ROUND_ONE)
+  expect(w.seen.spawned.map(a => a.cwd)).toEqual([WEB])
+  expect(movedTo(w.seen)).toEqual(['In progress', 'In review'])
+  expect(await reviewedHead($, w.seen)).toBe(WEB_HEAD)
+})
+
+test('with the shell in another repository’s checkout, the round reads the skills, changed files and head from the ticket’s', async ($, on) => {
+  const w = world(on)
+  await taken($, w, WEB)
+  w.shell.cwd = OTHER
+  await moveToReview($)
+  await $.turn.complete(finishTurn(undefined, 'Built it.'))
+  // principal reviews app/**, which only the ticket's checkout changed; the other repository's skill never runs.
+  expect(descriptions(w.seen)).toEqual(ROUND_ONE)
+  expect(w.seen.spawned.map(a => a.cwd)).toEqual([WEB])
+  expect(await reviewedHead($, w.seen)).toBe(WEB_HEAD)
+  expect(w.seen.ticketCalls.filter(c => c.tool === 'list_pull_requests').every(c => c.args.repository === 'acme/web-app')).toBe(true)
+})
+
+test('with no checkout to be found, Claude’s move to In review is refused with why and what to do', async ($, on) => {
+  const w = world(on)
+  await taken($, w, WEB)
+  w.shell.cwd = '/tmp/elsewhere'
+  const moved = await moveToReview($)
+  expect(moved.deny).toContain('TCK-151 is still yours and was not moved to In review: no checkout of acme/web-app was found from /tmp/elsewhere. Change into its checkout, or clone it')
+  await $.turn.complete(finishTurn(undefined, 'Built it.'))
+  expect(w.seen.spawned).toEqual([])
+  expect(ticket(w.seen)?.status).toBe('In progress')
+  expect(movedTo(w.seen)).toEqual(['In progress'])
+})
+
+test('a checkout gone by the turn’s end starts no round and is not Done; the round starts once it is found', async ($, on) => {
+  const w = world(on)
+  await taken($, w, WEB)
+  await moveToReview($)
+  w.shell.cwd = '/tmp/elsewhere'
+  await $.turn.complete(finishTurn(undefined, 'Built it.'))
+  expect(w.seen.spawned).toEqual([])
+  expect(ticket(w.seen)?.status).toBe('In review')
+  expect(movedTo(w.seen)).toEqual(['In progress', 'In review'])
+  const told = w.seen.submitted.filter(p => p.includes('No review started for TCK-151'))
+  expect(told).toHaveLength(1)
+  expect(told[0]).toContain('no checkout of acme/web-app was found from /tmp/elsewhere. Change into its checkout')
+  expect(told[0]).toContain('set_needs_human')
+  // A turn that ends with it still missing says no more and starts nothing.
+  await $.turn.complete(finishTurn(undefined, 'Looking.'))
+  expect(w.seen.submitted.filter(p => p.includes('No review started'))).toHaveLength(1)
+  expect(w.seen.spawned).toEqual([])
+  w.shell.cwd = '/work'
+  await $.turn.complete(finishTurn(undefined, 'Changed folder.'))
+  expect(descriptions(w.seen)).toEqual(ROUND_ONE)
+  expect(w.seen.spawned.map(a => a.cwd)).toEqual([WEB])
+})
+
+test('/tick-it done with no checkout hands Claude the reason, and moves nothing', async ($, on) => {
+  const w = world(on)
+  await taken($, w, WEB)
+  w.shell.cwd = '/tmp/elsewhere'
+  const answer = (await $.command.run({ command: 'tick-it', args: 'done', ...RUN })) as { text: string; context?: string[] }
+  expect(answer.context?.join(' ')).toContain('no checkout of acme/web-app was found')
+  expect(movedTo(w.seen)).toEqual(['In progress'])
+  expect(w.seen.spawned).toEqual([])
+})
+
+const RESUMED = { 'started-session': { id: 's_abc12345', repository: 'acme/web-app', ticket: 'TCK-151', status: 'working', reportedAt: 0, claudeSession: 'session-1' } }
+const agentReports = (seen: Seen) => seen.ticketCalls.filter(c => c.tool === 'report_review_agents').map(c => c.args)
+
+test('with no checkout of the session’s repository, no review agents are reported', async ($, on) => {
+  const w = world(on, { stored: RESUMED })
+  w.shell.cwd = '/tmp/elsewhere'
+  await start($)
+  expect(agentReports(w.seen)).toEqual([])
+})
+
+test('from above the checkout, the review agents reported are the checkout’s', async ($, on) => {
+  const w = world(on, { stored: RESUMED })
+  await start($)
+  expect(agentReports(w.seen)).toMatchObject([{ repository: 'acme/web-app', agents: [{ skill: 'principal' }] }])
+})
+
+test('a checkout found with no review skills goes to Done without review, as before', async ($, on) => {
+  const w = world(on, { skills: false })
+  await taken($, w, '/work')
+  await moveToReview($)
+  await $.turn.complete(finishTurn(undefined, 'Built it.'))
+  expect(w.seen.spawned).toEqual([])
+  expect(ticket(w.seen)?.status).toBe('Done')
+  expect(w.seen.submitted.filter(p => p.includes('No review started'))).toEqual([])
+  expect(reports(w.seen).some(r => String(r.summary).includes('No review skills in .tick-it/skills.'))).toBe(true)
+})
+
+test('after the ticket is given back, the folder the shell is in names the repository again', async ($, on) => {
+  const w = world(on)
+  await taken($, w, WEB)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'drop' })
+  w.shell.cwd = OTHER
+  const before = w.seen.ticketCalls.length
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-147' })
+  expect(w.seen.ticketCalls.slice(before).find(c => c.tool === 'get_ticket')?.args.repository).toBe('acme/other')
+})

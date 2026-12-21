@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface } from 'claude-code'
+import type { EngineInterface, ProcessRunInit, ProcessRunResult } from 'claude-code'
 import type { AttachmentRef, MemoryRef, Ticket, TicketSize } from '../types'
 
 import { heardHalt, setLimits } from './backstops'
@@ -27,6 +27,9 @@ const modLimits = atom({ plugin: 'tick-it', key: 'modLimits' } as const, { repos
 const attachments = atom({ plugin: 'tick-it', key: 'attachments' } as const, { ticket: '', files: [], memories: [] } as { ticket: string; files: AttachmentRef[]; memories: MemoryRef[] })
 /** The session Tick-it started this one as: set by its first message, reported to as the work goes on. */
 const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null)
+const takenIn = atom({ plugin: 'tick-it', key: 'takenIn' } as const, null as { ticket: string; repository: string } | null)
+const current = atom({ plugin: 'tick-it', key: 'current' } as const, null)
+const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
 
 /** The version sent as modVersion: MOD_VERSION, unless a test set MOD_VERSION_TEST_KEY. */
 async function versionSent($: EngineInterface): Promise<string> {
@@ -140,12 +143,11 @@ export async function originHere($: EngineInterface): Promise<string | null | un
 /** Whether two repository names (owner/name) are the same one: GitHub names carry no letter case, and Tick-it compares them lower-cased. */
 export const sameRepository = (a: unknown, b: unknown): boolean => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase()
 
-/** A folder beside this repository's top level whose origin is `repository`, as its path; undefined when there is none or the folders cannot be listed. */
+/** A folder whose origin is `repository`, as its path: one beside this repository's top level, or, when the shell's folder is in no repository, one directly below it. Undefined when there is none or the folders cannot be listed. */
 export async function checkoutBeside($: EngineInterface, repository: string): Promise<string | undefined> {
   try {
     const top = (await $.process.run(['git', 'rev-parse', '--show-toplevel'])).stdout.trim()
-    const parent = top.slice(0, top.lastIndexOf('/')) || '/'
-    if (top === '') return undefined
+    const parent = top === '' ? await $.session.cwd() : top.slice(0, top.lastIndexOf('/')) || '/'
     for (const entry of await $.fs.list(parent)) {
       if (entry.kind === 'file') continue
       const path = `${parent === '/' ? '' : parent}/${entry.name}`
@@ -159,12 +161,57 @@ export async function checkoutBeside($: EngineInterface, repository: string): Pr
   return undefined
 }
 
+/** The repository the ticket in hand was taken in; undefined with no ticket, or once its stewarding is done. It holds wherever the shell goes. */
+async function heldRepository($: EngineInterface): Promise<string | undefined> {
+  const held = await read($, takenIn)
+  if (held === null) return undefined
+  const s = await read($, steward)
+  return (await read($, current)) === null && s?.ticket === held.ticket && s.phase === 'done' ? undefined : held.repository
+}
+
 /**
- * The Tick-it repository this folder is: its GitHub origin, or, in a folder
+ * Where the ticket's git, gh and repository commands run: undefined when that is the shell's own folder, the path of the
+ * repository's checkout beside or below it when the shell is elsewhere, and null when no checkout of it can be found.
+ * A folder of a repository with no origin stands for the repository when no checkout is found.
+ */
+export async function checkoutDir($: EngineInterface): Promise<string | null | undefined> {
+  const repository = await repositoryHere($)
+  if (repository === undefined) return undefined
+  const origin = await originHere($)
+  if (sameRepository(origin, repository)) return undefined
+  const found = await checkoutBeside($, repository)
+  if (found !== undefined) return found
+  return origin === null && (await $.process.run(['git', 'rev-parse', '--show-toplevel'])).stdout.trim() !== '' ? undefined : null
+}
+
+/** $.process.run in the ticket's checkout. With none to be found nothing runs and the call fails: another repository is never read in its place. */
+export async function runThere($: EngineInterface, argv: readonly string[], init?: ProcessRunInit): Promise<ProcessRunResult> {
+  const dir = await checkoutDir($)
+  if (dir === null) return { exitCode: 1, stdout: '', stderr: 'no checkout of the repository was found', isStdoutTruncated: false, isStderrTruncated: false }
+  if (dir === undefined) return init === undefined ? $.process.run(argv) : $.process.run(argv, init)
+  return $.process.run(argv, { ...init, cwd: dir })
+}
+
+/** A path of the repository's, as $.fs reads it from the shell's folder. */
+export async function pathThere($: EngineInterface, path: string): Promise<string> {
+  const dir = await checkoutDir($)
+  return typeof dir === 'string' ? `${dir}/${path}` : path
+}
+
+/** What Claude or the person is told when the ticket's checkout cannot be found: why, and what to do. */
+export async function noCheckoutText($: EngineInterface): Promise<string> {
+  return `no checkout of ${(await repositoryHere($)) ?? 'the repository'} was found from ${await $.session.cwd()}. Change into its checkout, or clone it into a folder directly below this one (beside it, when this folder is another repository).`
+}
+
+/**
+ * The Tick-it repository this session works in: the one its ticket was taken in,
+ * else this folder's GitHub origin, or, in a folder
  * with no origin at all (a new project not yet pushed), the repository of the
  * session Tick-it started this one as.
  */
 export async function repositoryHere($: EngineInterface): Promise<string | undefined> {
+  const held = await heldRepository($)
+  if (held !== undefined) return held
   const origin = await originHere($)
   if (origin !== null) return origin
   return (await read($, startedSession))?.repository

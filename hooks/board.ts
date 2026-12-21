@@ -5,7 +5,7 @@ import { SECURE_CODING_LINE } from './security-areas'
 import type { Design } from './ui-evidence'
 import type { Approval, AttachmentRef, MemoryRef, MilestoneView, PullRequestView, Ticket, TicketSize, TicketStatus } from '../types'
 import { PANE, STORE_KEY, STORE_REPOSITORY_KEY, MONTHS } from './state'
-import { callTickit, repositoryHere } from './tickit'
+import { callTickit, repositoryHere, runThere } from './tickit'
 import { submitPrompt } from './work'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
@@ -443,7 +443,7 @@ export async function rerunFailed($: EngineInterface): Promise<string> {
   const pr = await read($, pullRequest)
   if (pr === null) return 'tick-it: there is no pull request to re-run.'
   // The pull request's own branch, not the one this folder happens to have checked out.
-  const head = await $.process.run(['gh', 'pr', 'view', String(pr.number), '--json', 'headRefName']).catch(() => undefined)
+  const head = await runThere($, ['gh', 'pr', 'view', String(pr.number), '--json', 'headRefName']).catch(() => undefined)
   if (head === undefined) return 'tick-it: could not re-run: gh did not start.'
   if (head.exitCode !== 0) return `tick-it: could not read the branch of #${pr.number}: ${(head.stderr.trim() || 'gh failed').slice(0, 150)}`
   let branch = ''
@@ -454,7 +454,7 @@ export async function rerunFailed($: EngineInterface): Promise<string> {
     // Not JSON: no branch.
   }
   if (branch === '') return `tick-it: could not read the branch of #${pr.number} from gh.`
-  const listed = await $.process.run(['gh', 'run', 'list', '--branch', branch, '--limit', '100', '--json', 'databaseId,workflowName,conclusion']).catch(() => undefined)
+  const listed = await runThere($, ['gh', 'run', 'list', '--branch', branch, '--limit', '100', '--json', 'databaseId,workflowName,conclusion']).catch(() => undefined)
   if (listed === undefined) return 'tick-it: could not re-run: gh did not start.'
   if (listed.exitCode !== 0) return `tick-it: could not list the runs of ${branch}: ${(listed.stderr.trim() || 'gh failed').slice(0, 150)}`
   let runs: { databaseId?: unknown; workflowName?: unknown; conclusion?: unknown }[] = []
@@ -474,7 +474,7 @@ export async function rerunFailed($: EngineInterface): Promise<string> {
   if (failed.length === 0) return `tick-it: no failed run to re-run on ${branch}.`
   const refused: string[] = []
   for (const r of failed) {
-    const out = await $.process.run(['gh', 'run', 'rerun', String(r.databaseId), '--failed']).catch(() => undefined)
+    const out = await runThere($, ['gh', 'run', 'rerun', String(r.databaseId), '--failed']).catch(() => undefined)
     if (out === undefined || out.exitCode !== 0) refused.push(`${String(r.workflowName)}: ${(out === undefined ? 'gh did not start' : out.stderr.trim() || 'gh failed').slice(0, 100)}`)
   }
   if (refused.length > 0) return `tick-it: re-running ${failed.length - refused.length} of ${failed.length} runs on ${branch}; could not re-run ${refused.join('; ')}`
@@ -485,7 +485,7 @@ export async function rerunFailed($: EngineInterface): Promise<string> {
 export async function openPullRequest($: EngineInterface): Promise<string> {
   const pr = await read($, pullRequest)
   if (pr === null) return 'tick-it: there is no pull request to open.'
-  const out = await $.process.run(['gh', 'pr', 'view', String(pr.number), '--web']).catch(() => undefined)
+  const out = await runThere($, ['gh', 'pr', 'view', String(pr.number), '--web']).catch(() => undefined)
   if (out === undefined) return 'tick-it: could not open the pull request: gh did not start.'
   if (out.exitCode !== 0) return `tick-it: could not open #${pr.number}: ${(out.stderr.trim() || 'gh failed').slice(0, 150)}`
   return `tick-it: opened #${pr.number} on GitHub.`

@@ -51,8 +51,10 @@ export const registerCommand: Register = on => {
         if (t !== undefined) await recordPullRequest($, t.id).catch(() => undefined)
         const moved = await finish($, 'In review')
         // Stewarding starts only once Tick-it has the ticket in review.
-        if (t === undefined || (await read($, current)) !== null) return { text: moved }
-        return { text: `${moved}\n${await startRound($, t, 1)}` }
+        // Refused for want of a checkout: Claude is told too, as it is the one to get it.
+        if (t === undefined || (await read($, current)) !== null) return { text: moved, ...(moved.includes(' was not moved to In review:') ? { context: [`tick-it: ${moved}`] } : {}) }
+        const started = await startRound($, t, 1)
+        return { text: `${moved}\n${started}`, ...((await read($, steward))?.noCheckout === true ? { context: [`tick-it: ${started}`] } : {}) }
       }
       case 'steward': {
         const id = (rest[0] ?? (await read($, steward))?.ticket ?? '').toUpperCase()
@@ -66,7 +68,7 @@ export const registerCommand: Register = on => {
         const why = await setStatus($, t.id, 'In review')
         if (why !== undefined) return { text: `Could not move ${t.id} to In review: ${why}.` }
         const started = await startRound($, t, 1, undefined, 'steward-command')
-        return { text: stale.note === undefined ? started : `${stale.note}\n${started}` }
+        return { text: stale.note === undefined ? started : `${stale.note}\n${started}`, ...((await read($, steward))?.noCheckout === true ? { context: [`tick-it: ${started}`] } : {}) }
       }
       case 'reviews':
         return { text: `${await reviewReport($, rest[0])}\n${await syncLine($)}` }

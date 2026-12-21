@@ -9,6 +9,7 @@ const current = atom({ plugin: 'tick-it', key: 'current' } as const, null)
 const baseCommit = atom({ plugin: 'tick-it', key: 'baseCommit' } as const, null)
 const takenOnDefault = atom({ plugin: 'tick-it', key: 'takenOnDefault' } as const, false)
 const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
+const takenIn = atom({ plugin: 'tick-it', key: 'takenIn' } as const, null as { ticket: string; repository: string } | null)
 const reviewNext = atom({ plugin: 'tick-it', key: 'reviewNext' } as const, null)
 const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null)
 /** A resumed session whose started session came back with no taken ticket and no stewarding: it reports for itself. */
@@ -38,6 +39,9 @@ export async function restoreResume($: EngineInterface): Promise<void> {
     if (typeof saved.baseCommit === 'string' && (await read($, baseCommit)) === null) await update($, baseCommit, () => saved.baseCommit)
     if (saved.takenOnDefault === true) await update($, takenOnDefault, () => true)
     if (typeof saved.reviewNext === 'string' && (await read($, reviewNext)) === null) await update($, reviewNext, () => saved.reviewNext)
+    // The ticket in hand keeps the repository it was saved with.
+    const inHand = saved.current ?? saved.steward?.ticket ?? saved.reviewNext
+    if (typeof inHand === 'string') await update($, takenIn, () => ({ ticket: inHand, repository: saved.repository }))
     // Its reviewers belonged to the old process and no agent is left to answer: restored as fixing, one round back, so the turn's end starts that same round again (a fixing steward at round r starts round r + 1).
     const held = saved.steward
     if (typeof held === 'object' && held !== null && (await read($, steward)) === null) await update($, steward, () => (held.phase === 'reviewing' ? { ...held, phase: 'fixing' as const, round: Math.max(0, held.round - 1) } : held) as Steward)

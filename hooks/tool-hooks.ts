@@ -5,7 +5,7 @@ import { SIZES, REQUEST_REVIEW_TOOL } from './state'
 import { areaNudge, touchedAreas } from './security-areas'
 import { ruleFor } from './rules'
 import { log } from './log'
-import { repositoryHere, freshBriefOf, sameRepository } from './tickit'
+import { repositoryHere, freshBriefOf, sameRepository, runThere } from './tickit'
 import { findCurrent, save, showStatus } from './board'
 import { setSteward } from './reviews'
 import { heardSessionStopped, refreshDiff, take, finishedByClaude, report } from './work'
@@ -109,7 +109,7 @@ export const registerTools: Register = on => {
     const s = await read($, steward)
     if (s === null || s.phase !== 'fixing' || s.ticket !== input.key.toUpperCase()) return ran
     await log($, 'debug', 'round-settled', { ticket: s.ticket, round: s.round, outcome: 'stopped-recommend-accepted' })
-    const rev = await $.process.run(['git', 'rev-parse', 'HEAD']).catch(() => undefined)
+    const rev = await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined)
     const head = rev !== undefined && rev.exitCode === 0 ? rev.stdout.trim() : ''
     await setSteward($, { ...s, phase: 'stopped', stoppedBy: 'mod', note: `Claude recommends accepting a finding after round ${s.round}; no further round until a person decides.` }, { code: 'other', round: s.round, ...(head === '' ? {} : { head }), need: { kind: 'decide-finding', note: input.note } })
     return ran
