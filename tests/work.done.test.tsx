@@ -37,7 +37,7 @@ test('done sends the changed lines since the ticket was taken, counted from the 
   await $.command.run({ ...RUN, command: 'tick-it', args: 'drop' })
   expect(seen.ticketCalls.at(-1)?.args).toEqual({ repository: 'acme/web-app', key: 'TCK-147', status: 'Ready', assignee: null })
   // The one commit read for the new ticket; the brief's skills lookup (TCK-100) reads the top of the repository too.
-  expect(seen.processes.filter(p => p.startsWith('git rev-parse') && !p.includes('--show-toplevel'))).toHaveLength(1)
+  expect(seen.processes.filter(p => p.startsWith('git rev-parse') && !p.includes('--show-toplevel') && !p.includes('--abbrev-ref'))).toHaveLength(1)
 })
 
 test('done records the branch and the open pull request, and a clean round then waits for the merge', async ($, on) => {

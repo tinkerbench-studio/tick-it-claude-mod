@@ -282,7 +282,7 @@ export async function fetchModConfig($: EngineInterface, ticket: string): Promis
  */
 export async function actualSizeOf($: EngineInterface, t: { size: TicketSize }): Promise<TicketSize> {
   const lines = await measureDiff($)
-  return lines > 0 ? sizeOfLines(lines) : t.size
+  return lines !== null && lines > 0 ? sizeOfLines(lines) : t.size
 }
 
 /**

@@ -7,6 +7,7 @@ import { repositoryHere } from './tickit'
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const current = atom({ plugin: 'tick-it', key: 'current' } as const, null)
 const baseCommit = atom({ plugin: 'tick-it', key: 'baseCommit' } as const, null)
+const takenOnDefault = atom({ plugin: 'tick-it', key: 'takenOnDefault' } as const, false)
 const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
 const reviewNext = atom({ plugin: 'tick-it', key: 'reviewNext' } as const, null)
 const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null)
@@ -18,7 +19,7 @@ export async function saveResume($: EngineInterface): Promise<void> {
   try {
     const repository = await repositoryHere($)
     if (repository === undefined) return
-    const state: ResumeState = { claudeSession: await $.session.id(), repository, current: await read($, current), baseCommit: await read($, baseCommit), steward: await read($, steward), reviewNext: await read($, reviewNext) }
+    const state: ResumeState = { claudeSession: await $.session.id(), repository, current: await read($, current), baseCommit: await read($, baseCommit), takenOnDefault: await read($, takenOnDefault), steward: await read($, steward), reviewNext: await read($, reviewNext) }
     // Once a ticket is taken the session is the mod's to report for, whatever becomes of that ticket afterwards.
     if (state.current !== null || state.steward !== null || state.reviewNext !== null) await update($, resumeUntaken, () => false)
     await $.store.set(RESUME_KEY, state)
@@ -35,6 +36,7 @@ export async function restoreResume($: EngineInterface): Promise<void> {
   if (mine) {
     if (typeof saved.current === 'string' && (await read($, current)) === null) await update($, current, () => saved.current)
     if (typeof saved.baseCommit === 'string' && (await read($, baseCommit)) === null) await update($, baseCommit, () => saved.baseCommit)
+    if (saved.takenOnDefault === true) await update($, takenOnDefault, () => true)
     if (typeof saved.reviewNext === 'string' && (await read($, reviewNext)) === null) await update($, reviewNext, () => saved.reviewNext)
     // Its reviewers belonged to the old process and no agent is left to answer: restored as fixing, one round back, so the turn's end starts that same round again (a fixing steward at round r starts round r + 1).
     const held = saved.steward

@@ -11,7 +11,7 @@ import { submitPrompt } from './work'
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
 const current = atom({ plugin: 'tick-it', key: 'current' } as const, null)
-const diffLines = atom({ plugin: 'tick-it', key: 'diffLines' } as const, 0)
+const diffLines = atom({ plugin: 'tick-it', key: 'diffLines' } as const, null)
 /** The roadmap, in order, as list_milestones answers it; empty when the repository has none or Tick-it could not be asked. */
 const milestones = atom({ plugin: 'tick-it', key: 'milestones' } as const, [] as MilestoneView[])
 const boardError = atom({ plugin: 'tick-it', key: 'boardError' } as const, null)
@@ -538,10 +538,12 @@ export async function setStatus($: EngineInterface, id: string, status: TicketSt
   return changeTicket($, id, reason === undefined ? { status } : { status, reason })
 }
 
+const linesPart = (lines: number | null) => (lines === null ? '' : ` · ${lines} lines`)
+
 export async function showStatus($: EngineInterface) {
   const t = await findCurrent($)
   const s = await read($, steward)
-  $.ui.status(t !== undefined ? `tick-it ${t.id} · ${await read($, diffLines)} lines · est. ${t.size}` : s !== null && (s.phase === 'reviewing' || s.phase === 'fixing') ? `tick-it ${s.ticket} · stewarding round ${s.round}` : undefined)
+  $.ui.status(t !== undefined ? `tick-it ${t.id}${linesPart(await read($, diffLines))} · est. ${t.size}` : s !== null && (s.phase === 'reviewing' || s.phase === 'fixing') ? `tick-it ${s.ticket} · stewarding round ${s.round}` : undefined)
 }
 
 /** The items of an approval request counted by kind: `2 pull-request, 1 picture`. */
