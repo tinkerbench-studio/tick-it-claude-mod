@@ -798,6 +798,19 @@ export async function resume($: EngineInterface, id: string): Promise<Ticket | s
 }
 
 /**
+ * With no ticket in hand, lets go of the repository held for another ticket than the one being stewarded.
+ * Returns how to put it back, for a command that then fails; undefined when nothing was released.
+ */
+export async function releaseOtherHold($: EngineInterface, ticket: string): Promise<(() => Promise<void>) | undefined> {
+  const held = await read($, takenIn)
+  if (held === null || held.ticket === ticket || (await read($, current)) !== null) return undefined
+  await update($, takenIn, () => null)
+  return async () => {
+    await update($, takenIn, () => held)
+  }
+}
+
+/**
  * /tick-it drop with no ticket in hand: lets go of the repository a stopped stewarding still holds, with that stewarding.
  * Undefined when nothing is held; a review running or waiting to start keeps its repository.
  */

@@ -15,6 +15,7 @@ import { saveResume } from './resume'
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
 const current = atom({ plugin: 'tick-it', key: 'current' } as const, null)
+const takenIn = atom({ plugin: 'tick-it', key: 'takenIn' } as const, null as { ticket: string; repository: string; local?: string } | null)
 /** The session Tick-it started this one as: set by its first message, reported to as the work goes on. */
 const baseCommit = atom({ plugin: 'tick-it', key: 'baseCommit' } as const, null)
 const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null)
@@ -155,6 +156,7 @@ export const registerTurn: Register = on => {
           const sent = await report($, 'done', firstLine(e.answer), true)
           if (sent?.ok === true) {
             await update($, current, () => null)
+            await update($, takenIn, () => null)
             await update($, baseCommit, () => null)
             await saveResume($)
             await showStatus($)
@@ -168,6 +170,8 @@ export const registerTurn: Register = on => {
           await saveResume($)
           await showStatus($)
           await report($, 'stopped', `Gave ${session.ticket} back: Tick-it has it ${onTickit}.`, true)
+          // Reported to its own repository first; from here the shell's folder names the repository again.
+          await update($, takenIn, () => null)
           return done
         }
         const ended = session.continued === true && onTickit !== undefined && onTickit !== 'In review'

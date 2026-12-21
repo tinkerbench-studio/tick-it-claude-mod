@@ -3,9 +3,9 @@ import type { Register } from 'claude-code'
 import type { TicketSize } from '../types'
 import { PANE, groupsOf, SIZES, USAGE } from './state'
 import { callTickit, repositoryHere, briefOf, freshBriefOf } from './tickit'
-import { findCurrent, save, fromRemote, refreshBoard, setStatus } from './board'
+import { findCurrent, save, fromRemote, refreshBoard, setStatus, readTicket } from './board'
 import type { RemoteTicket } from './board'
-import { attachFile, uploadPictures, recordPullRequest, take, finish, letGo, uiRefusal, copiesGate } from './work'
+import { attachFile, uploadPictures, recordPullRequest, take, finish, letGo, releaseOtherHold, uiRefusal, copiesGate } from './work'
 import { startRound, reviewReport } from './reviews'
 import { flush, syncLine } from './outbox'
 import { logCommand } from './trail'
@@ -58,6 +58,15 @@ export const registerCommand: Register = on => {
       }
       case 'steward': {
         const id = (rest[0] ?? (await read($, steward))?.ticket ?? '').toUpperCase()
+        // A hold of another ticket's repository is released before anything is looked up or moved, so the whole command runs in one repository.
+        const restore = id === '' ? undefined : await releaseOtherHold($, id)
+        if (restore !== undefined) {
+          const problem = await readTicket($, id)
+          if (problem !== undefined) {
+            await restore()
+            return { text: `Could not read ${id}: ${problem}.` }
+          }
+        }
         const t = (await read($, tickets)).find(one => one.id === id)
         if (t === undefined) return { text: 'Usage: /tick-it steward <id>' }
         // The changed files can be measured only for the ticket being built here.
@@ -66,7 +75,10 @@ export const registerCommand: Register = on => {
         const stale = (await findCurrent($))?.id === t.id ? await copiesGate($, t.id) : {}
         if (stale.refusal !== undefined) return { text: stale.refusal }
         const why = await setStatus($, t.id, 'In review')
-        if (why !== undefined) return { text: `Could not move ${t.id} to In review: ${why}.` }
+        if (why !== undefined) {
+          await restore?.()
+          return { text: `Could not move ${t.id} to In review: ${why}.` }
+        }
         const started = await startRound($, t, 1, undefined, 'steward-command')
         return { text: stale.note === undefined ? started : `${stale.note}\n${started}`, ...((await read($, steward))?.noCheckout === true ? { context: [`tick-it: ${started}`] } : {}) }
       }

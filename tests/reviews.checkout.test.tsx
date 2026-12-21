@@ -326,3 +326,35 @@ test('after a stopped review, Claude’s take in the shell’s repository is han
   const took = (await $.tool.call({ tool: 'mcp__plugin_tick-it_tickit__update_ticket', tool_use_id: 'tu-2', repository: 'acme/other', key: 'TCK-147', status: 'In progress', assignee: 'me' } as never)) as { context?: string[] }
   expect(took.context?.join(' ')).toContain('TCK-147 is yours')
 })
+
+test('steward of another ticket from another checkout runs wholly in that repository', async ($, on) => {
+  const w = world(on)
+  await stoppedThenElsewhere($, w)
+  const before = w.seen.ticketCalls.length
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'steward TCK-147' })
+  const calls = w.seen.ticketCalls.slice(before)
+  expect(calls.filter(c => c.tool === 'update_ticket').map(c => c.args.repository)).toEqual(['acme/other'])
+  expect(calls.filter(c => c.args.repository === 'acme/web-app')).toEqual([])
+})
+
+test('steward of a ticket that cannot be read keeps the stopped review’s repository', async ($, on) => {
+  const w = world(on)
+  await stoppedThenElsewhere($, w)
+  const answer = (await $.command.run({ ...RUN, command: 'tick-it', args: 'steward TCK-999' })) as { text: string }
+  expect(answer.text).toContain('Could not read TCK-999')
+  const dropped = (await $.command.run({ ...RUN, command: 'tick-it', args: 'drop' })) as { text: string }
+  expect(dropped.text).toContain('Let go of TCK-151')
+})
+
+for (const status of ['Ready', 'Done']) {
+  test(`a session’s ticket found ${status} at the turn’s end no longer holds its repository`, async ($, on) => {
+    const w = world(on)
+    await taken($, w, WEB)
+    ticket(w.seen)!.status = status
+    await $.turn.complete(finishTurn(undefined, 'Gave it back.'))
+    w.shell.cwd = OTHER
+    const before = w.seen.ticketCalls.length
+    await $.command.run({ ...RUN, command: 'tick-it', args: 'add XS Follow up' })
+    expect(w.seen.ticketCalls.slice(before).find(c => c.tool === 'create_ticket')?.args.repository).toBe('acme/other')
+  })
+}

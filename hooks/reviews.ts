@@ -4,7 +4,7 @@ import type { OutboxRun, PullRequestView, ReviewRun, ReviewUsage, Steward, Ticke
 import { SIZES, REVIEWS_KEY, SKILLS_DIR, OLD_SKILLS_DIR, BASES_DIR, KEEP_REVIEWS, MAX_FINDING_TEXT, PRICES, WARN_AT } from './state'
 import { callTickit, fetchInstructions, fetchModConfig, hasModLimits, madeHere, repositoryHere, reviewBudgetOf, roundLimit, actualSizeOf, checkoutDir, noCheckoutText, runThere } from './tickit'
 import { setStatus, showStatus, refreshPullRequest, failingChecksText, servedConfig, RECHECK_LINES } from './board'
-import { report, submitPrompt, changedContent, mergeBaseOfDefault, defaultBase } from './work'
+import { report, submitPrompt, changedContent, mergeBaseOfDefault, defaultBase, releaseOtherHold } from './work'
 import type { StopReport } from './work'
 import { queue, flush, plural } from './outbox'
 import { AREA_SKILL_DIR, AREA_NAMES, areaSkill, changesFor, parseChanges, touchedAreas, touchedLine, unknownChanges } from './security-areas'
@@ -19,8 +19,6 @@ const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
 const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null)
 const reviews = atom({ plugin: 'tick-it', key: 'reviews' } as const, [])
 const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
-const current = atom({ plugin: 'tick-it', key: 'current' } as const, null)
-const takenIn = atom({ plugin: 'tick-it', key: 'takenIn' } as const, null as { ticket: string; repository: string; local?: string } | null)
 /** What reviewSpend.afterMerge says of the review rounds on a head that only merged the base in: tracked apart from costUsd and the round ceiling (tinkerbench-studio/tick-it#TCK-1641). */
 export type AfterMerge = { runs: number; costUsd: number; freeRounds: number; limit: number }
 
@@ -808,8 +806,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     if (!(await hasModLimits($, t.id))) await fetchModConfig($, t.id).catch(() => undefined)
   }
   // Stewarding another ticket than the one the held repository belongs to, with none in hand, releases it: a finished ticket's hold never comes back.
-  const hold = await read($, takenIn)
-  if (hold !== null && hold.ticket !== t.id && (await read($, current)) === null) await update($, takenIn, () => null)
+  await releaseOtherHold($, t.id)
   // No checkout of the ticket's repository (the shell moved, TCK-148): nothing of another folder is reviewed, and no empty list of skills reads as "no review needed".
   if ((await checkoutDir($)) === null) {
     const why = `No review started for ${t.id}: ${await noCheckoutText($)} ${t.id} stays In review; the review starts when a turn ends with the checkout found. If you cannot get one, call set_needs_human with kind no-clean-round and say the checkout is missing.`
