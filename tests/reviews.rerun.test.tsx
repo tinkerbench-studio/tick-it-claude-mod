@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { RUN, SKILLS, engine, finishTurn, reports, start } from './helpers'
+import { PANE, RUN, SKILLS, engine, finishTurn, reports, start } from './helpers'
 import type { Net, Seen } from './helpers'
 
 const HEAD = 'ab12'.repeat(10)
@@ -140,4 +140,86 @@ test('a hold that only waits for this session to say done clears, and the round 
   expect(movedDone(seen)).toBe(true)
   expect(reports(seen).at(-1)?.status).toBe('done')
   expect(String(reports(seen).at(-1)?.summary)).toContain('Clean after 1 round')
+})
+
+const OTHER_HEAD = 'cd34'.repeat(10)
+
+test('a rerun is not read as clean while another reviewer has a blocking finding on record: the steward stops and names it', async ($, on) => {
+  timers(on)
+  const seen = engine(on, { lines: 10 }, true, TWO, net(round2(agent('principal', { blocking: 1 }), agent('security', { failed: true }))))
+  await take($, seen)
+  await rerun($, 'security')
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  expect(movedDone(seen)).toBe(false)
+  expect(reports(seen).at(-1)?.status).toBe('stopped')
+  expect(reports(seen).at(-1)?.summary).toContain('only security ran again on TCK-143')
+  expect(reports(seen).at(-1)?.summary).toContain('from: principal.')
+})
+
+test('the rerun tool reads the pull request head, not the commit checked out before it', async ($, on) => {
+  timers(on)
+  const pullRequests = [{ number: 12, state: 'open', draft: false, ci: 'success', headSha: OTHER_HEAD, branch: 'tck-143' }]
+  const seen = engine(on, { lines: 10, changed: ['hooks/a.ts'], remoteHead: OTHER_HEAD }, true, TWO, net(round2(agent('security', { headSha: OTHER_HEAD })), { pullRequests }))
+  await take($, seen)
+  const out = await rerun($, 'security')
+  expect(out.result).toContain('already reviewed this head (cd34cd3)')
+  expect(seen.spawned).toEqual([])
+})
+
+for (const [why, given, said] of [
+  ['the ticket waits for a person', { needsHuman: { kind: 'decide-finding', note: 'x' } }, 'waits for a person (decide-finding)'],
+  ['the round ceiling is used up', {}, 'has used its'],
+] as const) {
+  test(`the rerun tool starts nothing when ${why}`, async ($, on) => {
+    timers(on)
+    const rounds = why === 'the round ceiling is used up' ? [1, 2, 3, 4, 5, 6, 7, 8].map(round => ({ type: 'review', round, agents: [agent('security', { failed: true, headSha: `${round}`.repeat(40) })] })) : round2(agent('security', { failed: true }))
+    const seen = engine(on, { lines: 10 }, true, TWO, net(rounds))
+    await take($, seen)
+    Object.assign(ticketOf(seen), given)
+    const out = await rerun($, 'security')
+    expect(out.result).toContain(said)
+    expect(seen.spawned).toEqual([])
+    expect(seen.recorded).toEqual([])
+  })
+}
+
+test('the rerun tool starts nothing after a person stopped stewarding with s', async ($, on) => {
+  timers(on)
+  const seen = engine(on, { lines: 10 }, true, TWO, net([]))
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  const board = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+  await board.press({ key: 'stop-stewarding' })
+  await board.unmount()
+  const before = seen.spawned.length
+  const out = await rerun($, 'security')
+  expect(out.result).toContain('was stopped by a person')
+  expect(seen.spawned).toHaveLength(before)
+})
+
+test('a round left with an unticked check is not reported clean while Tick-it holds the ticket: the report names the hold', async ($, on) => {
+  timers(on)
+  const seen = engine(on, { lines: 10 }, true, { '.tick-it/skills/principal/SKILL.md': TWO['.tick-it/skills/principal/SKILL.md'] }, { acceptanceItems: true })
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  Object.assign(ticketOf(seen), { reviewState: { heldBack: FOREIGN } })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  await $.turn.complete(finishTurn(undefined, 'I could not tick them.'))
+  await $.turn.complete(finishTurn('agent-2', 'VERDICT: clean'))
+  expect(reports(seen).at(-1)?.status).toBe('stopped')
+  expect(reports(seen).at(-1)?.summary).toBe(`Not clean: Tick-it holds TCK-143 back: ${FOREIGN}`)
+  expect(seen.toasts.some(t => t.includes('were clean'))).toBe(false)
+})
+
+test('a ticket no reviewer applies to is not moved to Done while Tick-it holds it back', async ($, on) => {
+  timers(on)
+  const seen = engine(on, { lines: 10 }, true, { '.tick-it/skills/migrations/SKILL.md': SKILLS['.tick-it/skills/migrations/SKILL.md'] ?? '' })
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  Object.assign(ticketOf(seen), { reviewState: { heldBack: FOREIGN } })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  expect(movedDone(seen)).toBe(false)
+  expect(reports(seen).at(-1)?.summary).toContain('Tick-it holds TCK-143 back')
 })
