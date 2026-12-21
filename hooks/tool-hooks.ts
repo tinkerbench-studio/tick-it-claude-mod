@@ -1,14 +1,14 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import type { TicketSize } from '../types'
-import { SIZES, REQUEST_REVIEW_TOOL } from './state'
+import { SIZES, REQUEST_REVIEW_TOOL, ASK_TOOL } from './state'
 import { areaNudge, touchedAreas } from './security-areas'
 import { ruleFor } from './rules'
 import { log } from './log'
 import { repositoryHere, freshBriefOf, sameRepository } from './tickit'
 import { findCurrent, save, showStatus } from './board'
 import { setSteward } from './reviews'
-import { heardSessionStopped, refreshDiff, take, finishedByClaude, report } from './work'
+import { heardSessionStopped, refreshDiff, take, finishedByClaude, report, noteQuestion } from './work'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
@@ -83,6 +83,13 @@ export const registerTools: Register = on => {
     const taken = await read($, current)
     if (typeof input.key !== 'string' || taken === null || input.key.toUpperCase() !== taken || !sameRepository(input.repository, await repositoryHere($)) || (await read($, startedSession))?.ticket !== taken) return ran
     await report($, 'waiting', `Asked for approval on ${taken}; waiting for the answer.`, true)
+    return ran
+  })
+
+  // Claude asking a person a question: once Tick-it has it, the turn's end reports the session done (turn.ts), as the session may not report for itself.
+  on('tool.call', { tool: new RegExp(`tick-?it.*__${ASK_TOOL}$`, 'i') }, async ($, e, next) => {
+    const ran = await next(e)
+    if ('result' in ran && ran.isError !== true) await noteQuestion($, (e as { session?: unknown }).session)
     return ran
   })
 

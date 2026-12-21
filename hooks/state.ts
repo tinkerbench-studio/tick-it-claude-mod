@@ -28,7 +28,10 @@ export const REPORT_EVERY_MS = 60_000
 export const REPORT_TOOL = 'report_session'
 /** The tool Claude asks for an approval with; the mod reports the session waiting once it succeeds. */
 export const REQUEST_REVIEW_TOOL = 'request_review'
+export const ASK_TOOL = 'ask_question'
 /** What Tick-it's instructions say of an approval request (apps/mcp/src/approval-delivery.ts): the answer, or a stale request to raise again. */
+/** Tick-it's instruction that hands a session the answer to a question it asked (answerQuestionText in apps/mcp/src/needs.ts of tinkerbench-studio/tick-it). */
+export const QUESTION_ANSWER = / answered the question you asked on /
 export const APPROVAL_MESSAGE = /Approval request \S+ (?:\(.*?\) was answered: |is stale: )/
 /** The ids (`ar_…`) of the requests the answers handed to the session name, so the pane stops showing an answer the session has taken. */
 export const answeredIds = (texts: string[]): string[] => texts.flatMap(t => [...t.matchAll(/Approval request (\S+) \(.*?\) was answered: /g)].map(m => m[1]))

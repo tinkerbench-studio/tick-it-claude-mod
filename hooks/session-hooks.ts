@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 import type { DroppedRun, OutboxRun, PendingLink, PendingStop, ReviewRun, StartedSession, Ticket } from '../types'
-import { APPROVAL_MESSAGE, answeredIds, STORE_KEY, STORE_REPOSITORY_KEY, STARTED_KEY, START_LINE, CONTINUE_LINE, MERGE_LINE, BREAKDOWN_LINE, BREAKDOWN_KEY, REPORT_TOOL, REVIEWS_KEY, OUTBOX_KEY, DROPPED_KEY, UNLINKED_KEY, STOPS_KEY, RECORD_TOOL, AGENTS_TOOL } from './state'
+import { APPROVAL_MESSAGE, answeredIds, STORE_KEY, STORE_REPOSITORY_KEY, STARTED_KEY, START_LINE, CONTINUE_LINE, MERGE_LINE, BREAKDOWN_LINE, BREAKDOWN_KEY, REPORT_TOOL, REVIEWS_KEY, OUTBOX_KEY, DROPPED_KEY, UNLINKED_KEY, STOPS_KEY, RECORD_TOOL, AGENTS_TOOL, QUESTION_ANSWER } from './state'
 import { callTickit, originHere, checkoutBeside, freshBriefOf, repositoryHere, sameRepository } from './tickit'
 import { refreshBoard, showStatus } from './board'
 import { reportsForItself, instructionsOf, take, resume, report, stopWatching, watchApproval, startHeartbeat } from './work'
@@ -160,6 +160,14 @@ export const registerSession: Register = on => {
         await update($, approvalsTaken, taken => [...taken, ...answeredIds(answers)])
         await report($, 'working', 'The approval was answered; continuing.', true)
         e = { ...e, context: [...(e.context ?? []), ...answers] }
+      }
+      // A question is open and a turn starts: the session is working again, and Tick-it's answer to this report is how the question's answer reaches it.
+      if (typeof (await read($, startedSession))?.asked === 'object') await report($, 'working', 'Continuing with a question open.', true)
+      // An answer to a question goes with this prompt, so the turn that starts has it: a fix turn's end starts a round, not a prompt of instructions.
+      const answered = (await read($, pendingInstructions)).filter(i => QUESTION_ANSWER.test(i) && !e.text.includes(i))
+      if (answered.length > 0) {
+        await update($, pendingInstructions, pending => pending.filter(i => !answered.includes(i)))
+        e = { ...e, context: [...(e.context ?? []), ...answered] }
       }
     }
     const started = START_LINE.exec(e.text)
