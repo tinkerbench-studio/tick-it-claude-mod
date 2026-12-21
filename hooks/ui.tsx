@@ -11,7 +11,7 @@ import { hereRuns, reviewAgain, stopStewarding, summarise, reviewLine, findingRo
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
 const current = atom({ plugin: 'tick-it', key: 'current' } as const, null)
 const boardError = atom({ plugin: 'tick-it', key: 'boardError' } as const, null)
-const diffLines = atom({ plugin: 'tick-it', key: 'diffLines' } as const, 0)
+const diffLines = atom({ plugin: 'tick-it', key: 'diffLines' } as const, null)
 /** The roadmap, in order, as list_milestones answers it; empty when the repository has none or Tick-it could not be asked. */
 const milestones = atom({ plugin: 'tick-it', key: 'milestones' } as const, [] as MilestoneView[])
 /** The milestone the board shows, by title; the first one when it is null or no longer on the roadmap. */
@@ -72,8 +72,8 @@ export const registerUi: Register = on => {
           <Text bold>{t.id}</Text>
         </Button>
         <Text wrap="truncate-end">{t.title}</Text>
-        <Text color={COLOR.dim}>· {t.status} · diff</Text>
-        <Text color={COLOR.dim}>{`${lines} lines · est. ${t.size}`}</Text>
+        <Text color={COLOR.dim}>{lines === null ? `· ${t.status} ·` : `· ${t.status} · diff`}</Text>
+        <Text color={COLOR.dim}>{lines === null ? `est. ${t.size}` : `${lines} lines · est. ${t.size}`}</Text>
         <Button key="board" label="Board" onPress={() => void $.ui.open({ id: PANE, title: 'Tick-it' })} />
       </Box>
     )
@@ -241,7 +241,7 @@ export const registerUi: Register = on => {
     // The pull request and the diff read are the taken ticket's.
     const mine = t.id === taken
     const pr = mine ? await read($, pullRequest) : null
-    const lines = mine ? await read($, diffLines) : 0
+    const lines = mine ? await read($, diffLines) : null
     const milestone = milestoneOf(await read($, milestones), t)
     const link = await read($, sessionLink)
     // Another ticket: pressing it shows that ticket here; one off the board links to its page, built from this ticket's.
@@ -293,7 +293,7 @@ export const registerUi: Register = on => {
           {pr !== null && (
             <Box flexDirection="row" gap={1} flexWrap="wrap">
               <Text color={pr.ci === 'failure' ? COLOR.over : pr.ci === 'success' ? COLOR.ok : COLOR.dim}>{`${pullRequestLine(pr)}${pr.queued ? ' · in merge queue' : ''}${pr.conflicting ? ' · conflicting' : ''}`}</Text>
-              <Text color={COLOR.dim}>{`${lines} lines · est. ${t.size}`}</Text>
+              <Text color={COLOR.dim}>{lines === null ? `est. ${t.size}` : `${lines} lines · est. ${t.size}`}</Text>
             </Box>
           )}
           <Box flexDirection="row" gap={2}>

@@ -190,7 +190,7 @@ export type StartedSession = {
   ticket: string
   status: 'working' | 'reviewing' | 'fixing' | 'waiting' | 'done' | 'stopped'
   /** The diff's changed lines when it was last reported waiting: a turn that leaves them as they are only read, and does not report it working. */
-  waitingLines?: number
+  waitingLines?: number | null
   /** When it last reported, by the engine's clock. */
   reportedAt: number
   /** The summary of its last report that carried one: the heartbeat repeats it unchanged (TCK-136). */
@@ -244,6 +244,7 @@ export type ResumeState = {
   repository: string
   current: string | null
   baseCommit: string | null
+  takenOnDefault: boolean
   steward: Steward | null
   reviewNext: string | null
 }
@@ -259,7 +260,8 @@ declare module 'claude-code' {
       viewed: string | null
       /** The link to the session last started from the ticket pane. */
       sessionLink: { ticket: string; href: string } | null
-      diffLines: number
+      /** The ticket's changed lines; null when they have not been, or cannot be, counted. */
+      diffLines: number | null
       /** The current ticket's newest pull request; the last one read stays when a read fails. */
       pullRequest: PullRequestView | null
       /** Why the pull request could not be read from Tick-it; null once it is read. */
@@ -268,6 +270,8 @@ declare module 'claude-code' {
       started: StartedSession | null
       /** The commit the current ticket was taken at; null when not known. */
       baseCommit: string | null
+      /** Whether the current ticket was taken with the default branch checked out. */
+      takenOnDefault: boolean
       reviews: ReviewRun[]
       steward: Steward | null
       /** A ticket Claude moved to In review itself, whose review agents start when the turn ends. */
