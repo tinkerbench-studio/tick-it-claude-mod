@@ -149,6 +149,17 @@ export const registerTurn: Register = on => {
           }
           return done
         }
+        // The ticket is Done (the preflight's already-done outcome moves it there): the turn ends done, never working, which would make Tick-it's finished session live again. A done that does not get through keeps the ticket, so the next turn's end sends it again. A continued session is reported done below.
+        if (session.continued !== true && onTickit === 'Done') {
+          const sent = await report($, 'done', firstLine(e.answer), true)
+          if (sent?.ok === true) {
+            await update($, current, () => null)
+            await update($, baseCommit, () => null)
+            await saveResume($)
+            await showStatus($)
+          }
+          return done
+        }
         const ended = session.continued === true && onTickit !== undefined && onTickit !== 'In review'
         // A session waiting on an approval stays waiting through a turn that only read: its changed lines are as they were when it began waiting.
         const onlyRead = session.status === 'waiting' && session.waitingLines === (await read($, diffLines))
