@@ -1,12 +1,12 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 import type { DroppedRun, OutboxRun, PendingLink, PendingStop, ReviewRun, StartedSession, Ticket } from '../types'
-import { APPROVAL_MESSAGE, answeredIds, STORE_KEY, STORE_REPOSITORY_KEY, STARTED_KEY, START_LINE, CONTINUE_LINE, MERGE_LINE, BREAKDOWN_LINE, BREAKDOWN_KEY, REPORT_TOOL, REVIEWS_KEY, OUTBOX_KEY, DROPPED_KEY, UNLINKED_KEY, STOPS_KEY, RECORD_TOOL, AGENTS_TOOL } from './state'
+import { APPROVAL_MESSAGE, answeredIds, STORE_KEY, STORE_REPOSITORY_KEY, STARTED_KEY, START_LINE, CONTINUE_LINE, MERGE_LINE, BREAKDOWN_LINE, BREAKDOWN_KEY, REPORT_TOOL, REVIEWS_KEY, OUTBOX_KEY, DROPPED_KEY, UNLINKED_KEY, STOPS_KEY, RECORD_TOOL, AGENTS_TOOL, RERUN_TOOL } from './state'
 import { callTickit, originHere, checkoutBeside, freshBriefOf, repositoryHere, sameRepository } from './tickit'
 import { refreshBoard, showStatus } from './board'
 import { reportsForItself, instructionsOf, take, resume, report, stopWatching, watchApproval, startHeartbeat } from './work'
 import { reportAgents, flush } from './outbox'
-import { failRuns } from './reviews'
+import { failRuns, rerunReviewer } from './reviews'
 import { log, takeTurn } from './log'
 import { typedPrompt } from './backstops'
 import { restoreResume, resumedUntaken } from './resume'
@@ -89,6 +89,15 @@ export const registerSession: Register = on => {
       description: 'Tick-it: board, take a ticket, finish it',
       argumentHint: 'board | take <id> | done | drop | add <size> <title> | attach <id> <note> <file> | log [n] | log why | log sessions | log attach <id> <note> | upload <id> <folder>',
     })
+    // How Claude runs one reviewer again and has it recorded: a reviewer it starts itself is not. A session that cannot register it still starts.
+    await $.tool
+      .register({
+        name: 'rerun_reviewer',
+        description: 'Runs one of the repository’s review skills again on the pull request head of the ticket being worked on, as a new review round that tick-it records. Use it when asked to run a reviewer again, or when a reviewer’s run failed and holds the ticket back. A reviewer you start yourself with the Agent tool is not recorded.',
+        inputSchema: { type: 'object', properties: { skill: { type: 'string', description: 'The review skill’s folder name in .tick-it/skills, such as tests.' } }, required: ['skill'] },
+        isDeferred: false,
+      })
+      .catch(error => log($, 'warn', 'tool-not-registered', { tool: RERUN_TOOL, why: (error instanceof Error ? error.message : String(error)).replace(/[^A-Za-z0-9_.:#/,-]+/g, '-').slice(0, 100) }))
     await showStatus($)
     const started = await next(e)
     await refreshBoard($).catch(() => undefined)
@@ -234,6 +243,11 @@ export const registerSession: Register = on => {
     const asked = instructionsOf(sent)
     if (asked.length > 0) await update($, pendingInstructions, pending => [...pending, ...asked])
     return next({ ...e, context: [...(e.context ?? []), ...notes, await freshBriefOf($, t)] })
+  })
+
+  on('tool.run', { tool: 'mcp__tick-it__rerun_reviewer' }, async ($, e) => {
+    const { skill } = e as unknown as { skill?: unknown }
+    return { result: typeof skill === 'string' && skill.trim() !== '' ? await rerunReviewer($, skill.trim()) : 'Not started: name the review skill to run.' }
   })
 
   on('session.end', async ($, e, next) => {

@@ -355,6 +355,7 @@ export const engine = (
   })
   on('session.start', () => ({ cwd: '/repo' }))
   on('command.register', (_$, e) => ({ value: { command: e.name } }))
+  on('tool.register', (_$, e) => ({ value: { tool: `mcp__tick-it__${e.name}` } }) as never)
   on('ui.status', (_$, e) => {
     seen.statuses.push(typeof e === 'string' ? e : (e as { text?: string } | undefined)?.text ?? JSON.stringify(e))
     return { value: undefined }

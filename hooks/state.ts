@@ -114,6 +114,8 @@ export const USAGE = [
 
 export const RECORD_TOOL = 'record_runs'
 
+/** The mod's own tool that runs one reviewer again (hooks/session-hooks.ts registers and answers it), by the name Claude calls it. */
+export const RERUN_TOOL = 'mcp__tick-it__rerun_reviewer'
 export const AGENTS_TOOL = 'report_review_agents'
 
 /** API list prices in US dollars per million tokens: input, output, cache read, cache write (5 minutes). */

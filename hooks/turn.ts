@@ -1,10 +1,10 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 import type { ReviewRun, ReviewUsage, WorkRun } from '../types'
-import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS } from './state'
+import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS, RERUN_TOOL } from './state'
 import { findCurrent, refreshPullRequest, statusOnTickit, showStatus } from './board'
 import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish, stopHeartbeat } from './work'
-import { gaveVerdict, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn } from './reviews'
+import { gaveVerdict, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn, readVerdict, findSkills } from './reviews'
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
 import { log, noteTurn, takeTurn } from './log'
@@ -273,7 +273,20 @@ export const registerTurn: Register = on => {
       return done
     }
     const run = (await read($, reviews)).find(r => r.agentId === e.agentId)
-    if (run === undefined || run.status !== 'running') return done
+    if (run === undefined) {
+      // A review report from an agent the mod did not start (Claude's own Agent call) is not recorded: Claude is told so, with what to do.
+      const ticket = s?.ticket ?? (await findCurrent($))?.id
+      if (ticket === undefined || e.reason !== 'answer' || readVerdict(e.answer) === undefined) return done
+      // One of the mod's own reviewers that ended before it was saved is not Claude's.
+      if ((await $.agent.list()).find(a => a.id === e.agentId)?.description?.startsWith('tick-it review:') === true) return done
+      const skills = (await findSkills($)).map(f => f.folder).join(', ')
+      const text = `tick-it: a review report from an agent tick-it did not start (${e.agentId}) was not recorded, so it counts for nothing on ${ticket}. To have a reviewer's run recorded, call the ${RERUN_TOOL} tool with its skill${skills === '' ? '' : ` (${skills})`}; do not call record_runs, which tick-it refuses from you.`
+      await update($, pendingInstructions, pending => (pending.includes(text) ? pending : [...pending, text]))
+      $.ui.toast(`tick-it: a review of ${ticket} by an agent tick-it did not start was not recorded.`)
+      await log($, 'warn', 'review-not-recorded', { ticket, agentId: e.agentId })
+      return done
+    }
+    if (run.status !== 'running') return done
     const usage: ReviewUsage | undefined =
       e.usage === undefined
         ? undefined
