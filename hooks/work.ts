@@ -549,7 +549,7 @@ export async function report($: EngineInterface, status: StartedSession['status'
   await log($, sent.ok ? 'info' : 'warn', 'report', { ticket: s.ticket, session: s.id, claudeSession: s.claudeSession, status, sent: sent.ok, ...(stop === undefined ? {} : { stop: stop.code }) })
   // A stopped session is final until a person types a prompt or Tick-it asks to resume: no prompt of the mod's own follows (TCK-98).
   if (status === 'stopped') await update($, promptLoop, v => ({ ...v, stopped: true }))
-  const next = { ...s, status, ...(summary === undefined ? {} : { summary: summary.slice(0, 500) }), reportedAt: sent.ok ? now : s.reportedAt, ...(status === 'waiting' ? { waitingLines: await read($, diffLines) } : {}) }
+  const next = { ...s, status, ...(summary === undefined ? {} : { summary: summary.slice(0, 500) }), reportedAt: sent.ok ? now : s.reportedAt, ...(status === 'waiting' ? { waitingLines: await read($, diffLines) } : {}), ...(stop?.code === 'person-stopped' ? { asked: undefined } : {}) }
   await update($, startedSession, () => next)
   await $.store.set(STARTED_KEY, next)
   // A stop that did not get through keeps its need; one that did, or a live report after it, makes the waiting one stale.

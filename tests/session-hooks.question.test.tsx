@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { brief, PREFLIGHT_LINES } from '../hooks/board'
 import { LIMITS } from '../hooks/limits'
-import { PRINCIPAL_ONLY, SKILLS, STARTED, engine, finishReview, finishTurn, reports, start, typed } from './helpers'
+import { PANE, PRINCIPAL_ONLY, SKILLS, STARTED, engine, finishReview, finishTurn, reports, start, typed } from './helpers'
 import type { Net, Seen } from './helpers'
 
 // TCK-145: a build session that asks a person with ask_question ends its turn and is not left working, and its question stays open. Tick-it takes the open
@@ -167,6 +167,25 @@ test('a question asked in a fix turn starts no further review round until the se
   await edit($)
   await end($, 'Fixed it.')
   expect(seen.spawned).toHaveLength(2)
+})
+
+test('the stop button ends the wait: the turn end does not report done over the person’s stop, and r starts a round again', async ($, on) => {
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL_ONLY)
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+  await finishReview($)
+  await end($, 'Built it.')
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: wrong\nVERDICT: changes'))
+  await ask($)
+  const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+  await ui.press({ key: 'stop-stewarding' })
+  await end($, 'Which way should the fix go?')
+  expect(statuses(seen).at(-1)).toBe('stopped')
+  expect(statuses(seen)).not.toContain('done')
+  const before = seen.submitted.length
+  await ui.press({ key: 'review-again' })
+  // The fix turn is over, so r has a turn to start the next round from.
+  expect(seen.submitted).toHaveLength(before + 1)
 })
 
 test('the brief says to end the turn after ask_question without report_session, which the hook refuses a build session', async ($, on) => {

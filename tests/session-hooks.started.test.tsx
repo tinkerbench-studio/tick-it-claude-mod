@@ -98,3 +98,43 @@ test('Claude moving its ticket to In review itself is /tick-it done: changed lin
   // The turn that finished it counts as building it.
   expect(seen.recorded.flatMap(r => r.args.runs).some(r => r.agentId === 'turn-turn-main-9' && r.kind === 'build' && r.ticket === 'TCK-151')).toBe(true)
 })
+
+// TCK-146: the preflight's too-big outcome, as a build session takes it, then the turn's end.
+const tooBig = async ($: Parameters<typeof start>[0] & { tool: { call: (e: never) => Promise<unknown> }; turn: { complete: (e: never) => Promise<unknown> } }) => {
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+  await $.tool.call({ tool: 'mcp__plugin_tick-it_tickit__update_ticket', tool_use_id: 'tu-ready', repository: 'acme/web-app', key: 'TCK-151', status: 'Ready' } as never)
+  await $.tool.call({ tool: 'mcp__plugin_tick-it_tickit__start_breakdown_session', tool_use_id: 'tu-split', repository: 'acme/web-app', key: 'TCK-151', place: 'cloud' } as never)
+}
+
+for (const status of ['Ready', 'Superseded']) {
+  test(`a build session that took the too-big outcome is reported stopped, not working, when its turn ends with the ticket ${status} (TCK-146)`, async ($, on) => {
+    const seen = engine(on, { lines: 0 })
+    await tooBig($)
+    // The fake engine does not carry Claude’s calls to Tick-it, so what Tick-it says at the turn’s end is set here; the breakdown may already have replaced the ticket.
+    const ticket = seen.server.find(t => t.key === 'TCK-151')
+    if (ticket !== undefined) ticket.status = status
+    await $.turn.complete(finishTurn(undefined, 'Too big: started a breakdown.'))
+    expect(reports(seen).map(r => [r.status, r.summary])).toEqual([
+      ['working', 'Took TCK-151.'],
+      ['stopped', `Gave TCK-151 back: Tick-it has it ${status}.`],
+    ])
+    // It asked for no person, and a later turn does not report it working again.
+    expect(seen.ticketCalls.filter(c => c.tool === 'set_needs_human')).toEqual([])
+    await $.turn.complete(finishTurn(undefined, 'Nothing more.'))
+    expect(reports(seen).filter(r => r.status === 'working')).toHaveLength(1)
+  })
+}
+
+test("the brief's too-big line says to end the turn and not call report_session, which the hook refuses a build session (TCK-146)", async ($, on) => {
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  engine(on, { lines: 0 })
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+  expect((await $.tool.check({ tool: 'mcp__plugin_tick-it_tickit__report_session', input: { session: 's_abc12345', status: 'stopped' } })).decision).toBe('deny')
+  const text = brief({ id: 'TCK-2', title: 'Two', epic: 'E', size: 'XS' as const, status: 'Ready' as const, acceptance: ['a'] })
+  const line = text.split('\n').find(l => l.startsWith('- too-big')) ?? ''
+  expect(line).toContain('start_breakdown_session')
+  expect(line).toContain('end your turn and do not call report_session')
+  expect(line).not.toContain('report_session stopped')
+})
