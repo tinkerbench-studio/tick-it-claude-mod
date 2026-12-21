@@ -149,6 +149,15 @@ export const registerTurn: Register = on => {
           }
           return done
         }
+        // The session gave its ticket back (the preflight's too-big outcome moves it to Ready for a breakdown, which may have replaced it already): the mod reports it stopped, as the session may not report for itself. A continued session is reported done below.
+        if (session.continued !== true && (onTickit === 'Ready' || onTickit === 'Superseded')) {
+          await update($, current, () => null)
+          await update($, baseCommit, () => null)
+          await saveResume($)
+          await showStatus($)
+          await report($, 'stopped', `Gave ${session.ticket} back: Tick-it has it ${onTickit}.`, true)
+          return done
+        }
         const ended = session.continued === true && onTickit !== undefined && onTickit !== 'In review'
         // A session waiting on an approval stays waiting through a turn that only read: its changed lines are as they were when it began waiting.
         const onlyRead = session.status === 'waiting' && session.waitingLines === (await read($, diffLines))

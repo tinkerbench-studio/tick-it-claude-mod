@@ -176,7 +176,7 @@ const isLoopback = (url: string): boolean => {
   }
 }
 
-/** The model the Haiku preflight subagent runs on. The cloud start message words the step the same (PREFLIGHT_MODEL and PREFLIGHT_LINES in tinkerbench-studio/tick-it apps/mcp/src/sessions.ts, TCK-2592), and tests/board.brief.test.tsx keeps the words in step. */
+/** The model the Haiku preflight subagent runs on. The cloud start message words the step the same (PREFLIGHT_MODEL and PREFLIGHT_LINES in tinkerbench-studio/tick-it apps/mcp/src/sessions.ts, TCK-2592), and tests/board.brief.test.tsx keeps the words in step. The too-big line differs at its end: there a session without the mod reports itself stopped, here the mod reports it (TCK-146). */
 export const PREFLIGHT_MODEL = 'claude-haiku-5-5'
 
 /** What a taken ticket does first (TCK-137): one cheap subagent reads the ticket and says whether a full-model build is worth starting; the same four outcomes as a cloud session. */
@@ -185,7 +185,7 @@ export const PREFLIGHT_LINES: readonly string[] = [
   '- proceed: nothing blocks the build. Go on with the rest of this message.',
   '- already-done (it names the commit or file that meets each check): when every check is met, tick each with set_criterion_checked and add_criterion_note naming that commit or file, then move the ticket as the existing already-done path does, without a pull request (update_ticket status Done with a reason such as “Already done on main”, as the paragraph after step 6 of the review steps says for a ticket with no merged pull request); this is the one exception to finishing In review. A check you cannot prove is not already-done: continue as proceed.',
   '- open-decision (it names the decision): call ask_question with the repository, the ticket key, your session (s_…), the decision as the text and each option it names as a choice, then report_session stopped and stop. ask_question raises the blocked-on-decision need itself, pointing at the question, so do not also call set_needs_human: that would replace the need that carries the question. A question written only in chat, or a need with no question, reaches no one and cannot be answered in Tick-it.',
-  '- too-big (more than the size’s line budget, with a proposed split): move the ticket back to Ready with update_ticket (a breakdown refuses a ticket in progress), start a breakdown with start_breakdown_session (place cloud, the proposed split as context, at most 2000 characters), report_session stopped and stop.',
+  '- too-big (more than the size’s line budget, with a proposed split): move the ticket back to Ready with update_ticket (a breakdown refuses a ticket in progress), start a breakdown with start_breakdown_session (place cloud, the proposed split as context, at most 2000 characters), then end your turn and do not call report_session (the mod reports the session).',
 ]
 
 /** How a session asks a person anything: the one route that reaches Tick-it. Worded the same in the cloud start message (tinkerbench-studio/tick-it apps/mcp/src/sessions.ts). */
