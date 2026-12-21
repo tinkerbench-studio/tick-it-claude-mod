@@ -356,7 +356,9 @@ async function takeAnswer($: EngineInterface, sent: Called, status?: StartedSess
   // The unseen-head instruction is never handed to Claude, which may not record runs; the answer to a report that stops the session is not judged again, which is how the loop ends.
   const unseen = instructions.filter(i => UNSEEN_HEAD.test(i))
   instructions = instructions.filter(i => !unseen.includes(i))
-  if (status !== 'stopped' && unseen.length > 0 && (await onceForHead($, 'unseen-head', unseen.join('\n')))) await update($, unseenHead, () => true)
+  // Not judged while a question is open: a repeat would stop the session, report() sends that stop as done, and its answer would be judged again without end.
+  const asking = (await read($, startedSession))?.asked !== undefined
+  if (status !== 'stopped' && !asking && unseen.length > 0 && (await onceForHead($, 'unseen-head', unseen.join('\n')))) await update($, unseenHead, () => true)
   if (instructions.some(i => QUESTION_ANSWER.test(i))) await setAsked($, undefined)
   // An approval answer, or a question's, that arrives with no turn running is shown and kept: the approval timer (watchApproval) submits it as a prompt, and a prompt typed first carries it.
   const answers = (await read($, turnRunning)) ? [] : instructions.filter(i => APPROVAL_MESSAGE.test(i) || QUESTION_ANSWER.test(i))

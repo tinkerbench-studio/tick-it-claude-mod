@@ -250,6 +250,18 @@ test('an answer handed over as a turn-end instruction is not attached to that pr
   expect(seen.contexts.filter(c => c.includes(ANSWER))).toEqual([])
 })
 
+test('Tick-it repeating that no review has seen the head, with a question open, sends one report a turn end and stops nothing', async ($, on) => {
+  const net: Net = {}
+  const seen = await asked($, on, net)
+  // On every answer, and then none, so a loop ends instead of running on.
+  net.reportAnswers = [...Array.from({ length: 20 }, () => ({ instructions: ['The head abc123 is one no review has seen.'] })), {}]
+  await end($, 'I asked which store to use.')
+  await $.prompt.submit(typed('Answered yet?'))
+  await end($, 'Not yet.')
+  expect(statuses(seen)).toEqual(['working', 'done', 'working', 'done'])
+  expect(closing(seen)).toEqual([])
+})
+
 test('r while a fix turn’s question is parked starts a turn, and the round starts when it ends', async ($, on) => {
   const seen = await askedFixing($, on)
   await end($, 'Which way should the fix go?')
