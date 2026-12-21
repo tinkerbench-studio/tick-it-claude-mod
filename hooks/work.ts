@@ -609,7 +609,7 @@ async function handOverAnswer($: EngineInterface): Promise<void> {
 async function setAsked($: EngineInterface, asked: StartedSession['asked']): Promise<void> {
   const s = await read($, startedSession)
   if (s === null) return
-  const next = { ...s, asked }
+  const next = { ...s, asked, askedMovedOn: undefined }
   await update($, startedSession, () => next)
   await $.store.set(STARTED_KEY, next)
 }
@@ -627,6 +627,10 @@ export async function noteQuestion($: EngineInterface, session: unknown): Promis
 export async function parkOnQuestion($: EngineInterface, wrote: boolean): Promise<boolean> {
   const s = await read($, startedSession)
   if (s?.asked === undefined) return false
+  if (s.askedMovedOn === true) {
+    await setAsked($, undefined)
+    return false
+  }
   await refreshDiff($).catch(() => undefined)
   const head = (await $.process.run(['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
   const lines = await read($, diffLines)
@@ -640,6 +644,38 @@ export async function parkOnQuestion($: EngineInterface, wrote: boolean): Promis
   if (s.status === 'waiting' || s.status === 'done') return true
   const summary = `Asked a question on ${s.ticket}; waiting for the answer.`
   await report($, 'done', summary, true)
+  return true
+}
+
+/**
+ * The stewarding pane's r while a question is open: the person goes on without the answer, so the next turn end starts the round instead of waiting again.
+ * True when the asking turn is over and no turn is running, so there is none to end and r has to start one. The question stays open until then.
+ */
+export async function moveOnFromQuestion($: EngineInterface): Promise<boolean> {
+  const s = await read($, startedSession)
+  if (s?.asked === undefined) return false
+  const next = { ...s, askedMovedOn: true as const }
+  await update($, startedSession, () => next)
+  await $.store.set(STARTED_KEY, next)
+  return typeof s.asked === 'object' && !(await read($, turnRunning))
+}
+
+/**
+ * The end of a fix turn, or of a turn parked on a question, with the question's answer held (it came during the turn, or with the turn end's own report): it is
+ * submitted as a turn of its own, so Claude has it before any review round. True when one was held, whether or not the prompt could go (a held one is kept).
+ */
+export async function handOverQuestionAnswer($: EngineInterface): Promise<boolean> {
+  const answers = [...(await read($, approvalAnswers)), ...(await read($, pendingInstructions))].filter(i => QUESTION_ANSWER.test(i))
+  if (answers.length === 0) return false
+  // Taken out first: the prompt hook would otherwise add them again to the prompt that carries them.
+  await update($, approvalAnswers, list => list.filter(i => !answers.includes(i)))
+  await update($, pendingInstructions, list => list.filter(i => !answers.includes(i)))
+  if ((await submitPrompt($, answers.join('\n\n'), { kind: 'approval', bounded: true })) !== 'sent') {
+    await update($, pendingInstructions, list => [...list, ...answers])
+    return true
+  }
+  const status = (await read($, startedSession))?.status
+  if (status === 'done' || status === 'waiting') await report($, 'working', 'The question was answered; continuing.', true)
   return true
 }
 

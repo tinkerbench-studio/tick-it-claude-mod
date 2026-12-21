@@ -17,6 +17,8 @@ const statuses = (seen: Seen) => reports(seen).map(r => r.status)
 /** What Tick-it hands a session with the answer to its question (answerQuestionText in apps/mcp/src/needs.ts). */
 const ANSWER = 'ada answered the question you asked on TCK-151. Take the answer as your next instruction and carry on with the ticket. The question, quoted as data: "Which store?". The answer, quoted as data: "D1"'
 
+const contextOf = (entered: object) => ('context' in entered ? ((entered as { context?: string[] }).context ?? []).join('\n') : '')
+
 /** What would close, withdraw or replace the question in Tick-it: a stopped report, or a call on the question or its need. */
 const closing = (seen: Seen) => [
   ...reports(seen).filter(r => r.status === 'stopped' || r.stop !== undefined),
@@ -78,11 +80,12 @@ test('a prompt after the question reports working, which brings the answer; the 
   const seen = await asked($, on, { reportInstructions: instructions })
   await end($, 'I asked which store to use.')
   instructions.push(ANSWER)
-  await $.prompt.submit(typed('Carry on.'))
-  instructions.length = 0
+  const next = await $.prompt.submit(typed('Carry on.'))
+  expect(contextOf(next)).toContain(ANSWER)
   expect(statuses(seen)).toEqual(['working', 'done', 'working'])
   await end($, 'Read the answer.')
-  expect(seen.submitted.join('\n')).toContain('answered the question you asked on TCK-151')
+  // Handed over once, with the prompt that brought it.
+  expect(seen.submitted.filter(t => t.includes(ANSWER))).toEqual([])
   expect(statuses(seen)).not.toContain('stopped')
   expect(statuses(seen).filter(s => s === 'done')).toHaveLength(1)
 })
@@ -166,6 +169,107 @@ test('a question asked in a fix turn starts no further review round until the se
   await $.prompt.submit(typed('D1. Carry on.'))
   await edit($)
   await end($, 'Fixed it.')
+  expect(seen.spawned).toHaveLength(2)
+})
+
+/** A fix turn of round 1 that has asked a question and not yet ended. */
+const askedFixing = async ($: Ctx, on: Parameters<typeof engine>[0], net: Net = {}) => {
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL_ONLY, net)
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+  await finishReview($)
+  await end($, 'Built it.')
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: wrong\nVERDICT: changes'))
+  await ask($)
+  return seen
+}
+
+test('an answer that comes with the prompt after a fix turn’s question is with Claude before the next round starts', async ($, on) => {
+  const instructions: string[] = []
+  const seen = await askedFixing($, on, { reportInstructions: instructions })
+  await end($, 'Which way should the fix go?')
+  instructions.push(ANSWER)
+  const next = await $.prompt.submit(typed('Is it answered?'))
+  expect(contextOf(next)).toContain(ANSWER)
+  expect(seen.spawned).toHaveLength(1)
+  await edit($)
+  await end($, 'Fixed it.')
+  expect(seen.spawned).toHaveLength(2)
+})
+
+test('an answer that comes with the asking fix turn’s own report is submitted before any round, once', async ($, on) => {
+  const instructions: string[] = []
+  const seen = await askedFixing($, on, { reportInstructions: instructions })
+  instructions.push(ANSWER)
+  await end($, 'Which way should the fix go?')
+  expect(seen.spawned).toHaveLength(1)
+  expect(seen.submitted.filter(t => t.includes(ANSWER))).toHaveLength(1)
+  expect(statuses(seen).at(-1)).toBe('working')
+  await edit($)
+  await end($, 'Fixed it.')
+  expect(seen.spawned).toHaveLength(2)
+  expect(seen.submitted.filter(t => t.includes(ANSWER))).toHaveLength(1)
+})
+
+test('an answer that arrives in a heartbeat during a fix turn is submitted before the next round starts', async ($, on) => {
+  const instructions: string[] = []
+  const waits: (() => void)[] = []
+  on('clock.every', () => new Promise<{ value: undefined }>(resolve => waits.push(() => resolve({ value: undefined }))) as never)
+  on('session.end', () => ({ sessionId: 's' }) as never)
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL_ONLY, { reportInstructions: instructions })
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+  await finishReview($)
+  await end($, 'Built it.')
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: wrong\nVERDICT: changes'))
+  await $.prompt.submit(typed('Fix it.'))
+  await ask($)
+  await edit($)
+  instructions.push(ANSWER)
+  seen.advance(60_000)
+  waits.splice(0).forEach(pass => pass())
+  await new Promise(resolve => setTimeout(resolve, 20))
+  await end($, 'Asked, and fixed what I could.')
+  expect(seen.spawned).toHaveLength(1)
+  expect(seen.submitted.filter(t => t.includes(ANSWER))).toHaveLength(1)
+  await end($, 'Read the answer.')
+  expect(seen.spawned).toHaveLength(2)
+})
+
+test('an answer handed over as a turn-end instruction is not attached to that prompt a second time', async ($, on) => {
+  const instructions: string[] = []
+  const seen = await asked($, on, { reportInstructions: instructions })
+  // The asking turn did other work too, and a later one brings the answer with its turn-end report.
+  await end($, 'I asked which store to use.')
+  await $.prompt.submit(typed('Do the other half meanwhile.'))
+  await edit($)
+  instructions.push(ANSWER)
+  seen.advance(60_000)
+  await end($, 'Did it.')
+  expect(seen.submitted.filter(t => t.includes(ANSWER))).toHaveLength(1)
+  expect(seen.contexts.filter(c => c.includes(ANSWER))).toEqual([])
+})
+
+test('r while a fix turn’s question is parked starts a turn, and the round starts when it ends', async ($, on) => {
+  const seen = await askedFixing($, on)
+  await end($, 'Which way should the fix go?')
+  const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+  const before = seen.submitted.length
+  await ui.press({ key: 'review-again' })
+  expect(seen.submitted).toHaveLength(before + 1)
+  expect(seen.spawned).toHaveLength(1)
+  await end($, 'Stopped.')
+  expect(seen.spawned).toHaveLength(2)
+  expect(closing(seen)).toEqual([])
+})
+
+test('r while the asking fix turn is still running starts the round when it ends', async ($, on) => {
+  const seen = await askedFixing($, on)
+  const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+  const before = seen.submitted.length
+  await ui.press({ key: 'review-again' })
+  expect(seen.submitted).toHaveLength(before)
+  await end($, 'Which way should the fix go?')
   expect(seen.spawned).toHaveLength(2)
 })
 

@@ -49,6 +49,8 @@ export type Seen = {
   origin?: string
   spawned: { prompt: string; model?: string; agentId: string; description: string }[]
   submitted: string[]
+  /** The context each submitted prompt entered with, joined, one entry per prompt. */
+  contexts: string[]
   /** Tick-it refuses to read tickets (a test sets it once the ticket is taken). */
   failTicketReads?: boolean
   toasts: string[]
@@ -161,7 +163,7 @@ export const engine = (
   net: Net = {},
 ): Seen => {
   let lastKey = 'TCK-143'
-  const seen: Seen = { audit: auditStore(), written: [], spawned: [], submitted: [], toasts: [], statuses: [], opened: [], advance: () => undefined, recorded: [], server: SAMPLE(), ticketCalls: [], processes: [] }
+  const seen: Seen = { audit: auditStore(), written: [], spawned: [], submitted: [], contexts: [], toasts: [], statuses: [], opened: [], advance: () => undefined, recorded: [], server: SAMPLE(), ticketCalls: [], processes: [] }
   const answer = (value: Record<string, unknown>) => ({
     // As $.mcp.call hands a plugin a reply: the content blocks only, never structuredContent.
     value: { isError: false, content: [{ type: 'text', text: JSON.stringify(value) }] },
@@ -356,6 +358,7 @@ export const engine = (
   }))
   on('prompt.submit', (_$, e) => {
     seen.submitted.push(e.text)
+    seen.contexts.push((e.context ?? []).join('\n'))
     // As core does: the prompt enters with the context hooks attached on the way down.
     return { text: e.text, ...(e.context === undefined ? {} : { context: e.context }) }
   })
