@@ -29,6 +29,18 @@ test('the stewarding pane says the review was carried over from the earlier comm
   await pane.unmount()
 })
 
+test('a failed run on a later head is not named as the commit the review carries over from', async ($, on) => {
+  const later = { ...timeline[0], round: 2, agents: [{ skill: 'principal', blocking: 0, optional: 0, verdicts: [], headSha: 'f00d5678'.repeat(5), failed: true }] }
+  const seen = engine(on, { lines: 10 }, true, SKILLS, { ...pr({ reviewCarriedOver: true }), timeline: [...timeline, later] })
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'steward TCK-143' })
+  expect(seen.spawned).toHaveLength(0)
+  const pane = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+  expect(await pane.find({ type: 'Text', text: /carried over from the earlier commit cafe123/ })).toBeDefined()
+  await pane.unmount()
+})
+
 test('reviewCarriedOver false: the round runs as today', async ($, on) => {
   const seen = await run($, on, { reviewCarriedOver: false })
   expect(seen.spawned.length).toBeGreaterThan(0)

@@ -151,6 +151,17 @@ export const registerTurn: Register = on => {
           }
           return done
         }
+        // The ticket is Done (the preflight's already-done outcome moves it there): the turn ends done, never working, which would make Tick-it's finished session live again. A done that does not get through keeps the ticket, so the next turn's end sends it again. A continued session is reported done below.
+        if (session.continued !== true && onTickit === 'Done') {
+          const sent = await report($, 'done', firstLine(e.answer), true)
+          if (sent?.ok === true) {
+            await update($, current, () => null)
+            await update($, baseCommit, () => null)
+            await saveResume($)
+            await showStatus($)
+          }
+          return done
+        }
         // The session gave its ticket back (the preflight's too-big outcome moves it to Ready for a breakdown, which may have replaced it already): the mod reports it stopped, as the session may not report for itself. A continued session is reported done below.
         if (session.continued !== true && (onTickit === 'Ready' || onTickit === 'Superseded')) {
           await update($, current, () => null)
