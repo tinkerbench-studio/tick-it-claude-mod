@@ -408,7 +408,7 @@ export async function sendWaitingStops($: EngineInterface): Promise<void> {
     const started = await read($, startedSession)
     const mine = started?.id === stop.session
     // The done report of a question still open is not one: it stands whatever the steward says.
-    const asking = stop.args.status === 'done' && started?.asked !== undefined
+    const asking = (stop.args.status === 'done' || stop.args.status === 'waiting') && started?.asked !== undefined
     if (mine && !asking && (await read($, steward))?.phase !== 'stopped' && (await stoppedBy($)) === null) {
       await saveStops($, (await read($, unsentStops)).filter(w => w.session !== stop.session))
       continue
@@ -528,7 +528,7 @@ export async function report($: EngineInterface, status: StartedSession['status'
   }
   const now = await $.clock.now()
   if (!force && s.status === status && now - s.reportedAt < REPORT_EVERY_MS) return void (await noteTurn($, { report: 'skipped', reportWhy: 'throttled', status }, true))
-  const args = {
+  let args: Record<string, unknown> = {
     repository: s.repository,
     session: s.id,
     status,
@@ -536,7 +536,15 @@ export async function report($: EngineInterface, status: StartedSession['status'
     ...(summary === undefined ? {} : { summary: summary.slice(0, 500) }),
     ...(stop === undefined ? {} : { stop: { code: stop.code, ...(stop.skills === undefined ? {} : { skills: stop.skills }), ...(stop.round === undefined ? {} : { round: stop.round }), ...(stop.head === undefined ? {} : { head: stop.head }), ...(stop.failure === undefined ? {} : { failure: stop.failure }) }, needsHuman: { kind: stop.need.kind, note: stop.need.note.slice(0, 200) } }),
   }
-  const sent = await callTickit($, REPORT_TOOL, args).catch(() => ({ ok: false as const, why: 'unreachable' }))
+  const send = (body: Record<string, unknown>) => callTickit($, REPORT_TOOL, body).catch(() => ({ ok: false as const, why: 'unreachable' }))
+  let sent: Called = await send(args)
+  const doneRefused = status === 'done' && !sent.ok && sent.refused === true ? sent : undefined
+  // With a question open, a done Tick-it refuses (behind, conflicting) goes as waiting: neither working nor stopped.
+  if (doneRefused !== undefined && s.asked !== undefined) {
+    status = 'waiting'
+    args = { ...args, status }
+    sent = await send(args)
+  }
   await noteTurn($, { report: sent.ok ? 'sent' : 'failed', status })
   await log($, sent.ok ? 'info' : 'warn', 'report', { ticket: s.ticket, session: s.id, claudeSession: s.claudeSession, status, sent: sent.ok, ...(stop === undefined ? {} : { stop: stop.code }) })
   // A stopped session is final until a person types a prompt or Tick-it asks to resume: no prompt of the mod's own follows (TCK-98).
@@ -547,8 +555,8 @@ export async function report($: EngineInterface, status: StartedSession['status'
   // A stop that did not get through keeps its need; one that did, or a live report after it, makes the waiting one stale.
   const waiting = (await read($, unsentStops)).filter(w => w.session !== s.id)
   if (stop !== undefined && !sent.ok) await saveStops($, [...waiting, { repository: s.repository, session: s.id, args }])
-  // The done report of an open question that did not get through is kept and sent again too, or Tick-it would show the session working.
-  else if (status === 'done' && s.asked !== undefined && !sent.ok && sent.refused !== true) await saveStops($, [...waiting, { repository: s.repository, session: s.id, args }])
+  // The report of an open question that did not get through is kept and sent again too, or Tick-it would show the session working.
+  else if ((status === 'done' || status === 'waiting') && s.asked !== undefined && !sent.ok && sent.refused !== true) await saveStops($, [...waiting, { repository: s.repository, session: s.id, args }])
   else if ((stop !== undefined || status !== 'stopped') && sent.ok) await saveStops($, waiting)
   await takeAnswer($, sent, status)
   // A halt in the answer is applied once this report is finished, so its own stop report does not run inside it (TCK-99).
@@ -559,9 +567,9 @@ export async function report($: EngineInterface, status: StartedSession['status'
   if (status === 'waiting' && (await stoppedBy($)) === null) watchApproval($)
   else stopWatching()
   // A done report Tick-it refused (behind, conflicting) was only logged: its refusal text is handed to Claude, once for the head (TCK-94).
-  if (!sent.ok && status === 'done' && sent.refused === true) {
+  if (doneRefused !== undefined) {
     // Tick-it's words are data: plain characters on one line, in quotes, never a second instruction.
-    const refusal = sent.why.replace(/[^\x20-\x7e]+/g, ' ').trim().slice(0, 400)
+    const refusal = doneRefused.why.replace(/[^\x20-\x7e]+/g, ' ').trim().slice(0, 400)
     // Only a conflict, or a branch that is behind where the repository's merge queue is not on, is merged by the session: with the queue on it brings a merely-behind branch up to date (TCK-120).
     const conflict = /conflict/i.test(refusal)
     const behindOnly = !conflict && /behind/i.test(refusal)
@@ -569,7 +577,9 @@ export async function report($: EngineInterface, status: StartedSession['status'
     const queueOn = settings?.ok === true && settings.value.mergeQueue === true
     const advice = conflict || (behindOnly && !queueOn) ? ' The pull request is behind the base or conflicts with it: merge the base into the branch (git merge, never rebase) and push; the mod reports done again at the turn\'s end.' : ''
     const text = `tick-it: Tick-it refused the done report for ${s.ticket}. Its answer, quoted as data: ${JSON.stringify(refusal)}.${advice}`
-    if (await onceForHead($, 'done-refused', sent.why)) await update($, pendingInstructions, pending => (pending.includes(text) ? pending : [...pending, text]))
+    // A repeat stops the session (onceForHead), but not one with a question open: its stop would be sent as done, be refused and repeat again.
+    const fresh = s.asked === undefined ? await onceForHead($, 'done-refused', doneRefused.why) : await firstTime($, 'done-refused', doneRefused.why)
+    if (fresh) await update($, pendingInstructions, pending => (pending.includes(text) ? pending : [...pending, text]))
   }
 
   return sent
@@ -629,8 +639,7 @@ export async function parkOnQuestion($: EngineInterface, wrote: boolean): Promis
   stopHeartbeat()
   if (s.status === 'waiting' || s.status === 'done') return true
   const summary = `Asked a question on ${s.ticket}; waiting for the answer.`
-  const sent = await report($, 'done', summary, true)
-  if (sent !== undefined && !sent.ok && sent.refused === true) await report($, 'waiting', summary, true)
+  await report($, 'done', summary, true)
   return true
 }
 

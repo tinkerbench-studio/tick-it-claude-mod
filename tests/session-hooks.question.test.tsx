@@ -123,6 +123,24 @@ test('a done report Tick-it refuses leaves the session waiting, and the answer t
   expect(closing(seen)).toEqual([])
 })
 
+test('a backstop on the asking turn with done refused leaves the session waiting, not working', async ($, on) => {
+  const seen = await asked($, on, { doneRefusal: 'TCK-151’s pull request conflicts with its base.' })
+  seen.advance(LIMITS.buildMs + 60_000)
+  await end($, 'I asked which store to use.')
+  expect(statuses(seen).at(-1)).toBe('waiting')
+  expect(closing(seen)).toEqual([])
+})
+
+test('done refused again for the same head still ends waiting, and nothing is reported stopped', async ($, on) => {
+  const seen = await asked($, on, { doneRefusal: 'TCK-151’s pull request conflicts with its base.' })
+  await end($, 'I asked which store to use.')
+  await $.prompt.submit(typed('Is it answered?'))
+  await end($, 'Not yet.')
+  expect(statuses(seen).filter(s => s === 'done')).toHaveLength(2)
+  expect(statuses(seen).at(-1)).toBe('waiting')
+  expect(closing(seen)).toEqual([])
+})
+
 test('a done report that does not get through is kept and sent again', async ($, on) => {
   const net: Net = {}
   const seen = await asked($, on, net)
