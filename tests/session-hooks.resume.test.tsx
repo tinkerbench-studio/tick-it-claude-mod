@@ -163,3 +163,12 @@ test('a resumed session that took a ticket stays denied its own record_runs and 
   expect((await check($, 'record_runs')).decision).toBe('deny')
   expect((await check($, 'report_session')).decision).toBe('deny')
 })
+
+test('a resumed session keeps that the ticket was taken on the default branch, so it is still measured from the taken commit', async ($, on) => {
+  const again = engine(on, { lines: 4, changed: [], stored: store({ takenOnDefault: true }) }, true, PRINCIPAL_ONLY)
+  await start($)
+  await $.tool.call({ tool: UPDATE, tool_use_id: 'tu-1', repository: 'acme/web-app', key: 'TCK-143', status: 'In review' } as never)
+  const diffs = again.processes.filter(p => p.startsWith('git diff --numstat'))
+  expect(diffs.length).toBeGreaterThan(0)
+  expect(diffs.every(p => p.endsWith(` ${BASE}`))).toBe(true)
+})

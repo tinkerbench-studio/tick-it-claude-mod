@@ -21,12 +21,14 @@ import { admit, enforce, heardHalt, noteSent, stoppedBy, typedPrompt } from './b
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
 const current = atom({ plugin: 'tick-it', key: 'current' } as const, null)
 const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
-const diffLines = atom({ plugin: 'tick-it', key: 'diffLines' } as const, 0)
+const diffLines = atom({ plugin: 'tick-it', key: 'diffLines' } as const, null)
 /** The session Tick-it started this one as: set by its first message, reported to as the work goes on. */
 const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null)
 const breakdownSession = atom({ plugin: 'tick-it', key: 'breakdown' } as const, null)
-/** The commit the current ticket was taken at, so committing along the way does not reset its count. */
+/** The commit the current ticket was taken at; what measureBase makes of it is where the change starts. */
 const baseCommit = atom({ plugin: 'tick-it', key: 'baseCommit' } as const, null)
+/** Whether it was taken with the default branch checked out: its change then starts at the taken commit, not at the merge base. */
+const takenOnDefault = atom({ plugin: 'tick-it', key: 'takenOnDefault' } as const, false)
 const pullRequest = atom({ plugin: 'tick-it', key: 'pullRequest' } as const, null)
 const pullRequestError = atom({ plugin: 'tick-it', key: 'pullRequestError' } as const, null)
 const pendingInstructions = atom({ plugin: 'tick-it', key: 'pendingInstructions' } as const, [] as string[])
@@ -163,15 +165,14 @@ export async function uploadPictures($: EngineInterface, ticket: string, dir: st
 export const lineCount = (text: string) => (text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0))
 
 /**
- * Changed lines since the ticket was taken (against HEAD when that is not
- * known), untracked files included. Never throws: a count that cannot be made
- * is 0, and must not stop a ticket moving or its review.
+ * Changed lines of the ticket's change (from measureBase), untracked files included, or null when they cannot be counted.
+ * Never throws: a count that cannot be made must not stop a ticket moving or its review.
  */
-export async function measureDiff($: EngineInterface): Promise<number> {
+export async function measureDiff($: EngineInterface): Promise<number | null> {
   try {
     return await countDiff($)
   } catch {
-    return 0
+    return null
   }
 }
 
@@ -190,18 +191,34 @@ export async function mergeBaseOfDefault($: EngineInterface): Promise<string | n
   return (await defaultBase($))?.sha ?? null
 }
 
+/** Whether `commit` is `of` or one of its ancestors. */
+async function isAncestor($: EngineInterface, commit: string, of: string): Promise<boolean> {
+  return (await $.process.run(['git', 'merge-base', '--is-ancestor', commit, of]).catch(() => undefined))?.exitCode === 0
+}
+
 /**
- * The commit the ticket's change is measured against: the commit it was taken at, or, once the base branch has been
- * merged into the branch, the merge base of HEAD and the base branch when that is a descendant of the taken commit,
- * so what the merge brought in is not the ticket's. HEAD when no commit was recorded.
+ * The commit the ticket's change is measured against: the merge base of HEAD and the default branch, so the commits the
+ * branch already held when the ticket was taken are counted and what a merge of the base brought in is not. A ticket
+ * taken on the default branch is measured from the commit it was taken at while HEAD holds it and it is ahead of the
+ * merge base (local commits of that branch are not the ticket's). With no merge base, the taken commit; HEAD when no
+ * commit was recorded either.
  */
 export async function measureBase($: EngineInterface): Promise<string> {
   const taken = await read($, baseCommit)
-  if (taken === null) return 'HEAD'
   const mb = await mergeBaseOfDefault($)
-  if (mb === null || mb === taken) return taken
-  const newer = await $.process.run(['git', 'merge-base', '--is-ancestor', taken, mb]).catch(() => undefined)
-  return newer?.exitCode === 0 ? mb : taken
+  if (mb === null) return taken ?? 'HEAD'
+  if (taken === null || mb === taken || !(await read($, takenOnDefault))) return mb
+  if (await isAncestor($, taken, mb)) return mb
+  return (await isAncestor($, taken, 'HEAD')) ? taken : mb
+}
+
+/** Records where the ticket just taken starts from: the commit checked out, and whether its branch is the default one. */
+async function recordBase($: EngineInterface) {
+  const head = await $.process.run(['git', 'rev-parse', 'HEAD'])
+  await update($, baseCommit, () => (head.exitCode === 0 && /^[0-9a-f]{40}$/.test(head.stdout.trim()) ? head.stdout.trim() : null))
+  const branch = await $.process.run(['git', 'rev-parse', '--abbrev-ref', 'HEAD']).catch(() => undefined)
+  const onDefault = branch?.exitCode === 0 && (await defaultBranches($)).includes(branch.stdout.trim())
+  await update($, takenOnDefault, () => onDefault)
 }
 
 /** `git diff <args>` against the ticket's base. The empty tree stands in only for a repository with no HEAD; any other failure gives null. */
@@ -242,24 +259,29 @@ export const numstatFiles = (out: string): Map<string, number> => {
   return files
 }
 
-export async function untrackedFiles($: EngineInterface): Promise<string[]> {
+/** The untracked files, or null when git cannot list them. */
+export async function untrackedFiles($: EngineInterface): Promise<string[] | null> {
   const others = await $.process.run(['git', 'ls-files', '--others', '--exclude-standard', '-z'])
+  if (others.exitCode !== 0) return null
   return others.stdout
     .split('\0')
     .filter(f => f !== '')
     .slice(0, 200)
 }
 
-export async function countDiff($: EngineInterface): Promise<number> {
+export async function countDiff($: EngineInterface): Promise<number | null> {
   const tracked = await numstat($)
-  if (tracked === null) return 0
+  const untracked = await untrackedFiles($)
+  if (tracked === null || untracked === null) return null
   let total = 0
   for (const row of tracked.split('\n')) {
     const [added, removed] = row.split('\t')
     if (added !== undefined && /^\d+$/.test(added)) total += Number(added)
     if (removed !== undefined && /^\d+$/.test(removed)) total += Number(removed)
   }
-  for (const file of await untrackedFiles($)) total += lineCount(await readText($, file))
+  for (const file of untracked) total += lineCount(await readText($, file))
+  // With no merge base off the default branch, commits the branch already held are unseen: nothing since the take is not nothing changed.
+  if (total === 0 && !(await read($, takenOnDefault)) && (await mergeBaseOfDefault($)) === null) return null
 
   return total
 }
@@ -273,7 +295,7 @@ export async function countDiff($: EngineInterface): Promise<number> {
 export async function measureFiles($: EngineInterface): Promise<{ path: string; lines: number }[]> {
   try {
     const files = numstatFiles((await numstat($, true)) ?? '')
-    for (const file of await untrackedFiles($)) files.set(file, lineCount(await readText($, file)))
+    for (const file of (await untrackedFiles($)) ?? []) files.set(file, lineCount(await readText($, file)))
 
     return [...files]
       .filter(([path]) => path.length <= MAX_PATH)
@@ -299,13 +321,16 @@ export async function changedContent($: EngineInterface): Promise<ChangedFile[]>
     const patch = await diffAgainstBase($, args)
     const files = new Map(patchFiles(patch !== null && patch.exitCode === 0 ? patch.stdout : '').map(f => [f.path, f.lines]))
     for (const path of numstatFiles((await numstat($, true)) ?? '').keys()) if (!files.has(path)) files.set(path, '')
-    for (const file of await untrackedFiles($)) files.set(file, (await readText($, file)).slice(0, MAX_AREA_TEXT))
+    for (const file of (await untrackedFiles($)) ?? []) files.set(file, (await readText($, file)).slice(0, MAX_AREA_TEXT))
 
     return [...files].map(([path, lines]) => ({ path, lines }))
   } catch {
     return []
   }
 }
+
+/** The changedLines of an update or a report: left out, not sent as 0, when there is no count. */
+const changedLinesOf = (lines: number | null) => (lines === null ? {} : { changedLines: lines })
 
 export async function refreshDiff($: EngineInterface) {
   const lines = await measureDiff($)
@@ -507,7 +532,7 @@ export async function report($: EngineInterface, status: StartedSession['status'
     repository: s.repository,
     session: s.id,
     status,
-    changedLines: await read($, diffLines),
+    ...changedLinesOf(await read($, diffLines)),
     ...(summary === undefined ? {} : { summary: summary.slice(0, 500) }),
     ...(stop === undefined ? {} : { stop: { code: stop.code, ...(stop.skills === undefined ? {} : { skills: stop.skills }), ...(stop.round === undefined ? {} : { round: stop.round }), ...(stop.head === undefined ? {} : { head: stop.head }), ...(stop.failure === undefined ? {} : { failure: stop.failure }) }, needsHuman: { kind: stop.need.kind, note: stop.need.note.slice(0, 200) } }),
   }
@@ -766,10 +791,7 @@ export async function take($: EngineInterface, id: string): Promise<Ticket | str
   await update($, current, () => wanted)
   await update($, pullRequest, () => null)
   await update($, pullRequestError, () => null)
-  if (was !== wanted) {
-    const head = await $.process.run(['git', 'rev-parse', 'HEAD'])
-    await update($, baseCommit, () => (head.exitCode === 0 && /^[0-9a-f]{40}$/.test(head.stdout.trim()) ? head.stdout.trim() : null))
-  }
+  if (was !== wanted) await recordBase($)
   await saveResume($)
   await refreshDiff($)
 
@@ -785,10 +807,7 @@ export async function resume($: EngineInterface, id: string): Promise<Ticket | s
   await update($, current, () => wanted)
   await update($, pullRequest, () => null)
   await update($, pullRequestError, () => null)
-  if (was !== wanted) {
-    const head = await $.process.run(['git', 'rev-parse', 'HEAD'])
-    await update($, baseCommit, () => (head.exitCode === 0 && /^[0-9a-f]{40}$/.test(head.stdout.trim()) ? head.stdout.trim() : null))
-  }
+  if (was !== wanted) await recordBase($)
   await saveResume($)
   await refreshDiff($)
   return (await read($, tickets)).find(one => one.id === wanted) ?? `No ticket ${id}.`
@@ -845,8 +864,14 @@ export async function finish($: EngineInterface, status: TicketStatus): Promise<
     if (copies.refusal !== undefined) return copies.refusal
     copiesUnrun = copies.note
   }
-  // Going to review, the ticket's changed lines go with it, for estimate against actual.
-  const why = await changeTicket($, t.id, status === 'Ready' ? { status, assignee: null } : { status, changedLines: await measureDiff($), ...(await changedFiles($, status)) })
+  // Going to review, the ticket's changed lines go with it, for estimate against actual. They are kept too, so the report that follows says the same.
+  let measured: Record<string, unknown> = {}
+  if (status !== 'Ready') {
+    const lines = await measureDiff($)
+    await update($, diffLines, () => lines)
+    measured = { ...changedLinesOf(lines), ...(await changedFiles($, status)) }
+  }
+  const why = await changeTicket($, t.id, status === 'Ready' ? { status, assignee: null } : { status, ...measured })
   if (why !== undefined) return `${t.id} is still yours: ${why}.`
   await update($, current, () => null)
   await update($, baseCommit, () => null)
