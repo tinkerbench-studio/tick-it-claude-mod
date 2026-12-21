@@ -1,7 +1,7 @@
 ---
 name: ux-evidence
 description: Checks a change to what a person sees carries before and after pictures, on its pull request and its ticket
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 ---
 
 First decide whether this is a UX change: it touches what a person sees, such as a component, a page, a story, a stylesheet, a token, a label or the layout. If it is not, the only thing to check is that nothing visible changed by accident, and a change with no findings is clean.

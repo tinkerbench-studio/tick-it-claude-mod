@@ -1,7 +1,7 @@
 ---
 name: principal
 description: A second principal engineer on correctness, design and fit with the code around it
-model: claude-opus-5-5
+model: claude-opus-5-6
 sizes: S, M, L
 ---
 

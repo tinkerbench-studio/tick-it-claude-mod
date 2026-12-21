@@ -119,7 +119,9 @@ export const AGENTS_TOOL = 'report_review_agents'
 /** API list prices in US dollars per million tokens: input, output, cache read, cache write (5 minutes). */
 export const PRICES: [prefix: string, input: number, output: number, cacheRead: number, cacheWrite: number][] = [
   ['claude-fable-5-1', 10, 50, 0.25, 12.5],
+  ['claude-opus-5-6', 4, 20, 0.2, 5],
   ['claude-opus-5-5', 4, 20, 0.2, 5],
+  ['claude-sonnet-5-6', 2, 10, 0.1, 2.5],
   ['claude-sonnet-5-5', 2, 10, 0.2, 2.5],
   ['claude-haiku-5-5', 0.1, 0.5, 0.01, 0.125],
 ]

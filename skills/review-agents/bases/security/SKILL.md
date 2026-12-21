@@ -1,7 +1,7 @@
 ---
 name: security
 description: Looks for security problems the change brings in
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 sizes: M, L
 changes: all
 ---
