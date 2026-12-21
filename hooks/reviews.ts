@@ -889,7 +889,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     const earlier = ((await recordedReviews($, t.id)) ?? []).flatMap(r => r.agents).findLast(a => a.headSha !== undefined && a.failed !== true)?.headSha
     const last = first ? carried : fromRound - 1
     const note = `Review carried over from the earlier commit${earlier === undefined ? '' : ` ${earlier.slice(0, 7)}`}: the head only merged the base, so no reviewer started.`
-    const steward: Steward = { ticket: t.id, round: last, phase: 'reviewing', maxRounds: Math.max(limit, last), carriedOver: note, ...(ticking === true ? { ticking } : {}) }
+    const steward: Steward = { ticket: t.id, round: last, phase: 'reviewing', maxRounds: Math.max(limit, last), carriedOver: note, ...(trigger === 'after-fix' ? await rerunMark($) : {}), ...(ticking === true ? { ticking } : {}) }
     await decided($, 'debug', 'round-not-started', { ticket: t.id, round: last, why: 'review-carried-over' })
     await setSteward($, steward)
     await settleRound($, steward)
@@ -923,13 +923,15 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   // Skipped (carried-forward) runs have no head, so after a round that started no reviewer this is an older head: the window is wider, so reviewers run at most more often, never less.
   const previous = first ? undefined : earlierRuns.filter(r => r.ticket === t.id && r.round < round && r.headSha !== undefined).sort((a, b) => a.round - b.round || a.startedAt - b.startedAt).at(-1)
   const since = previous?.headSha === undefined || eligible.length === 0 ? null : await changedSince($, previous.headSha).catch(() => null)
+  // In the fix round after a rerun nothing carries forward: the other reviewers' clean runs may be of an older head than the one reviewer's, which is all `since` is read from.
+  const afterRerun = trigger === 'after-fix' && (await read($, steward))?.rerun !== undefined
   // Carry forward only from a skill whose newest real run finished (a failed or stopped one reviewed nothing); its open blockers are checked apart, through earlierBlockers.
   const reviewedBefore = (folder: string) => {
     const last = earlierRuns.filter(r => r.ticket === t.id && r.skill === folder && r.round < round && r.notApplicable === undefined).sort((a, b) => a.round - b.round || a.startedAt - b.startedAt).at(-1)
     // A finding the run counted but left no open item for (a bare BLOCKING: line) is no clean verdict either.
     return last?.status === 'done' && (last.blocking ?? 0) === 0
   }
-  const forwarded = eligible.filter(({ folder, skill }) => only === undefined && since !== null && reviewedBefore(folder) && blockersOf(folder).length === 0 && !since.some(f => skill.paths === undefined || skill.paths.some(g => globMatches(g, f))))
+  const forwarded = eligible.filter(({ folder, skill }) => only === undefined && !afterRerun && since !== null && reviewedBefore(folder) && blockersOf(folder).length === 0 && !since.some(f => skill.paths === undefined || skill.paths.some(g => globMatches(g, f))))
   const skills = eligible.filter(f => !forwarded.includes(f))
   const skipped = only !== undefined ? [] : all.filter(f => !skills.includes(f) && (sized.includes(f) || forwarded.includes(f)))
   if (skipped.length > 0) {

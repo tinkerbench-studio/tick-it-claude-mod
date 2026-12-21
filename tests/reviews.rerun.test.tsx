@@ -279,3 +279,35 @@ test('a session that took the held ticket, so has it In progress, runs the revie
   expect(out.result).toContain('Round 3: security reviewing TCK-143')
   expect(seen.server.find(t => t.key === 'TCK-143')?.status).toBe('In review')
 })
+
+test('a rerun stays a rerun when its fix only merges the base and the review carries over', async ($, on) => {
+  timers(on)
+  const pr: Record<string, unknown> = { number: 12, state: 'open', draft: false, ci: 'success', behind: true, headSha: HEAD }
+  const pullRequests = [pr] as unknown as Net['pullRequests']
+  const seen = engine(on, { lines: 10, changed: ['hooks/a.ts'] }, true, TWO, net(round2(agent('principal', { blocking: 1 }), agent('security', { failed: true })), { pullRequests, reviewRounds: { XS: 6, S: 6, M: 6, L: 6 } }))
+  await take($, seen)
+  await rerun($, 'security')
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  expect(seen.submitted.at(-1)).toContain('[base]')
+  Object.assign(pr, { behind: false, reviewCarriedOver: true })
+  await $.turn.complete(finishTurn(undefined, 'merged the base'))
+  expect(movedDone(seen)).toBe(false)
+  expect(reports(seen).at(-1)?.summary).toContain('from: principal.')
+})
+
+test('in the fix round after a rerun no reviewer carries its clean verdict forward', async ($, on) => {
+  timers(on)
+  const skills = { '.tick-it/skills/api/SKILL.md': '---\nname: api\npaths: api/**\n---\nReview the API.', '.tick-it/skills/security/SKILL.md': TWO['.tick-it/skills/security/SKILL.md'] }
+  const seen = engine(on, { lines: 10, changed: ['api/a.ts'], since: ['README.md'] }, true, skills, net([], { reviewRounds: { XS: 6, S: 6, M: 6, L: 6 } }))
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  await $.turn.complete(finishTurn('agent-2', ''))
+  await $.turn.complete(finishTurn('agent-3', ''))
+  await rerun($, 'security')
+  await $.turn.complete(finishTurn('agent-4', 'BLOCKING: api/a.ts:1 wrong\nVERDICT: changes'))
+  const before = seen.spawned.length
+  await $.turn.complete(finishTurn(undefined, 'fixed it'))
+  expect(seen.spawned.slice(before).map(x => x.description)).toEqual(['tick-it review: api on TCK-143, round 3', 'tick-it review: security on TCK-143, round 3'])
+})
