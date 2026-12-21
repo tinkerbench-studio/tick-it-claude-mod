@@ -1,7 +1,7 @@
 ---
 name: tests
 description: Runs the repository's checks and looks for a test behind each acceptance criterion
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 ---
 
 Run the checks, the same two CI runs: `node --test checks/*.test.mjs` (wording of the skills) and `claude plugin test .` (the hook tests in `tests/`). There is no linter; `tsconfig.json` extends the plugin's types, so report any type error the test run shows. Report the command and the failing output. If `claude` is not on the PATH, say so and run the first command only.
