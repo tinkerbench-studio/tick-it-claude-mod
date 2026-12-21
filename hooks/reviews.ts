@@ -20,6 +20,8 @@ const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
 const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null)
 const reviews = atom({ plugin: 'tick-it', key: 'reviews' } as const, [])
 const current = atom({ plugin: 'tick-it', key: 'current' } as const, null)
+const reviewNext = atom({ plugin: 'tick-it', key: 'reviewNext' } as const, null)
+const baseCommit = atom({ plugin: 'tick-it', key: 'baseCommit' } as const, null)
 const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
 /** What reviewSpend.afterMerge says of the review rounds on a head that only merged the base in: tracked apart from costUsd and the round ceiling (tinkerbench-studio/tick-it#TCK-1641). */
 export type AfterMerge = { runs: number; costUsd: number; freeRounds: number; limit: number }
@@ -840,7 +842,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
       return `Stopped; round ${round} of ${t.id} did not start.`
     }
     // pullRequestOnly stays on the steward through every stop and tick turn of this round: a later round (r) is read the same way while the budget has no room.
-    const next: Steward = { ticket: t.id, round, phase: 'reviewing', maxRounds: Math.max(limit, round), pullRequestOnly: true, ...(ticking === true ? { ticking } : {}) }
+    const next: Steward = { ticket: t.id, round, phase: 'reviewing', maxRounds: Math.max(limit, round), pullRequestOnly: true, ...(await rerunMark($)), ...(ticking === true ? { ticking } : {}) }
     await decided($, 'debug', 'round-started', { ticket: t.id, round, why: trigger, readOnly: true })
     await setSteward($, next)
     await settleRound($, next, true)
@@ -985,7 +987,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     return `${t.id}: round ${last} already reviewed this head with nothing blocking, so no reviewer starts; settling from the pull request and the acceptance checks.`
   }
   await decided($, 'debug', 'round-starting', { ticket: t.id, round, why: trigger })
-  await setSteward($, { ticket: t.id, round, phase: 'reviewing', maxRounds: Math.max(limit, round), ...(ticking === true ? { ticking } : {}), ...(trigger === 'after-stop' ? { afterStop: true } : {}), ...(gate.note === undefined ? {} : { note: gate.note }), ...(only === undefined ? {} : { rerun: { skill: only, others: applicable.map(f => f.folder).filter(f => f !== only) } }) })
+  await setSteward($, { ticket: t.id, round, phase: 'reviewing', maxRounds: Math.max(limit, round), ...(ticking === true ? { ticking } : {}), ...(trigger === 'after-stop' ? { afterStop: true } : {}), ...(gate.note === undefined ? {} : { note: gate.note }), ...(only === undefined ? {} : { rerun: { skill: only, others: applicable.map(f => f.folder).filter(f => f !== only), ...(head === undefined ? {} : { head }) } }) })
   const started: ReviewRun[] = []
   const refused: string[] = []
   // A reviewer that applies but could not be started is part of the round: a failed run, with the refusal as its reason.
@@ -1080,11 +1082,22 @@ async function personNeed($: EngineInterface, ticket: string): Promise<string | 
   return kind === 'decide-finding' || kind === 'blocked-on-decision' ? `${ticket} waits for a person (${kind}).` : undefined
 }
 
+/** The rerun mark of the steward, to carry into the round that only reads the pull request again after its fix. */
+async function rerunMark($: EngineInterface): Promise<Pick<Steward, 'rerun'>> {
+  const rerun = (await read($, steward))?.rerun
+  return rerun === undefined ? {} : { rerun }
+}
+
+/** The ticket this session is on now: the one taken, else the one Claude just moved to review, else the one stewarded (a finished one is never cleared), else the started session's. */
+export async function ticketHere($: EngineInterface): Promise<string | undefined> {
+  return (await read($, current)) ?? (await read($, reviewNext)) ?? (await read($, steward))?.ticket ?? (await read($, startedSession))?.ticket
+}
+
 /** The other review skills with no clean run of the checked-out head on record, or with a blocking finding still open; every one of them when Tick-it cannot say. */
-async function unmetReviewers($: EngineInterface, ticket: string, rerun: { skill: string; others: string[] }): Promise<string[]> {
+async function unmetReviewers($: EngineInterface, ticket: string, rerun: { skill: string; others: string[]; head?: string }): Promise<string[]> {
   const recorded = await recordedReviews($, ticket)
   const open = await tickitBlockers($, ticket)
-  const head = await checkedOut($)
+  const head = rerun.head ?? (await checkedOut($))
   if (recorded === undefined || open === undefined || head === undefined) return rerun.others
   return [...new Set([...rerun.others.filter(f => !reviewedClean(recorded, f, head)), ...[...open.keys()].filter(f => f !== rerun.skill)])]
 }
@@ -1109,7 +1122,7 @@ const RERUN_FAILED_ROUNDS = 2
  * It is for a run that failed, or a head the reviewer has not seen: a finished run on this head stands, so a verdict is never asked for twice until it suits.
  */
 export async function rerunReviewer($: EngineInterface, skill: string): Promise<string> {
-  const id = (await read($, steward))?.ticket ?? (await read($, current)) ?? (await read($, startedSession))?.ticket
+  const id = await ticketHere($)
   const t = (await read($, tickets)).find(one => one.id === id)
   if (t === undefined) return 'Not started: tick-it has no ticket in this session.'
   const found = await findSkills($)
@@ -1117,17 +1130,22 @@ export async function rerunReviewer($: EngineInterface, skill: string): Promise<
   if (one === undefined) return `Not started: no review skill ${JSON.stringify(skill.slice(0, 60))} in ${SKILLS_DIR} (${found.map(f => f.folder).join(', ') || 'none'}).`
   // What stopped the mod for a person stays stopped: a backstop, the stop button, or a need only a person answers.
   if ((await stoppedBy($)) !== null) return 'Not started: tick-it is stopped until a person types a prompt.'
-  if ((await read($, steward))?.byPerson === true) return `Not started: stewarding of ${t.id} was stopped by a person; r in the pane starts it again.`
+  const mine = await read($, steward)
+  const stewarded = mine?.ticket === t.id ? mine : undefined
+  if (stewarded?.byPerson === true) return `Not started: stewarding of ${t.id} was stopped by a person; r in the pane starts it again.`
   const need = await personNeed($, t.id)
   if (need !== undefined) return `Not started: ${need}`
   await failLostRuns($, t.id)
   if ((await hereRuns($)).some(r => r.ticket === t.id && r.status === 'running')) return `Not started: ${t.id} is still being reviewed.`
-  if ((await read($, steward))?.phase === 'fixing') return `Not started: a fix round of ${t.id} is running, and every applicable reviewer runs when it ends.`
+  if (stewarded?.phase === 'fixing') return `Not started: a fix round of ${t.id} is running, and every applicable reviewer runs when it ends.`
   const status = await statusOnTickit($, t.id)
-  if (status !== 'In review') return `Not started: ${status === undefined ? `Tick-it could not say where ${t.id} is` : `${t.id} is ${status}, not In review`}.`
+  // A session that took a held ticket has it In progress: it goes back to review once everything else allows the run.
+  const taken = (await read($, current)) === t.id
+  if (status !== 'In review' && !(status === 'In progress' && taken)) return `Not started: ${status === undefined ? `Tick-it could not say where ${t.id} is` : `${t.id} is ${status}, not In review`}.`
   // Without the recorded rounds the round number would be a guess, which record_runs refuses.
   const recorded = await recordedReviews($, t.id)
   if (recorded === undefined) return `Not started: the review rounds of ${t.id} could not be read.`
+  if (status !== 'In review' && recorded.length === 0) return `Not started: ${t.id} is ${status} and has no review round yet.`
   // The pull request's head, checked out by the gate where that loses nothing: the guards below read the commit the reviewer would see.
   const gate = await roundGate($, t.id)
   if (gate.stop !== undefined) return `Not started: ${gate.stop}`
@@ -1142,6 +1160,16 @@ export async function rerunReviewer($: EngineInterface, skill: string): Promise<
   if (over?.reached === true) return `Not started: the review budget $${over.budget} of ${t.id} is reached.`
   const limit = await roundLimit($, size, t.id, t.size)
   if (head !== undefined && pastCeiling(recorded, head, limit)) return `Not started: ${t.id} has used its ${limit} review rounds and the one past them.`
+  if (status !== 'In review') {
+    const why = await setStatus($, t.id, 'In review')
+    if (why !== undefined) return `Not started: could not move ${t.id} to In review: ${why}.`
+  }
+  // Built and in review: left as the ticket taken, this turn's end would start a full round over this one.
+  if (taken) {
+    await update($, current, () => null)
+    await update($, baseCommit, () => null)
+    await saveResume($)
+  }
   await update($, lastDecision, () => null)
   return startRound($, t, 1, undefined, 'rerun', one.folder)
 }

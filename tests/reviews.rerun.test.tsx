@@ -51,7 +51,7 @@ for (const [why, timeline] of [
 }
 
 for (const [why, status, timeline, skill, said] of [
-  ['the ticket is not In review', 'In progress', round2(agent('security', { failed: true })), 'security', 'is In progress, not In review'],
+  ['the ticket is not In review', 'Done', round2(agent('security', { failed: true })), 'security', 'is Done, not In review'],
   ['there is no such review skill', 'In review', round2(), 'nope', 'no review skill "nope"'],
   ['the recorded rounds cannot be read', 'In review', 'unreachable', 'security', 'could not be read'],
 ] as const) {
@@ -222,4 +222,60 @@ test('a ticket no reviewer applies to is not moved to Done while Tick-it holds i
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
   expect(movedDone(seen)).toBe(false)
   expect(reports(seen).at(-1)?.summary).toContain('Tick-it holds TCK-143 back')
+})
+
+test('a rerun stays a rerun through a fix of the pull request alone: a reviewer with an open blocker still keeps it from Done', async ($, on) => {
+  timers(on)
+  const pr = { number: 12, state: 'open', draft: false, ci: 'failure', behind: false, headSha: HEAD }
+  const seen = engine(on, { lines: 10, changed: ['hooks/a.ts'] }, true, TWO, net(round2(agent('principal', { blocking: 1 }), agent('security', { failed: true })), { pullRequests: [pr] }))
+  await take($, seen)
+  await rerun($, 'security')
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  expect(seen.submitted.at(-1)).toContain('[ci]')
+  pr.ci = 'success'
+  await $.turn.complete(finishTurn(undefined, 'fixed CI'))
+  expect(movedDone(seen)).toBe(false)
+  expect(reports(seen).at(-1)?.summary).toContain('from: principal.')
+})
+
+test('a report that ends just after Claude moved the ticket to review is still said to be unrecorded', async ($, on) => {
+  timers(on)
+  const seen = engine(on, { lines: 10 }, true, TWO, { noSession: true })
+  await take($, seen, 'In progress')
+  await $.tool.call({ tool: 'mcp__plugin_tick-it_tickit__update_ticket', tool_use_id: 'tu-review', repository: 'acme/web-app', key: 'TCK-143', status: 'In review' } as never)
+  await $.turn.complete(finishTurn('claudes-own', 'VERDICT: clean'))
+  expect(seen.toasts.some(t => t.includes('review of TCK-143') && t.includes('was not recorded'))).toBe(true)
+})
+
+test('after one ticket is finished and another taken, the rerun tool runs the reviewer on the one taken', async ($, on) => {
+  timers(on)
+  const seen = engine(on, { lines: 10 }, true, TWO, net([]))
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  await $.turn.complete(finishTurn('agent-2', 'VERDICT: clean'))
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-151' })
+  const ticket = seen.server.find(t => t.key === 'TCK-151')
+  if (ticket !== undefined) ticket.status = 'In review'
+  const out = await rerun($, 'security')
+  expect(out.result).toContain('reviewing TCK-151')
+})
+
+test('the turn that asked for the rerun starts no other round when it ends', async ($, on) => {
+  timers(on)
+  const seen = engine(on, { lines: 10 }, true, TWO, net(round2(agent('principal'), agent('security', { failed: true }))))
+  await take($, seen)
+  await rerun($, 'security')
+  await $.turn.complete(finishTurn(undefined, 'Started it.'))
+  expect(seen.spawned.map(x => x.description)).toEqual(['tick-it review: security on TCK-143, round 3'])
+})
+
+test('a session that took the held ticket, so has it In progress, runs the reviewer and moves it back to review', async ($, on) => {
+  timers(on)
+  const seen = engine(on, { lines: 10 }, true, TWO, net(round2(agent('principal'), agent('security', { failed: true }))))
+  await take($, seen, 'In progress')
+  const out = await rerun($, 'security')
+  expect(out.result).toContain('Round 3: security reviewing TCK-143')
+  expect(seen.server.find(t => t.key === 'TCK-143')?.status).toBe('In review')
 })
