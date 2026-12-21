@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { MOD_VERSION } from '../hooks/state'
 import type { Net } from './helpers'
-import { SKILLS, engine, start, STARTED, typed, reports, finishTurn } from './helpers'
+import { MERGE_ONLY, SKILLS, engine, start, STARTED, typed, reports, finishTurn } from './helpers'
 
 test("a breakdown session reports for itself, once armed by its first line; every other report_session call stays the mod's", async ($, on) => {
   engine(on, { lines: 10 }, true, SKILLS)
@@ -120,7 +120,6 @@ test("every report_session call the mod makes carries modVersion, the mod's pack
   for (const r of sent) expect(r.modVersion).toBe(MOD_VERSION)
 })
 
-const MERGE_ONLY = 'Tick-it session s_abc12345: merge-only TCK-151 in acme/web-app.'
 const mergeOnlyTurn = async ($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], pr: Net['pullRequests']) => {
   const seen = engine(on, { lines: 0 }, true, {}, { pullRequests: pr })
   const ticket = seen.server.find(t => t.key === 'TCK-151')

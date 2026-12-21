@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { RUN, COMPOSE, SKILLS, engine, finishTurn, start, typed } from './helpers'
+import { MERGE_ONLY, RUN, COMPOSE, SKILLS, engine, finishTurn, start, typed } from './helpers'
 import type { Net } from './helpers'
 
 const UPDATE = 'mcp__plugin_tick-it_tickit__update_ticket'
@@ -120,7 +120,7 @@ test("Claude may report a merge-only session itself, and another session's repor
   const ticket = seen.server.find(t => t.key === 'TCK-151')
   if (ticket !== undefined) ticket.status = 'In review'
   await start($)
-  await $.prompt.submit(typed('Tick-it session s_abc12345: merge-only TCK-151 in acme/web-app.'))
+  await $.prompt.submit(typed(MERGE_ONLY))
   const own = await $.tool.check({ tool: 'mcp__plugin_tick-it_tickit__report_session', input: { session: 's_abc12345', status: 'done' } })
   expect(own.decision).toBe('allow')
   const other = await $.tool.check({ tool: 'mcp__plugin_tick-it_tickit__report_session', input: { session: 's_other1234', status: 'done' } })

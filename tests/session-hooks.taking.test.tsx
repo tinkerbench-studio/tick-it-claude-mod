@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { brief } from '../hooks/register'
-import { RUN, COMPOSE, SKILLS, engine, finishTurn, start, STARTED, typed, reports, UI_FILES, DESIGN_CONFIG, DESIGN_CHECKLIST } from './helpers'
+import { MERGE_ONLY, RUN, COMPOSE, SKILLS, engine, finishTurn, start, STARTED, typed, reports, UI_FILES, DESIGN_CONFIG, DESIGN_CHECKLIST } from './helpers'
 
 test('Claude taking a ticket itself is /tick-it take: the brief, then progress to its session, then the review agents', async ($, on) => {
   const seen = engine(on, { lines: 12 }, true, { '.tick-it/skills/principal/SKILL.md': SKILLS['.tick-it/skills/principal/SKILL.md'] ?? '' })
@@ -125,12 +125,12 @@ test('Claude moving its ticket to In review with the repository in another lette
   expect(seen.spawned.map(a => a.description)).toEqual(['tick-it review: principal on TCK-147, round 1'])
 })
 
-test('a merge-only line takes the ticket without moving its status or assignee, where a start line would move it back to In progress (TCK-97)', async ($, on) => {
+test('a merge-only message takes the ticket without moving its status or assignee, where a start line would move it back to In progress (TCK-97)', async ($, on) => {
   const seen = engine(on, { lines: 0 })
   const ticket = seen.server.find(t => t.key === 'TCK-151')
   if (ticket !== undefined) ticket.status = 'In review'
   await start($)
-  await $.prompt.submit(typed('Tick-it session s_abc12345: merge-only TCK-151 in acme/web-app.'))
+  await $.prompt.submit(typed(MERGE_ONLY))
   expect(seen.server.find(t => t.key === 'TCK-151')).toMatchObject({ status: 'In review', assignee: null })
   expect(seen.ticketCalls.filter(c => c.tool === 'update_ticket')).toEqual([])
 })

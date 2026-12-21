@@ -8,7 +8,7 @@ import { gaveVerdict, optionalOnly, correction, failure, failureOf, missingVerdi
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
 import { log, noteTurn, takeTurn } from './log'
-import { addSpend } from './backstops'
+import { addSpend, stoppedBy } from './backstops'
 import { saveResume } from './resume'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
@@ -131,6 +131,8 @@ export const registerTurn: Register = on => {
         // A continue session's ticket is not moved to review here (it is Ready to merge, say): its turn is the work, so it is done.
         // Only on a status Tick-it confirmed that is not In review: a failed read, or a review that could not start, leaves it working.
         if (session.mergeOnly === true) {
+          // A backstop's stop is this session's last word: report() sends nothing after it, which must not read as Tick-it being unreachable.
+          if ((await stoppedBy($)) !== null) return done
           // Done when Tick-it says the head only merged the base (reviewCarriedOver); otherwise, or when it cannot say, stopped with a person to decide. Never working.
           const pr = await read($, pullRequest)
           if (pr !== null && (await read($, pullRequestError)) === null && pr.state === 'open' && pr.reviewCarriedOver === true) {
