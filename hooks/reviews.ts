@@ -19,6 +19,8 @@ const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
 const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null)
 const reviews = atom({ plugin: 'tick-it', key: 'reviews' } as const, [])
 const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
+const current = atom({ plugin: 'tick-it', key: 'current' } as const, null)
+const takenIn = atom({ plugin: 'tick-it', key: 'takenIn' } as const, null as { ticket: string; repository: string; local?: string } | null)
 /** What reviewSpend.afterMerge says of the review rounds on a head that only merged the base in: tracked apart from costUsd and the round ceiling (tinkerbench-studio/tick-it#TCK-1641). */
 export type AfterMerge = { runs: number; costUsd: number; freeRounds: number; limit: number }
 
@@ -805,11 +807,18 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     // Its own rounds and budget, from get_mod_config, when taking the ticket here did not already read them.
     if (!(await hasModLimits($, t.id))) await fetchModConfig($, t.id).catch(() => undefined)
   }
+  // Stewarding another ticket than the one the held repository belongs to, with none in hand, releases it: a finished ticket's hold never comes back.
+  const hold = await read($, takenIn)
+  if (hold !== null && hold.ticket !== t.id && (await read($, current)) === null) await update($, takenIn, () => null)
   // No checkout of the ticket's repository (the shell moved, TCK-148): nothing of another folder is reviewed, and no empty list of skills reads as "no review needed".
   if ((await checkoutDir($)) === null) {
     const why = `No review started for ${t.id}: ${await noCheckoutText($)} ${t.id} stays In review; the review starts when a turn ends with the checkout found. If you cannot get one, call set_needs_human with kind no-clean-round and say the checkout is missing.`
     await decided($, 'warn', 'round-not-started', { ticket: t.id, round: fromRound, why: 'no-checkout' })
-    await setSteward($, { ticket: t.id, round: fromRound - 1, phase: 'stopped', stoppedBy: 'mod', noCheckout: true, maxRounds: Math.max(fromRound, (await read($, steward))?.maxRounds ?? fromRound), note: why.slice(0, 450) })
+    const prior = await read($, steward)
+    // The review of a fix stays one while it waits: what decides which reviewers run, or none, is kept for the restart.
+    const resume = trigger === 'after-fix' || trigger === 'after-stop' ? trigger : undefined
+    const kept = resume === undefined ? {} : { resume, ...(ticking === true ? { ticking } : {}), ...(prior?.ticket === t.id && prior.pullRequestOnly === true ? { pullRequestOnly: true } : {}), ...(resume === 'after-stop' ? { afterStop: true } : {}) }
+    await setSteward($, { ticket: t.id, round: fromRound - 1, phase: 'stopped', stoppedBy: 'mod', noCheckout: true, ...kept, maxRounds: Math.max(fromRound, prior?.maxRounds ?? fromRound), note: why.slice(0, 450) })
     // A command cannot submit a prompt: command.ts hands Claude the text with its answer instead.
     if (trigger !== 'done-command' && trigger !== 'steward-command') await submitPrompt($, `tick-it: ${why}`, { kind: 'no-checkout', allowStopped: true, bounded: true })
     return why

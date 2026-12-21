@@ -219,6 +219,8 @@ export type Steward = {
   stoppedBy?: 'mod'
   /** Stopped because no checkout of the ticket's repository was found: the round starts at the first turn's end that finds one. */
   noCheckout?: true
+  /** With noCheckout: the waiting round reviews a fix, and starts as that when the checkout is found. */
+  resume?: 'after-fix' | 'after-stop'
   /** This round reviews a fix made after the mod stopped: if it still has blocking findings the mod stops again and starts no further round. */
   afterStop?: boolean
   /** Set when the round started no reviewer because the review of an earlier commit carries over (TCK-52): the pane says so, by that commit's short hash when it is known. It stays while the round settles. */

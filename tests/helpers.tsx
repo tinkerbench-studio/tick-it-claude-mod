@@ -159,7 +159,7 @@ export type Net = {
 /** The engine beneath the mod: a store, a repo whose diff is `diff.lines` lines, and quiet UI calls. */
 export const engine = (
   on: On,
-  diff: { lines: number; merged?: boolean; byCommit?: Record<string, { lines?: number; numstatZ?: string; patch?: string }>; failDiff?: boolean; branch?: string; /** HEAD no longer holds the taken commit: another branch was checked out. */ leftTaken?: boolean; defaultBranch?: string; branchThrows?: boolean; siblings?: Record<string, string> | 'unlistable'; pr?: number; origin?: string | null; noCommit?: boolean; numstatZ?: string; failFiles?: boolean; changed?: string[] | null; since?: string[] | null; failUntracked?: boolean; truncateNames?: boolean; bases?: string[]; failNames?: 'exit' | 'throw'; subdir?: string; stored?: Record<string, unknown>; kept?: Map<string, unknown>; refuse?: (model: string | undefined, description: string) => string | undefined; patch?: string; dirty?: boolean; untracked?: Record<string, string>; binary?: Record<string, string>; gh?: (argv: string[]) => { exitCode: number; stdout: string; stderr: string } | undefined; pictures?: { key: string; name: string }[] | 'unreachable' | 'throws' | 'odd'; copies?: { exitCode: number; stdout: string; stderr: string } | 'hang' | 'throw'; required?: { exitCode: number; stdout: string; stderr: string } | 'hang'; ran?: { argv: string[]; stdin: unknown; timeoutMs?: unknown }[]; files?: Record<string, string>; base?: Record<string, string>; ignored?: string[]; throwShow?: boolean; remoteHead?: string; failFetch?: boolean; unpushed?: boolean; localAhead?: boolean; headNow?: string; workspace?: Workspace },
+  diff: { lines: number; merged?: boolean; byCommit?: Record<string, { lines?: number; numstatZ?: string; patch?: string }>; failDiff?: boolean; branch?: string; /** HEAD no longer holds the taken commit: another branch was checked out. */ leftTaken?: boolean; defaultBranch?: string; branchThrows?: boolean; siblings?: Record<string, string> | 'unlistable'; pr?: number; origin?: string | null; noCommit?: boolean; numstatZ?: string; failFiles?: boolean; changed?: string[] | null; since?: string[] | null; failUntracked?: boolean; truncateNames?: boolean; bases?: string[]; failNames?: 'exit' | 'throw'; subdir?: string; stored?: Record<string, unknown>; kept?: Map<string, unknown>; refuse?: (model: string | undefined, description: string) => string | undefined; patch?: string; dirty?: boolean; untracked?: Record<string, string>; binary?: Record<string, string>; gh?: (argv: string[]) => { exitCode: number; stdout: string; stderr: string } | undefined; pictures?: { key: string; name: string }[] | 'unreachable' | 'throws' | 'odd'; copies?: { exitCode: number; stdout: string; stderr: string } | 'hang' | 'throw'; required?: { exitCode: number; stdout: string; stderr: string } | 'hang'; ran?: { argv: string[]; stdin: unknown; timeoutMs?: unknown }[]; files?: Record<string, string>; base?: Record<string, string>; ignored?: string[]; throwShow?: boolean; remoteHead?: string; failFetch?: boolean; unpushed?: boolean; localAhead?: boolean; headNow?: string; workspace?: Workspace; /** Another repository the fake Tick-it serves the same tickets for. */ alsoServes?: string },
   isPlaced = true,
   skills: Record<string, string> = {},
   net: Net = {},
@@ -195,7 +195,7 @@ export const engine = (
       // A need that rides on a report is stored as a need, as set_needs_human stores it.
       if (!refusing && e.tool === 'report_session' && typeof a.needsHuman === 'object' && a.needsHuman !== null) seen.ticketCalls.push({ tool: 'set_needs_human', args: { repository: a.repository, key: lastKey, ...(a.needsHuman as Record<string, unknown>) }, server: e.server, derived: true })
       if (e.tool === 'get_mod_config') return net.modConfig === undefined ? refuse('No such tool') : net.modConfig === 'unreachable' ? refuseOr('unreachable') : answer(net.modConfig)
-      if (a.repository !== 'acme/web-app') return refuse(`No tickets in ${String(a.repository)} yet. create_ticket adds the first one.`)
+      if (a.repository !== 'acme/web-app' && a.repository !== diff.alsoServes) return refuse(`No tickets in ${String(a.repository)} yet. create_ticket adds the first one.`)
       if (e.tool === net.tooLarge) return tooLarge()
       if (e.tool === 'list_tickets') {
         if (net.listFails === true) return refuse('Tick-it is down')
@@ -419,7 +419,7 @@ export const engine = (
       if (sub === 'rev-parse' && e.argv.includes('--show-toplevel')) return ok(`${top}\n`)
       if (sub === 'rev-parse' && e.argv.at(-1) === 'HEAD') return ok(`${repo.head}\n`)
       if (sub === 'merge-base') return ok(`${'cd34'.repeat(10)}\n`)
-      if (sub === 'diff' && e.argv.includes('--name-only')) return ok(repo.changed.map(f => `${f}\0`).join(''))
+      if (sub === 'diff' && e.argv.includes('--name-only')) return ok((e.argv.includes('ab12'.repeat(10)) ? (diff.since ?? repo.changed) : repo.changed).map(f => `${f}\0`).join(''))
     }
     if (cmd === 'git' && sub === 'fetch') return ok('', diff.failFetch === true ? 1 : 0)
     if (cmd === 'git' && sub === 'rev-parse' && e.argv.at(-1) === 'FETCH_HEAD') return ok(`${diff.remoteHead ?? 'ab12'.repeat(10)}\n`)

@@ -3,16 +3,17 @@ import { expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import { engine, finishTurn, start, STARTED, typed, reports, RUN, PANE } from './helpers'
-import type { Seen, Workspace } from './helpers'
+import type { Net, Seen, Workspace } from './helpers'
 
 const WEB = '/work/web-app'
 const OTHER = '/work/other'
 const WEB_HEAD = 'aa11'.repeat(10)
+const SETTLED_HEAD = 'ab12'.repeat(10)
 const OTHER_HEAD = 'bb22'.repeat(10)
 const SKILL = '---\nname: principal\npaths: app/**\n---\nCheck the tests prove each decision.'
 
 /** Two checkouts under /work, which is in no repository; /tmp/elsewhere holds nothing. */
-const world = (on: On, over: { skills?: boolean; stored?: Record<string, unknown> } = {}) => {
+const world = (on: On, over: { skills?: boolean; stored?: Record<string, unknown>; net?: Net; since?: string[] } = {}) => {
   const shell: Workspace = {
     cwd: '/work',
     root: '/work',
@@ -21,7 +22,7 @@ const world = (on: On, over: { skills?: boolean; stored?: Record<string, unknown
       [OTHER]: { origin: 'git@github.com:acme/other.git\n', head: OTHER_HEAD, changed: ['docs/notes.md'], skills: { '.tick-it/skills/wrong/SKILL.md': '---\nname: wrong\n---\nAnother repository.' } },
     },
   }
-  const seen = engine(on, { lines: 4, changed: ['app/cards.ts'], stored: over.stored, workspace: shell })
+  const seen = engine(on, { lines: 4, changed: ['app/cards.ts'], stored: over.stored, since: over.since, alsoServes: 'acme/other', workspace: shell }, true, {}, over.net)
   return { seen, shell }
 }
 
@@ -212,4 +213,116 @@ test('the stop button ends a round waiting for its checkout', async ($, on) => {
   w.shell.cwd = WEB
   await $.turn.complete(finishTurn(undefined, 'Changed folder.'))
   expect(w.seen.spawned).toEqual([])
+})
+
+test('a finished ticket’s repository does not come back when another ticket is stewarded', async ($, on) => {
+  const w = world(on)
+  await taken($, w, WEB)
+  await moveToReview($)
+  await $.turn.complete(finishTurn(undefined, 'Built it.'))
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  w.shell.cwd = OTHER
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'steward TCK-147' })
+  const second = w.seen.spawned.slice(1)
+  expect(second.map(a => a.description)).toEqual(['tick-it review: wrong on TCK-147, round 1'])
+  expect(second.map(a => a.cwd)).not.toContain(WEB)
+})
+
+test('a second take from a repository with no origin does not let that folder stand for the ticket’s repository', async ($, on) => {
+  const w = world(on)
+  scratch(w)
+  await taken($, w, WEB)
+  w.shell.cwd = LOCAL
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-147' })
+  const before = w.seen.ticketCalls.length
+  const answer = (await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })) as { text: string }
+  expect(answer.text).toContain('was not moved to In review: no checkout of acme/web-app was found from /tmp/scratch.')
+  expect(w.seen.ticketCalls.slice(before).filter(c => c.tool === 'update_ticket')).toEqual([])
+  expect(w.seen.spawned).toEqual([])
+})
+
+test('a reviewer that gave no verdict is not run again once no checkout can be found', async ($, on) => {
+  const w = world(on)
+  await taken($, w, WEB)
+  await moveToReview($)
+  await $.turn.complete(finishTurn(undefined, 'Built it.'))
+  w.shell.cwd = '/tmp/elsewhere'
+  await $.turn.complete(finishTurn('agent-1', 'I could not tell.'))
+  expect(descriptions(w.seen)).toEqual(ROUND_ONE)
+  expect(ticket(w.seen)?.status).toBe('In review')
+})
+
+test('a fix round that waited for its checkout still runs only the reviewers with work left', async ($, on) => {
+  const w = world(on, { since: [] })
+  // The head the fake answers "nothing changed since" for.
+  w.shell.checkouts[WEB]!.head = SETTLED_HEAD
+  w.shell.checkouts[WEB]!.skills['.tick-it/skills/second/SKILL.md'] = '---\nname: second\npaths: docs/**, app/**\n---\nLook again.'
+  await taken($, w, WEB)
+  await moveToReview($)
+  await $.turn.complete(finishTurn(undefined, 'Built it.'))
+  const spawned = (name: string) => w.seen.spawned.find(a => a.description.includes(`: ${name} on`))!.agentId
+  await $.turn.complete(finishTurn(spawned('principal'), 'BLOCKING: app/cards.ts:1 wrong\nVERDICT: changes'))
+  await $.turn.complete(finishTurn(spawned('second'), 'VERDICT: clean'))
+  w.shell.cwd = '/tmp/elsewhere'
+  await $.turn.complete(finishTurn(undefined, 'Fixed it.'))
+  expect(w.seen.spawned).toHaveLength(2)
+  w.shell.cwd = WEB
+  await $.turn.complete(finishTurn(undefined, 'Changed folder.'))
+  expect(descriptions(w.seen).slice(2)).toEqual(['tick-it review: principal on TCK-151, round 2'])
+})
+
+test('a pull-request-only fix that waited for its checkout still starts no reviewer', async ($, on) => {
+  const failing = [{ number: 12, state: 'open', draft: false, ci: 'failure', behind: false, headSha: WEB_HEAD }]
+  const modConfig = { sizeBudgets: { XS: 1, S: 1, M: 1, L: 1 }, defaultReviewRounds: { XS: 2, S: 3, M: 5, L: 6 }, maxReviewRounds: 10, reviewRounds: 3, reviewBudget: 1, briefLines: { memories: 'm', memoryTools: 't', deferredTools: 'd', done: 'x', branch: 'b', addToTicket: ['a'] } }
+  const net: Net = { modConfig, reviewBudgets: { XS: 1, S: 1, M: 1, L: 1 }, pullRequests: failing, reviewSpend: { size: 'XS', runs: 1, costUsd: 0.97, unpriced: 0, lowerBound: false, budget: 1, remaining: 0.03, overBudget: false } }
+  const w = world(on, { net })
+  await taken($, w, WEB)
+  await moveToReview($)
+  await $.turn.complete(finishTurn(undefined, 'Built it.'))
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  w.shell.cwd = '/tmp/elsewhere'
+  await $.turn.complete(finishTurn(undefined, 'Fixed CI.'))
+  net.pullRequests = [{ ...failing[0]!, ci: 'success' }]
+  w.shell.cwd = WEB
+  await $.turn.complete(finishTurn(undefined, 'Changed folder.'))
+  expect(descriptions(w.seen)).toEqual(ROUND_ONE)
+})
+
+/** TCK-151 reviewed in web-app and stopped with the stop button, the shell then in the other repository. */
+const stoppedThenElsewhere = async ($: Engine$, w: ReturnType<typeof world>) => {
+  await taken($, w, WEB)
+  await moveToReview($)
+  await $.turn.complete(finishTurn(undefined, 'Built it.'))
+  const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+  await ui.press({ key: 'stop-stewarding' })
+  w.shell.cwd = OTHER
+}
+
+test('drop lets go of a ticket whose review was stopped', async ($, on) => {
+  const w = world(on)
+  await stoppedThenElsewhere($, w)
+  const answer = (await $.command.run({ ...RUN, command: 'tick-it', args: 'drop' })) as { text: string }
+  expect(answer.text).toContain('Let go of TCK-151')
+  const before = w.seen.ticketCalls.length
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-147' })
+  expect(w.seen.ticketCalls.slice(before).find(c => c.tool === 'get_ticket')?.args.repository).toBe('acme/other')
+})
+
+test('drop leaves a running review its repository', async ($, on) => {
+  const w = world(on)
+  await taken($, w, WEB)
+  await moveToReview($)
+  await $.turn.complete(finishTurn(undefined, 'Built it.'))
+  w.shell.cwd = OTHER
+  const answer = (await $.command.run({ ...RUN, command: 'tick-it', args: 'drop' })) as { text: string }
+  expect(answer.text).toContain('TCK-151 is being reviewed')
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  expect(reports(w.seen).every(r => r.repository === 'acme/web-app')).toBe(true)
+})
+
+test('after a stopped review, Claude’s take in the shell’s repository is handled by the mod', async ($, on) => {
+  const w = world(on)
+  await stoppedThenElsewhere($, w)
+  const took = (await $.tool.call({ tool: 'mcp__plugin_tick-it_tickit__update_ticket', tool_use_id: 'tu-2', repository: 'acme/other', key: 'TCK-147', status: 'In progress', assignee: 'me' } as never)) as { context?: string[] }
+  expect(took.context?.join(' ')).toContain('TCK-147 is yours')
 })

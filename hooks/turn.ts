@@ -218,7 +218,12 @@ export const registerTurn: Register = on => {
       if (fixingNow?.noCheckout === true && (await checkoutDir($)) !== null) {
         // The checkout a round waited for is found: it starts, numbered from the rounds Tick-it has.
         const t = (await read($, tickets)).find(one => one.id === fixingNow.ticket)
-        if (t !== undefined) await startRound($, t, 1, undefined, 'moved-by-claude')
+        if (t !== undefined && fixingNow.resume === undefined) await startRound($, t, 1, undefined, 'moved-by-claude')
+        else if (t !== undefined && fixingNow.resume !== undefined) {
+          const { noCheckout: _waited, stoppedBy: _by, resume, ...rest } = fixingNow
+          await setSteward($, { ...rest, phase: 'fixing' })
+          await startRound($, t, fixingNow.round + 1, fixingNow.ticking, resume)
+        }
       } else if (fixingNow?.phase === 'fixing' && suggested.length > 0) {
         // Tick-it suggests breaking the ticket down: no further fix round starts. Claude offers the breakdown to the person, and r starts the next round if they decline.
         const note = `Breakdown suggested for ${fixingNow.ticket} after ${fixingNow.round} rounds; it stays In review until you decide (r starts round ${fixingNow.round + 1}).`
@@ -310,6 +315,8 @@ export const registerTurn: Register = on => {
       if (run.retry === true) notRetried = { why: 'already-run-again' }
       else if (run.prompt === undefined) notRetried = { why: 'no-saved-prompt' }
       else if (before === null || before.ticket !== run.ticket || before.round !== run.round || before.phase !== 'reviewing') notRetried = { why: 'steward-not-reviewing', steward: before === null ? 'none' : `${before.ticket}:round-${before.round}:${before.phase}` }
+      // With no checkout to run it in, a second reviewer would read whatever folder the shell is in.
+      else if ((await checkoutDir($)) === null) notRetried = { why: 'no-checkout' }
       else {
         const started = await $.clock.now()
         const description = run.description ?? `tick-it review: ${run.skill} on ${run.ticket}, round ${run.round}`

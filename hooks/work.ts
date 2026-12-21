@@ -774,8 +774,10 @@ async function takeHere($: EngineInterface, id: string): Promise<Ticket | string
 
 /** Keeps the repository the ticket in hand was taken in (repositoryHere), so its Tick-it calls and checkout stay with it when the shell moves. */
 async function holdRepository($: EngineInterface, ticket: string) {
+  const before = await read($, takenIn)
   const repository = await repositoryHere($)
-  const top = (await originHere($)) === null ? (await $.process.run(['git', 'rev-parse', '--show-toplevel'])).stdout.trim() : ''
+  // A take within the repository already held keeps its local folder: a folder with no origin the shell has since moved to never becomes it.
+  const top = before !== null && sameRepository(before.repository, repository) ? (before.local ?? '') : (await originHere($)) === null ? (await $.process.run(['git', 'rev-parse', '--show-toplevel'])).stdout.trim() : ''
   await update($, takenIn, () => (repository === undefined ? null : { ticket, repository, ...(top === '' ? {} : { local: top }) }))
 }
 
@@ -793,6 +795,24 @@ export async function resume($: EngineInterface, id: string): Promise<Ticket | s
   await saveResume($)
   await refreshDiff($)
   return (await read($, tickets)).find(one => one.id === wanted) ?? `No ticket ${id}.`
+}
+
+/**
+ * /tick-it drop with no ticket in hand: lets go of the repository a stopped stewarding still holds, with that stewarding.
+ * Undefined when nothing is held; a review running or waiting to start keeps its repository.
+ */
+export async function letGo($: EngineInterface): Promise<string | undefined> {
+  const held = await read($, takenIn)
+  if (held === null || (await read($, current)) !== null) return undefined
+  const s = await read($, steward)
+  const mine = s?.ticket === held.ticket ? s : null
+  if (mine?.phase === 'done') return undefined
+  if (mine?.phase === 'reviewing' || mine?.phase === 'fixing' || (await read($, reviewNext)) === held.ticket) return `${held.ticket} is being reviewed, so it keeps its repository. Stop the review first (the pane's stop button), then /tick-it drop.`
+  await update($, takenIn, () => null)
+  if (mine !== null) await update($, steward, () => null)
+  await saveResume($)
+  await showStatus($)
+  return `Let go of ${held.ticket}: the folder the shell is in names the repository again.`
 }
 
 /** The per-file lines sent with a move to review; nothing when there are none, so the areas stay as they were. */

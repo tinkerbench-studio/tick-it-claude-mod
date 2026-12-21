@@ -5,7 +5,7 @@ import { SIZES, REQUEST_REVIEW_TOOL } from './state'
 import { areaNudge, touchedAreas } from './security-areas'
 import { ruleFor } from './rules'
 import { log } from './log'
-import { repositoryHere, freshBriefOf, sameRepository, runThere } from './tickit'
+import { repositoryHere, originHere, freshBriefOf, sameRepository, runThere } from './tickit'
 import { findCurrent, save, showStatus } from './board'
 import { setSteward } from './reviews'
 import { heardSessionStopped, refreshDiff, take, finishedByClaude, report } from './work'
@@ -133,7 +133,10 @@ export const registerTools: Register = on => {
       return ran
     }
     if (input.status !== 'In progress' || input.assignee !== 'me') return next(e)
-    if (typeof input.key !== 'string' || !sameRepository(input.repository, await repositoryHere($)) || (await read($, current)) === input.key.toUpperCase()) return next(e)
+    // With no ticket in hand, the shell's own repository may be taken from too: a stopped stewarding's hold does not stand in the way (as for /tick-it take).
+    const inHand = await read($, current)
+    const ours = sameRepository(input.repository, await repositoryHere($)) || (inHand === null && sameRepository(input.repository, await originHere($)))
+    if (typeof input.key !== 'string' || !ours || inHand === input.key.toUpperCase()) return next(e)
     const t = await take($, input.key)
     const ran = await next(e)
     if (typeof t === 'string' || !('result' in ran) || ran.isError === true) return ran

@@ -5,7 +5,7 @@ import { PANE, groupsOf, SIZES, USAGE } from './state'
 import { callTickit, repositoryHere, briefOf, freshBriefOf } from './tickit'
 import { findCurrent, save, fromRemote, refreshBoard, setStatus } from './board'
 import type { RemoteTicket } from './board'
-import { attachFile, uploadPictures, recordPullRequest, take, finish, uiRefusal, copiesGate } from './work'
+import { attachFile, uploadPictures, recordPullRequest, take, finish, letGo, uiRefusal, copiesGate } from './work'
 import { startRound, reviewReport } from './reviews'
 import { flush, syncLine } from './outbox'
 import { logCommand } from './trail'
@@ -75,7 +75,7 @@ export const registerCommand: Register = on => {
       case 'sync':
         return { text: await flush($) }
       case 'drop':
-        return { text: await finish($, 'Ready') }
+        return { text: (await letGo($)) ?? (await finish($, 'Ready')) }
       case 'add': {
         const size = (rest[0] ?? '').toUpperCase() as TicketSize
         const title = rest.slice(1).join(' ')
