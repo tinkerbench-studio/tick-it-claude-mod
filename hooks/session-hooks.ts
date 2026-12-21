@@ -161,6 +161,8 @@ export const registerSession: Register = on => {
         await report($, 'working', 'The approval was answered; continuing.', true)
         e = { ...e, context: [...(e.context ?? []), ...answers] }
       }
+      // A question is open and a turn starts: the session is working again, and Tick-it's answer to this report is how the question's answer reaches it.
+      if (typeof (await read($, startedSession))?.asked === 'object') await report($, 'working', 'Continuing with a question open.', true)
     }
     const started = START_LINE.exec(e.text)
     const merging = started === null ? MERGE_LINE.exec(e.text) : null

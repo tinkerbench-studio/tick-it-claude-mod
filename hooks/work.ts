@@ -3,7 +3,7 @@ import type { EngineInterface, ToolCallInput, ToolCallResult } from 'claude-code
 import type { PendingLink, PendingStop, StartedSession, Ticket, TicketStatus } from '../types'
 import { patchFiles } from './security-areas'
 import type { ChangedFile } from './security-areas'
-import { STARTED_KEY, REPORT_EVERY_MS, answeredIds, REPORT_TOOL, APPROVAL_MESSAGE, SKILLS_DIR, EMPTY_TREE, UNLINKED_KEY, STOPS_KEY, FILE_TYPES, MAX_ATTACH_BYTES, MAX_FILES, MAX_PATH, MAX_FILE_LINES } from './state'
+import { STARTED_KEY, REPORT_EVERY_MS, answeredIds, REPORT_TOOL, APPROVAL_MESSAGE, QUESTION_ANSWER, SKILLS_DIR, EMPTY_TREE, UNLINKED_KEY, STOPS_KEY, FILE_TYPES, MAX_ATTACH_BYTES, MAX_FILES, MAX_PATH, MAX_FILE_LINES } from './state'
 import { sendTickit, callTickit, repositoryHere, sameRepository } from './tickit'
 import type { Called } from './tickit'
 import { findCurrent, changeTicket, showStatus, save, fromRemote, readTicket, heldUntil } from './board'
@@ -332,8 +332,9 @@ async function takeAnswer($: EngineInterface, sent: Called, status?: StartedSess
   const unseen = instructions.filter(i => UNSEEN_HEAD.test(i))
   instructions = instructions.filter(i => !unseen.includes(i))
   if (status !== 'stopped' && unseen.length > 0 && (await onceForHead($, 'unseen-head', unseen.join('\n')))) await update($, unseenHead, () => true)
-  // An approval answer that arrives with no turn running is shown and kept: the approval timer (watchApproval) submits it as a prompt, and a prompt typed first carries it.
-  const answers = (await read($, turnRunning)) ? [] : instructions.filter(i => APPROVAL_MESSAGE.test(i))
+  if (instructions.some(i => QUESTION_ANSWER.test(i))) await setAsked($, undefined)
+  // An approval answer, or a question's, that arrives with no turn running is shown and kept: the approval timer (watchApproval) submits it as a prompt, and a prompt typed first carries it.
+  const answers = (await read($, turnRunning)) ? [] : instructions.filter(i => APPROVAL_MESSAGE.test(i) || QUESTION_ANSWER.test(i))
   if (answers.length > 0) {
     $.ui.toast(`tick-it: ${answers.map(a => a.split('\n').find(line => APPROVAL_MESSAGE.test(line)) ?? a).join(' ')}`.slice(0, 300))
     await update($, approvalAnswers, held => [...held, ...answers])
@@ -379,8 +380,11 @@ export async function sendWaitingStops($: EngineInterface): Promise<void> {
     // A stop kept for another repository, or with no repository to judge it by, waits.
     if (repository === undefined || !sameRepository(stop.repository, repository)) continue
     // A session of this Claude session resumed since the stop is not stopped any more: the stale report is dropped, never sent. A stop kept by an earlier Claude session has no steward here to judge it by, and is sent.
-    const mine = (await read($, startedSession))?.id === stop.session
-    if (mine && (await read($, steward))?.phase !== 'stopped' && (await stoppedBy($)) === null) {
+    const started = await read($, startedSession)
+    const mine = started?.id === stop.session
+    // The done report of a question still open is not one: it stands whatever the steward says.
+    const asking = stop.args.status === 'done' && started?.asked !== undefined
+    if (mine && !asking && (await read($, steward))?.phase !== 'stopped' && (await stoppedBy($)) === null) {
       await saveStops($, (await read($, unsentStops)).filter(w => w.session !== stop.session))
       continue
     }
@@ -492,6 +496,11 @@ export async function report($: EngineInterface, status: StartedSession['status'
   if (s === null) return undefined
   // Stopped by a backstop (TCK-99): the stop report itself goes, nothing after it until a person types.
   if (stop === undefined && (await stoppedBy($)) !== null) return void (await noteTurn($, { report: 'skipped', reportWhy: 'stopped' }, true))
+  // Tick-it takes a stopped session's open questions back, so while one is open only a person's stop is reported as stopped: any other goes as done, and the question's need stands.
+  if (status === 'stopped' && s.asked !== undefined && stop?.code !== 'person-stopped') {
+    status = 'done'
+    stop = undefined
+  }
   const now = await $.clock.now()
   if (!force && s.status === status && now - s.reportedAt < REPORT_EVERY_MS) return void (await noteTurn($, { report: 'skipped', reportWhy: 'throttled', status }, true))
   const args = {
@@ -513,6 +522,8 @@ export async function report($: EngineInterface, status: StartedSession['status'
   // A stop that did not get through keeps its need; one that did, or a live report after it, makes the waiting one stale.
   const waiting = (await read($, unsentStops)).filter(w => w.session !== s.id)
   if (stop !== undefined && !sent.ok) await saveStops($, [...waiting, { repository: s.repository, session: s.id, args }])
+  // The done report of an open question that did not get through is kept and sent again too, or Tick-it would show the session working.
+  else if (status === 'done' && s.asked !== undefined && !sent.ok && sent.refused !== true) await saveStops($, [...waiting, { repository: s.repository, session: s.id, args }])
   else if ((stop !== undefined || status !== 'stopped') && sent.ok) await saveStops($, waiting)
   await takeAnswer($, sent, status)
   // A halt in the answer is applied once this report is finished, so its own stop report does not run inside it (TCK-99).
@@ -557,7 +568,45 @@ async function handOverAnswer($: EngineInterface): Promise<void> {
   if (handed === 'held' || handed === 'waits') return
   await update($, approvalAnswers, () => [])
   await update($, approvalsTaken, taken => [...taken, ...answeredIds(answers)])
-  await report($, 'working', 'The approval was answered; continuing.', true)
+  await report($, 'working', answers.some(a => APPROVAL_MESSAGE.test(a)) ? 'The approval was answered; continuing.' : 'The question was answered; continuing.', true)
+}
+
+async function setAsked($: EngineInterface, asked: StartedSession['asked']): Promise<void> {
+  const s = await read($, startedSession)
+  if (s === null) return
+  const next = { ...s, asked }
+  await update($, startedSession, () => next)
+  await $.store.set(STARTED_KEY, next)
+}
+
+/** ask_question succeeded: when the question is this started session's, the end of the turn parks it (parkOnQuestion). */
+export async function noteQuestion($: EngineInterface, session: unknown): Promise<void> {
+  if ((await read($, startedSession))?.id === session) await setAsked($, 'now')
+}
+
+/**
+ * The end of a main-loop turn of a session with a question open. True when the session is at rest on it: the turn asked it, or changed nothing since, so it is
+ * reported done (never stopped, which would withdraw the question; waiting when Tick-it refuses done) and the turn's end does nothing else. A later turn that did
+ * work ends the wait. A session already waiting on an approval, or done, is left as it is.
+ */
+export async function parkOnQuestion($: EngineInterface, wrote: boolean): Promise<boolean> {
+  const s = await read($, startedSession)
+  if (s?.asked === undefined) return false
+  await refreshDiff($).catch(() => undefined)
+  const head = (await $.process.run(['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
+  const lines = await read($, diffLines)
+  if (s.asked !== 'now' && (wrote || s.asked.head !== head || s.asked.lines !== lines)) {
+    await setAsked($, undefined)
+    return false
+  }
+  await setAsked($, { head, lines })
+  await update($, turnRunning, () => false)
+  stopHeartbeat()
+  if (s.status === 'waiting' || s.status === 'done') return true
+  const summary = `Asked a question on ${s.ticket}; waiting for the answer.`
+  const sent = await report($, 'done', summary, true)
+  if (sent !== undefined && !sent.ok && sent.refused === true) await report($, 'waiting', summary, true)
+  return true
 }
 
 /** While the session is waiting on an approval, once a minute (it also runs with no turn): reports waiting to hear the answer and submits one that comes back. A turn running leaves it to the turn's end. */
@@ -569,7 +618,7 @@ export function watchApproval($: EngineInterface): void {
     if (await read($, turnRunning)) return
     await handOverAnswer($)
     if ((await read($, startedSession))?.status !== 'waiting') return
-    await report($, 'waiting', 'Waiting for the approval to be answered.', true)
+    await report($, 'waiting', s.asked === undefined ? 'Waiting for the approval to be answered.' : s.summary, true)
     await handOverAnswer($)
   })
 }

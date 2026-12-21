@@ -191,6 +191,8 @@ export type StartedSession = {
   status: 'working' | 'reviewing' | 'fixing' | 'waiting' | 'done' | 'stopped'
   /** The diff's changed lines when it was last reported waiting: a turn that leaves them as they are only read, and does not report it working. */
   waitingLines?: number
+  /** A question it asked with ask_question is open: 'now' until the asking turn ends, then the head and changed lines it ended at. Gone once the answer arrives or a later turn does work. */
+  asked?: 'now' | { head: string; lines: number }
   /** When it last reported, by the engine's clock. */
   reportedAt: number
   /** The summary of its last report that carried one: the heartbeat repeats it unchanged (TCK-136). */

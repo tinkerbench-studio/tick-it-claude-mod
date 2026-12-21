@@ -3,7 +3,7 @@ import type { Register } from 'claude-code'
 import type { ReviewRun, ReviewUsage, WorkRun } from '../types'
 import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS } from './state'
 import { findCurrent, refreshPullRequest, statusOnTickit, showStatus } from './board'
-import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish, stopHeartbeat } from './work'
+import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish, stopHeartbeat, parkOnQuestion } from './work'
 import { gaveVerdict, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn } from './reviews'
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
@@ -90,6 +90,8 @@ export const registerTurn: Register = on => {
         await queue($, [work])
         await flush($).catch(() => undefined)
       }
+      // A question is open and this turn left nothing to carry on with: no review round, report or prompt of the mod's own follows.
+      if (await parkOnQuestion($, await read($, wrote))) return done
       // Claude may have moved the ticket to In review in a way the tool.call
       // hook did not see: Tick-it says, and it is /tick-it done all the same.
       let toReview = finished
