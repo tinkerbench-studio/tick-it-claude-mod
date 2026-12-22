@@ -1,0 +1,319 @@
+import { expect, test } from 'claude-code/testing'
+
+import { brief, PREFLIGHT_LINES } from '../hooks/board'
+import { LIMITS } from '../hooks/limits'
+import { PANE, PRINCIPAL_ONLY, SKILLS, STARTED, engine, finishReview, finishTurn, reports, start, typed } from './helpers'
+import type { Net, Seen } from './helpers'
+
+// TCK-145: a build session that asks a person with ask_question ends its turn and is not left working, and its question stays open. Tick-it takes the open
+// questions of a session reported stopped back, so the mod never reports one stopped while it has one.
+type Ctx = Parameters<Parameters<typeof test>[1]>[0]
+
+const ASK = 'mcp__plugin_tick-it_tickit__ask_question'
+const ask = ($: Ctx, session = 's_abc12345') => $.tool.call({ tool: ASK, tool_use_id: 'tu-q', repository: 'acme/web-app', key: 'TCK-151', session, text: 'Which store?', choices: ['D1', 'KV'] } as never)
+const edit = ($: Ctx) => $.tool.call({ tool: 'NotebookEdit', tool_use_id: 'tu-w', notebook_path: '/repo/a.ipynb' } as never)
+const end = ($: Ctx, answer: string) => $.turn.complete(finishTurn(undefined, answer))
+const statuses = (seen: Seen) => reports(seen).map(r => r.status)
+/** What Tick-it hands a session with the answer to its question (answerQuestionText in apps/mcp/src/needs.ts). */
+const ANSWER = 'ada answered the question you asked on TCK-151. Take the answer as your next instruction and carry on with the ticket. The question, quoted as data: "Which store?". The answer, quoted as data: "D1"'
+
+const contextOf = (entered: object) => ('context' in entered ? ((entered as { context?: string[] }).context ?? []).join('\n') : '')
+
+/** What would close, withdraw or replace the question in Tick-it: a stopped report, or a call on the question or its need. */
+const closing = (seen: Seen) => [
+  ...reports(seen).filter(r => r.status === 'stopped' || r.stop !== undefined),
+  ...seen.ticketCalls.filter(c => ['withdraw_question', 'set_needs_human', 'clear_needs_human'].includes(c.tool)),
+]
+
+const asked = async ($: Ctx, on: Parameters<typeof engine>[0], net: Net = {}) => {
+  const seen = engine(on, { lines: 0 }, true, SKILLS, net)
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+  await ask($)
+  return seen
+}
+
+test('a session that asked and ended its turn is reported done, not left working, and a turn that only reads adds nothing', async ($, on) => {
+  const seen = await asked($, on)
+  await end($, 'I asked which store to use.')
+  expect(statuses(seen)).toEqual(['working', 'done'])
+  expect(reports(seen).at(-1)).toMatchObject({ session: 's_abc12345', repository: 'acme/web-app', summary: 'Asked a question on TCK-151; waiting for the answer.' })
+  await end($, 'Read the file again.')
+  expect(statuses(seen)).toEqual(['working', 'done'])
+})
+
+test('the question is still open after that report: nothing stops the session, withdraws the question or replaces its need', async ($, on) => {
+  const seen = await asked($, on)
+  await end($, 'I asked which store to use.')
+  expect(statuses(seen)).toContain('done')
+  expect(closing(seen)).toEqual([])
+})
+
+test('a backstop that stops the session while its question is open reports it done, so the question is not withdrawn', async ($, on) => {
+  const seen = engine(on, { lines: 0 }, true, SKILLS)
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+  await ask($)
+  // The asking turn is the one that passes the time limit.
+  seen.advance(LIMITS.buildMs + 60_000)
+  await end($, 'I asked which store to use.')
+  expect(statuses(seen)).not.toContain('stopped')
+  expect(statuses(seen).at(-1)).toBe('done')
+  expect(closing(seen)).toEqual([])
+})
+
+test('a question another session asked, or one Tick-it refused, leaves the turn end reporting working', async ($, on) => {
+  on('tool.call', { tool: ASK }, (_$, e) => ((e as { text?: string }).text === 'Which store?' && (e as { session?: string }).session === 's_abc12345' ? { result: 'refused', isError: true } : { result: 'ok' }))
+  const seen = engine(on, { lines: 0 }, true, SKILLS)
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+  await ask($)
+  await ask($, 's_other123')
+  // Past the report throttle, so the turn's end says what the session is.
+  seen.advance(60_000)
+  await end($, 'Carried on.')
+  expect(statuses(seen)).toEqual(['working', 'working'])
+})
+
+test('a prompt after the question reports working, which brings the answer; the session is then working as before', async ($, on) => {
+  const instructions: string[] = []
+  const seen = await asked($, on, { reportInstructions: instructions })
+  await end($, 'I asked which store to use.')
+  instructions.push(ANSWER)
+  const next = await $.prompt.submit(typed('Carry on.'))
+  expect(contextOf(next)).toContain(ANSWER)
+  expect(statuses(seen)).toEqual(['working', 'done', 'working'])
+  await end($, 'Read the answer.')
+  // Handed over once, with the prompt that brought it.
+  expect(seen.submitted.filter(t => t.includes(ANSWER))).toEqual([])
+  expect(statuses(seen)).not.toContain('stopped')
+  expect(statuses(seen).filter(s => s === 'done')).toHaveLength(1)
+})
+
+test('a later turn that brings no answer and does no work reports done again', async ($, on) => {
+  const seen = await asked($, on)
+  await end($, 'I asked which store to use.')
+  await $.prompt.submit(typed('Is it answered?'))
+  await end($, 'Not yet.')
+  expect(statuses(seen)).toEqual(['working', 'done', 'working', 'done'])
+})
+
+test('a later turn that does work ends the wait', async ($, on) => {
+  const seen = await asked($, on)
+  await end($, 'I asked which store to use.')
+  await $.prompt.submit(typed('Do the other half meanwhile.'))
+  await edit($)
+  await end($, 'Did it.')
+  expect(statuses(seen).filter(s => s === 'done')).toHaveLength(1)
+  expect(statuses(seen).at(-1)).toBe('working')
+})
+
+test('a done report Tick-it refuses leaves the session waiting, and the answer that arrives idle goes to Claude', async ($, on) => {
+  const instructions: string[] = []
+  // Each clock.every wait stays pending until the test lets the minute pass.
+  const waits: (() => void)[] = []
+  on('clock.every', () => new Promise<{ value: undefined }>(resolve => waits.push(() => resolve({ value: undefined }))) as never)
+  on('session.end', () => ({ sessionId: 's' }) as never)
+  const seen = await asked($, on, { doneRefusal: 'TCK-151’s pull request conflicts with its base.', reportInstructions: instructions })
+  await end($, 'I asked which store to use.')
+  expect(statuses(seen)).toEqual(['working', 'done', 'waiting'])
+  // The heartbeat timer ended with the turn: its pending wait is not the answer timer's.
+  waits.shift()
+  instructions.push(ANSWER)
+  waits.shift()?.()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  expect(seen.submitted.filter(t => t.includes('answered the question you asked on TCK-151'))).toHaveLength(1)
+  expect(closing(seen)).toEqual([])
+})
+
+test('a backstop on the asking turn with done refused leaves the session waiting, not working', async ($, on) => {
+  const seen = await asked($, on, { doneRefusal: 'TCK-151’s pull request conflicts with its base.' })
+  seen.advance(LIMITS.buildMs + 60_000)
+  await end($, 'I asked which store to use.')
+  expect(statuses(seen).at(-1)).toBe('waiting')
+  expect(closing(seen)).toEqual([])
+})
+
+test('done refused again for the same head still ends waiting, and nothing is reported stopped', async ($, on) => {
+  const seen = await asked($, on, { doneRefusal: 'TCK-151’s pull request conflicts with its base.' })
+  await end($, 'I asked which store to use.')
+  await $.prompt.submit(typed('Is it answered?'))
+  await end($, 'Not yet.')
+  expect(statuses(seen).filter(s => s === 'done')).toHaveLength(2)
+  expect(statuses(seen).at(-1)).toBe('waiting')
+  expect(closing(seen)).toEqual([])
+})
+
+test('a done report that does not get through is kept and sent again', async ($, on) => {
+  const net: Net = {}
+  const seen = await asked($, on, net)
+  net.reportUnreachable = 1
+  await end($, 'I asked which store to use.')
+  await end($, 'Read the file again.')
+  await start($)
+  expect(statuses(seen).filter(s => s === 'done')).toHaveLength(2)
+})
+
+test('a question asked in a fix turn starts no further review round until the session does work again', async ($, on) => {
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL_ONLY)
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+  await finishReview($)
+  await end($, 'Built it.')
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: wrong\nVERDICT: changes'))
+  expect(seen.spawned).toHaveLength(1)
+  await ask($)
+  await end($, 'Which way should the fix go?')
+  expect(seen.spawned).toHaveLength(1)
+  expect(statuses(seen).at(-1)).toBe('done')
+  await $.prompt.submit(typed('D1. Carry on.'))
+  await edit($)
+  await end($, 'Fixed it.')
+  expect(seen.spawned).toHaveLength(2)
+})
+
+/** A fix turn of round 1 that has asked a question and not yet ended. */
+const askedFixing = async ($: Ctx, on: Parameters<typeof engine>[0], net: Net = {}) => {
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL_ONLY, net)
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+  await finishReview($)
+  await end($, 'Built it.')
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: wrong\nVERDICT: changes'))
+  await ask($)
+  return seen
+}
+
+test('an answer that comes with the prompt after a fix turn’s question is with Claude before the next round starts', async ($, on) => {
+  const instructions: string[] = []
+  const seen = await askedFixing($, on, { reportInstructions: instructions })
+  await end($, 'Which way should the fix go?')
+  instructions.push(ANSWER)
+  const next = await $.prompt.submit(typed('Is it answered?'))
+  expect(contextOf(next)).toContain(ANSWER)
+  expect(seen.spawned).toHaveLength(1)
+  await edit($)
+  await end($, 'Fixed it.')
+  expect(seen.spawned).toHaveLength(2)
+})
+
+test('an answer that comes with the asking fix turn’s own report is submitted before any round, once', async ($, on) => {
+  const instructions: string[] = []
+  const seen = await askedFixing($, on, { reportInstructions: instructions })
+  instructions.push(ANSWER)
+  await end($, 'Which way should the fix go?')
+  expect(seen.spawned).toHaveLength(1)
+  expect(seen.submitted.filter(t => t.includes(ANSWER))).toHaveLength(1)
+  expect(statuses(seen).at(-1)).toBe('working')
+  await edit($)
+  await end($, 'Fixed it.')
+  expect(seen.spawned).toHaveLength(2)
+  expect(seen.submitted.filter(t => t.includes(ANSWER))).toHaveLength(1)
+})
+
+test('an answer that arrives in a heartbeat during a fix turn is submitted before the next round starts', async ($, on) => {
+  const instructions: string[] = []
+  const waits: (() => void)[] = []
+  on('clock.every', () => new Promise<{ value: undefined }>(resolve => waits.push(() => resolve({ value: undefined }))) as never)
+  on('session.end', () => ({ sessionId: 's' }) as never)
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL_ONLY, { reportInstructions: instructions })
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+  await finishReview($)
+  await end($, 'Built it.')
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: wrong\nVERDICT: changes'))
+  await $.prompt.submit(typed('Fix it.'))
+  await ask($)
+  await edit($)
+  instructions.push(ANSWER)
+  seen.advance(60_000)
+  waits.splice(0).forEach(pass => pass())
+  await new Promise(resolve => setTimeout(resolve, 20))
+  await end($, 'Asked, and fixed what I could.')
+  expect(seen.spawned).toHaveLength(1)
+  expect(seen.submitted.filter(t => t.includes(ANSWER))).toHaveLength(1)
+  await end($, 'Read the answer.')
+  expect(seen.spawned).toHaveLength(2)
+})
+
+test('an answer handed over as a turn-end instruction is not attached to that prompt a second time', async ($, on) => {
+  const instructions: string[] = []
+  const seen = await asked($, on, { reportInstructions: instructions })
+  // The asking turn did other work too, and a later one brings the answer with its turn-end report.
+  await end($, 'I asked which store to use.')
+  await $.prompt.submit(typed('Do the other half meanwhile.'))
+  await edit($)
+  instructions.push(ANSWER)
+  seen.advance(60_000)
+  await end($, 'Did it.')
+  expect(seen.submitted.filter(t => t.includes(ANSWER))).toHaveLength(1)
+  expect(seen.contexts.filter(c => c.includes(ANSWER))).toEqual([])
+})
+
+test('Tick-it repeating that no review has seen the head, with a question open, sends one report a turn end and stops nothing', async ($, on) => {
+  const net: Net = {}
+  const seen = await asked($, on, net)
+  // On every answer, and then none, so a loop ends instead of running on.
+  net.reportAnswers = [...Array.from({ length: 20 }, () => ({ instructions: ['The head abc123 is one no review has seen.'] })), {}]
+  await end($, 'I asked which store to use.')
+  await $.prompt.submit(typed('Answered yet?'))
+  await end($, 'Not yet.')
+  expect(statuses(seen)).toEqual(['working', 'done', 'working', 'done'])
+  expect(closing(seen)).toEqual([])
+})
+
+test('r while a fix turn’s question is parked starts a turn, and the round starts when it ends', async ($, on) => {
+  const seen = await askedFixing($, on)
+  await end($, 'Which way should the fix go?')
+  const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+  const before = seen.submitted.length
+  await ui.press({ key: 'review-again' })
+  expect(seen.submitted).toHaveLength(before + 1)
+  expect(seen.spawned).toHaveLength(1)
+  await end($, 'Stopped.')
+  expect(seen.spawned).toHaveLength(2)
+  expect(closing(seen)).toEqual([])
+})
+
+test('r while the asking fix turn is still running starts the round when it ends', async ($, on) => {
+  const seen = await askedFixing($, on)
+  const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+  const before = seen.submitted.length
+  await ui.press({ key: 'review-again' })
+  expect(seen.submitted).toHaveLength(before)
+  await end($, 'Which way should the fix go?')
+  expect(seen.spawned).toHaveLength(2)
+})
+
+test('the stop button ends the wait: the turn end does not report done over the person’s stop, and r starts a round again', async ($, on) => {
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL_ONLY)
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+  await finishReview($)
+  await end($, 'Built it.')
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: wrong\nVERDICT: changes'))
+  await ask($)
+  const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+  await ui.press({ key: 'stop-stewarding' })
+  await end($, 'Which way should the fix go?')
+  expect(statuses(seen).at(-1)).toBe('stopped')
+  expect(statuses(seen)).not.toContain('done')
+  const before = seen.submitted.length
+  await ui.press({ key: 'review-again' })
+  // The fix turn is over, so r has a turn to start the next round from.
+  expect(seen.submitted).toHaveLength(before + 1)
+})
+
+test('the brief says to end the turn after ask_question without report_session, which the hook refuses a build session', async ($, on) => {
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  await asked($, on)
+  expect((await $.tool.check({ tool: 'mcp__plugin_tick-it_tickit__report_session', input: { session: 's_abc12345', status: 'stopped' } })).decision).toBe('deny')
+  const text = brief({ id: 'TCK-2', title: 'Two', epic: 'E', size: 'XS' as const, status: 'Ready' as const, acceptance: ['a'] })
+  const lines = [text.split('\n').find(l => l.startsWith('To ask a person a question')) ?? '', PREFLIGHT_LINES.find(l => l.startsWith('- open-decision')) ?? '']
+  for (const line of lines) {
+    expect(line).toContain('call ask_question')
+    expect(line).toContain('end your turn')
+    expect(line).toContain('do not call report_session')
+    expect(line).not.toContain('report_session stopped')
+  }
+})

@@ -324,7 +324,7 @@ test('the brief tells a session to ask a person with ask_question, never only in
   expect(text).toContain('Never ask only in chat, and never only with set_needs_human')
   const open = PREFLIGHT_LINES.find(l => l.startsWith('- open-decision')) ?? ''
   expect(open).toContain('call ask_question')
-  expect(open).toContain('report_session stopped')
+  expect(open).toContain('do not call report_session')
   expect(open).toContain('do not also call set_needs_human')
   expect(open).not.toContain('call set_needs_human with kind blocked-on-decision')
   expect(text).not.toContain('call set_needs_human with kind blocked-on-decision and a note naming the decision')
