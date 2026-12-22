@@ -93,6 +93,61 @@ const refusedFor = async ($: Parameters<typeof start>[0], seen: ReturnType<typeo
   expect(inReview(seen)).toBe(false)
 }
 
+const SAVED = '/home/u/.claude/projects/-repo/s1/tool-results/toolu_plugin_1.txt'
+/** The two notes Claude Code 2.1.356 gives a plugin in place of a long reply. */
+const persisted = (path: string) => `<persisted-output>\nOutput too large (82.4KB). Full output saved to: ${path}\n\nPreview (first 2KB):\n{"screenshots":[\n...\n</persisted-output>`
+const overTokens = (path: string) => `Error: result (314,197 characters) exceeds maximum allowed tokens. Output has been saved to ${path}.\nFormat: JSON with schema: {screenshots: [{...}]}`
+
+/** 150 confirmed pictures as list_screenshots answers them, a presigned URL on each; `last` names the 150th. */
+const manyPictures = (last: string) =>
+  JSON.stringify({
+    screenshots: Array.from({ length: 150 }, (_, i) => {
+      const name = i === 149 ? last : `page-${i}-before-after.png`
+      return { key: `acme/web-app/TCK-151/${name}`, name, type: 'image/png', size: 1000, url: `https://store.example/${name}?X-Amz-Signature=${'a'.repeat(400)}` }
+    }),
+  })
+
+for (const [kind, note] of [['persisted-output', persisted], ['token limit', overTokens]] as const) {
+  test(`with 150 confirmed pictures behind the ${kind} note a change that has what it needs goes to review`, async ($, on) => {
+    const answer = manyPictures('board-beside-story-Board.png')
+    expect(answer.length).toBeGreaterThan(50_000)
+    const seen = engine(on, { lines: 5, numstatZ: BOARD_FILES, pictures: { note: note(SAVED) }, files: { [SAVED]: answer } }, true, {}, DESIGNED)
+    await start($)
+    await $.prompt.submit(typed(STARTED))
+    expect((await finishReview($ as never)).deny).toBeUndefined()
+    expect(inReview(seen)).toBe(true)
+  })
+
+  test(`with 150 confirmed pictures behind the ${kind} note a missing board picture is still refused`, async ($, on) => {
+    const seen = engine(on, { lines: 5, numstatZ: BOARD_FILES, pictures: { note: note(SAVED) }, files: { [SAVED]: manyPictures('page-149.png') } }, true, {}, DESIGNED)
+    await start($)
+    await $.prompt.submit(typed(STARTED))
+    const moved = await finishReview($ as never)
+    expect(moved.deny).toContain('asks for a picture named board-beside-story-*')
+    expect(moved.deny).not.toContain('has no confirmed picture')
+    expect(moved.deny).not.toContain('could not run')
+    expect(inReview(seen)).toBe(false)
+  })
+}
+
+// Each path, and where it leads once resolved: an answer waits at both, so a note that were followed would let the move through.
+for (const [path, leadsTo] of [
+  ['/etc/passwd', '/etc/passwd'],
+  ['/home/u/.claude/projects/-repo/tool-results/../../secrets.json', '/home/u/.claude/projects/secrets.json'],
+  ['tool-results/answer.txt', '/repo/tool-results/answer.txt'],
+] as const) {
+  test(`a saved-reply note naming ${path} is not read`, async ($, on) => {
+    const answer = manyPictures('a.png')
+    const seen = engine(on, { lines: 5, numstatZ: UI_FILES, pictures: { note: persisted(path) }, files: { [path]: answer, [leadsTo]: answer } }, true, {}, DESIGNED)
+    await refusedFor($, seen, "the ticket's pictures could not be listed (list_screenshots)", 'too large for Claude Code to pass on whole')
+  })
+}
+
+test('when the saved answer cannot be read the move is refused as too large', async ($, on) => {
+  const seen = engine(on, { lines: 5, numstatZ: UI_FILES, pictures: { note: overTokens(SAVED) } }, true, {}, DESIGNED)
+  await refusedFor($, seen, "the ticket's pictures could not be listed (list_screenshots)", 'too large for Claude Code to pass on whole')
+})
+
 test('when list_screenshots answers with an error the move is refused, naming the reason', async ($, on) => {
   const seen = engine(on, { lines: 5, numstatZ: UI_FILES, pictures: 'unreachable' }, true, {}, DESIGNED)
   await refusedFor($, seen, "the ticket's pictures could not be listed (list_screenshots)", 'Tick-it is down')
