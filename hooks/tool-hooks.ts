@@ -5,10 +5,19 @@ import { SIZES, REQUEST_REVIEW_TOOL, ASK_TOOL, STOP_CODES } from './state'
 import { areaNudge, touchedAreas } from './security-areas'
 import { ruleFor } from './rules'
 import { log } from './log'
-import { repositoryHere, freshBriefOf, sameRepository } from './tickit'
+import { repositoryHere, originHere, freshBriefOf, sameRepository, runThere, resultText } from './tickit'
 import { findCurrent, save, showStatus } from './board'
 import { setSteward } from './reviews'
 import { heardSessionStopped, refreshDiff, take, finishedByClaude, report, noteQuestion } from './work'
+
+/** Whether ask_question's result says the person filled its form, so the answer came back in the call (`form: 'answered'`). */
+const answeredInCall = (result: unknown): boolean => {
+  try {
+    return (JSON.parse(resultText(result)) as { form?: unknown } | null)?.form === 'answered'
+  } catch {
+    return false
+  }
+}
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
@@ -86,10 +95,10 @@ export const registerTools: Register = on => {
     return ran
   })
 
-  // Claude asking a person a question: once Tick-it has it, the turn's end reports the session done (turn.ts), as the session may not report for itself.
+  // Claude asking a person a question: once Tick-it has it with no answer yet, the turn's end reports the session done (turn.ts), as the session may not report for itself.
   on('tool.call', { tool: new RegExp(`tick-?it.*__${ASK_TOOL}$`, 'i') }, async ($, e, next) => {
     const ran = await next(e)
-    if ('result' in ran && ran.isError !== true) await noteQuestion($, (e as { session?: unknown }).session)
+    if ('result' in ran && ran.isError !== true) await noteQuestion($, (e as { session?: unknown }).session, answeredInCall(ran.result))
     return ran
   })
 
@@ -97,11 +106,8 @@ export const registerTools: Register = on => {
   on('tool.call', { tool: /tick-?it.*__(set_criterion_checked|add_criterion_note)$/i }, async ($, e, next) => {
     const ran = await next(e)
     if (!('result' in ran) || ran.isError === true) return ran
-    // The answer as text: a plain string, or content blocks.
-    const result: unknown = ran.result
-    const text = typeof result === 'string' ? result : Array.isArray(result) ? result.map(b => (typeof b === 'object' && b !== null && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : '')).join(' ') : JSON.stringify(result)
     try {
-      await heardSessionStopped($, JSON.parse(text))
+      await heardSessionStopped($, JSON.parse(resultText(ran.result)))
     } catch {
       // An answer that is not JSON says nothing of the session.
     }
@@ -116,7 +122,7 @@ export const registerTools: Register = on => {
     const s = await read($, steward)
     if (s === null || s.phase !== 'fixing' || s.ticket !== input.key.toUpperCase()) return ran
     await log($, 'debug', 'round-settled', { ticket: s.ticket, round: s.round, outcome: 'stopped-recommend-accepted' })
-    const rev = await $.process.run(['git', 'rev-parse', 'HEAD']).catch(() => undefined)
+    const rev = await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined)
     const head = rev !== undefined && rev.exitCode === 0 ? rev.stdout.trim() : ''
     await setSteward($, { ...s, phase: 'stopped', stoppedBy: 'mod', note: `Claude recommends accepting a finding after round ${s.round}; no further round until a person decides.` }, { code: STOP_CODES.other, round: s.round, ...(head === '' ? {} : { head }), need: { kind: 'decide-finding', note: input.note } })
     return ran
@@ -140,8 +146,11 @@ export const registerTools: Register = on => {
       return ran
     }
     if (input.status !== 'In progress' || input.assignee !== 'me') return next(e)
-    if (typeof input.key !== 'string' || !sameRepository(input.repository, await repositoryHere($)) || (await read($, current)) === input.key.toUpperCase()) return next(e)
-    const t = await take($, input.key)
+    // With no ticket in hand, the shell's own repository may be taken from too: a stopped stewarding's hold does not stand in the way (as for /tick-it take).
+    const inHand = await read($, current)
+    const ours = sameRepository(input.repository, await repositoryHere($)) || (inHand === null && sameRepository(input.repository, await originHere($)))
+    if (typeof input.key !== 'string' || !ours || inHand === input.key.toUpperCase()) return next(e)
+    const t = await take($, input.key, String(input.repository))
     const ran = await next(e)
     if (typeof t === 'string' || !('result' in ran) || ran.isError === true) return ran
     await showStatus($)

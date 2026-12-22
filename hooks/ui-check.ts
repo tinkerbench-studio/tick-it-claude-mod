@@ -2,7 +2,7 @@ import type { EngineInterface } from 'claude-code'
 import { touchesUi } from './ui-evidence'
 import { globToRegExp, isTestOnlyChange } from '../scripts/ui-paths.mjs'
 import { REQUIRED_TIMEOUT_MAX_MS, REQUIRED_TIMEOUT_MS, commandText, parseRequired, plain, uncovered, uncoveredLines } from '../scripts/required-pictures.mjs'
-import { callTickit, designHere, repositoryHere } from './tickit'
+import { callTickit, designHere, repositoryHere, runThere } from './tickit'
 import type { Design } from './ui-evidence'
 
 /** A confirmed picture of a ticket, as Tick-it's list_screenshots names it. */
@@ -70,7 +70,7 @@ export async function requiredLines($: EngineInterface, command: readonly string
     let ran
     try {
       // The engine kills the child and rejects when timeoutMs passes (its default is 30 seconds, so the 60 is asked for).
-      ran = await $.process.run([...command], { stdin: `${changed.join('\n')}\n`, timeoutMs: ms })
+      ran = await runThere($, [...command], { stdin: `${changed.join('\n')}\n`, timeoutMs: ms })
     } catch (error) {
       if (Date.now() - started >= ms * 0.9) return unable(`it did not finish in ${ms >= 1000 ? `${Math.round(ms / 1000)} seconds` : `${ms} ms`}`)
       throw error

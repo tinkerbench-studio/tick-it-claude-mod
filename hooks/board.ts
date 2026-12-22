@@ -5,7 +5,7 @@ import { SECURE_CODING_LINE } from './security-areas'
 import type { Design } from './ui-evidence'
 import type { Approval, AttachmentRef, MemoryRef, MilestoneView, PullRequestView, Ticket, TicketSize, TicketStatus } from '../types'
 import { PANE, STORE_KEY, STORE_REPOSITORY_KEY, MONTHS } from './state'
-import { callTickit, repositoryHere } from './tickit'
+import { callTickit, repositoryHere, runThere } from './tickit'
 import { submitPrompt } from './work'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
@@ -15,6 +15,7 @@ const diffLines = atom({ plugin: 'tick-it', key: 'diffLines' } as const, null)
 /** The roadmap, in order, as list_milestones answers it; empty when the repository has none or Tick-it could not be asked. */
 const milestones = atom({ plugin: 'tick-it', key: 'milestones' } as const, [] as MilestoneView[])
 const boardError = atom({ plugin: 'tick-it', key: 'boardError' } as const, null)
+const listedIn = atom({ plugin: 'tick-it', key: 'listedIn' } as const, null as string | null)
 const pullRequest = atom({ plugin: 'tick-it', key: 'pullRequest' } as const, null)
 const pullRequestError = atom({ plugin: 'tick-it', key: 'pullRequestError' } as const, null)
 /** The pull request whose failing CI the mod has already told about ("TCK-34#12"), so it speaks once per failure. */
@@ -184,12 +185,12 @@ export const PREFLIGHT_LINES: readonly string[] = [
   `Before building, dispatch one subagent on the model ${PREFLIGHT_MODEL} (the Haiku preflight) with the ticket, its acceptance checks and this question: has the work already been done, is a decision open, or is it too big? It reports exactly one of these four outcomes, and you continue only on proceed:`,
   '- proceed: nothing blocks the build. Go on with the rest of this message.',
   '- already-done (it names the commit or file that meets each check): when every check is met, tick each with set_criterion_checked and add_criterion_note naming that commit or file, then move the ticket as the existing already-done path does, without a pull request (update_ticket status Done with a reason such as “Already done on main”, as the paragraph after step 6 of the review steps says for a ticket with no merged pull request); this is the one exception to finishing In review. A check you cannot prove is not already-done: continue as proceed.',
-  '- open-decision (it names the decision): call ask_question with the repository, the ticket key, your session (s_…), the decision as the text and each option it names as a choice, then end your turn and do not call report_session (the mod reports the session). ask_question raises the blocked-on-decision need itself, pointing at the question, so do not also call set_needs_human: that would replace the need that carries the question. A question written only in chat, or a need with no question, reaches no one and cannot be answered in Tick-it.',
+  '- open-decision (it names the decision): call ask_question with the repository, the ticket key, your session (s_…), the decision as the text and each option it names as a choice. When the call returns an answer, go on as proceed with that decision; otherwise end your turn and do not call report_session (the mod reports the session). ask_question raises the blocked-on-decision need itself, pointing at the question, so do not also call set_needs_human: that would replace the need that carries the question. A question written only in chat, or a need with no question, reaches no one and cannot be answered in Tick-it.',
   '- too-big (more than the size’s line budget, with a proposed split): move the ticket back to Ready with update_ticket (a breakdown refuses a ticket in progress), start a breakdown with start_breakdown_session (place cloud, the proposed split as context, at most 2000 characters), then end your turn and do not call report_session (the mod reports the session).',
 ]
 
 /** How a session asks a person anything: the one route that reaches Tick-it. The cloud start message (tinkerbench-studio/tick-it apps/mcp/src/sessions.ts) words the route the same but still says to report stopped, which withdraws the question there. */
-export const ASK_LINE = 'To ask a person a question (a decision, a missing fact, a choice between options), call ask_question with the repository, the ticket key, your session (s_…), the question as the text and the options as choices, then end your turn and do not call report_session (the mod reports the session, and a session reported stopped loses its open question): the question shows on the ticket, Tick-it tells the person and hands the answer back to this session. Never ask only in chat, and never only with set_needs_human: neither creates a question anyone can answer in Tick-it. A chat reply is not an answer.'
+export const ASK_LINE = 'To ask a person a question (a decision, a missing fact, a choice between options), call ask_question with the repository, the ticket key, your session (s_…), the question as the text and the options as choices. When the call returns an answer (the person filled its form in your session), carry on with it. Otherwise end your turn and do not call report_session (the mod reports the session, and a session reported stopped loses its open question): the question shows on the ticket, Tick-it tells the person and hands the answer back to this session. Never ask only in chat, and never only with set_needs_human: neither creates a question anyone can answer in Tick-it. A chat reply is not an answer.'
 
 export const brief = (t: Ticket, board: Ticket[] = [], instructions = '', files: AttachmentRef[] = [], memories: MemoryRef[] = [], from: Served | null = null, design: Design | null = null, reviewBudget: number | null = null, reviewRounds = 0, rules: string[] = []): string => {
   const lines = from !== null && from.ticket === t.id ? from.briefLines : null
@@ -324,12 +325,14 @@ export async function refreshBoard($: EngineInterface): Promise<void> {
         return row.url === undefined && urlOf(r.key) !== undefined ? { ...row, url: urlOf(r.key) } : row
       }),
     )
+    await update($, listedIn, () => repository)
     await update($, boardError, () => null)
     // The roadmap only adds a header: when it cannot be read the board stays as it was.
     const roadmap = await callTickit($, 'list_milestones', { repository })
     if (roadmap.ok) await update($, milestones, () => (roadmap.value.milestones as MilestoneView[] | undefined) ?? [])
   } else if (listed.why.startsWith('No tickets in')) {
     await save($, [])
+    await update($, listedIn, () => repository)
     await update($, milestones, () => [])
     await update($, boardError, () => null)
   } else {
@@ -443,7 +446,7 @@ export async function rerunFailed($: EngineInterface): Promise<string> {
   const pr = await read($, pullRequest)
   if (pr === null) return 'tick-it: there is no pull request to re-run.'
   // The pull request's own branch, not the one this folder happens to have checked out.
-  const head = await $.process.run(['gh', 'pr', 'view', String(pr.number), '--json', 'headRefName']).catch(() => undefined)
+  const head = await runThere($, ['gh', 'pr', 'view', String(pr.number), '--json', 'headRefName']).catch(() => undefined)
   if (head === undefined) return 'tick-it: could not re-run: gh did not start.'
   if (head.exitCode !== 0) return `tick-it: could not read the branch of #${pr.number}: ${(head.stderr.trim() || 'gh failed').slice(0, 150)}`
   let branch = ''
@@ -454,7 +457,7 @@ export async function rerunFailed($: EngineInterface): Promise<string> {
     // Not JSON: no branch.
   }
   if (branch === '') return `tick-it: could not read the branch of #${pr.number} from gh.`
-  const listed = await $.process.run(['gh', 'run', 'list', '--branch', branch, '--limit', '100', '--json', 'databaseId,workflowName,conclusion']).catch(() => undefined)
+  const listed = await runThere($, ['gh', 'run', 'list', '--branch', branch, '--limit', '100', '--json', 'databaseId,workflowName,conclusion']).catch(() => undefined)
   if (listed === undefined) return 'tick-it: could not re-run: gh did not start.'
   if (listed.exitCode !== 0) return `tick-it: could not list the runs of ${branch}: ${(listed.stderr.trim() || 'gh failed').slice(0, 150)}`
   let runs: { databaseId?: unknown; workflowName?: unknown; conclusion?: unknown }[] = []
@@ -474,7 +477,7 @@ export async function rerunFailed($: EngineInterface): Promise<string> {
   if (failed.length === 0) return `tick-it: no failed run to re-run on ${branch}.`
   const refused: string[] = []
   for (const r of failed) {
-    const out = await $.process.run(['gh', 'run', 'rerun', String(r.databaseId), '--failed']).catch(() => undefined)
+    const out = await runThere($, ['gh', 'run', 'rerun', String(r.databaseId), '--failed']).catch(() => undefined)
     if (out === undefined || out.exitCode !== 0) refused.push(`${String(r.workflowName)}: ${(out === undefined ? 'gh did not start' : out.stderr.trim() || 'gh failed').slice(0, 100)}`)
   }
   if (refused.length > 0) return `tick-it: re-running ${failed.length - refused.length} of ${failed.length} runs on ${branch}; could not re-run ${refused.join('; ')}`
@@ -485,7 +488,7 @@ export async function rerunFailed($: EngineInterface): Promise<string> {
 export async function openPullRequest($: EngineInterface): Promise<string> {
   const pr = await read($, pullRequest)
   if (pr === null) return 'tick-it: there is no pull request to open.'
-  const out = await $.process.run(['gh', 'pr', 'view', String(pr.number), '--web']).catch(() => undefined)
+  const out = await runThere($, ['gh', 'pr', 'view', String(pr.number), '--web']).catch(() => undefined)
   if (out === undefined) return 'tick-it: could not open the pull request: gh did not start.'
   if (out.exitCode !== 0) return `tick-it: could not open #${pr.number}: ${(out.stderr.trim() || 'gh failed').slice(0, 150)}`
   return `tick-it: opened #${pr.number} on GitHub.`

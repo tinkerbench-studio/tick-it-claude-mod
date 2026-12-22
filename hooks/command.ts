@@ -3,9 +3,9 @@ import type { Register } from 'claude-code'
 import type { TicketSize } from '../types'
 import { PANE, groupsOf, SIZES, USAGE } from './state'
 import { callTickit, repositoryHere, briefOf, freshBriefOf } from './tickit'
-import { findCurrent, save, fromRemote, refreshBoard, setStatus } from './board'
+import { findCurrent, save, fromRemote, refreshBoard, setStatus, readTicket } from './board'
 import type { RemoteTicket } from './board'
-import { attachFile, uploadPictures, recordPullRequest, take, finish, uiRefusal, copiesGate } from './work'
+import { attachFile, uploadPictures, recordPullRequest, take, finish, letGo, releaseOtherHold, uiRefusal, copiesGate } from './work'
 import { startRound, reviewReport } from './reviews'
 import { flush, syncLine } from './outbox'
 import { logCommand } from './trail'
@@ -51,11 +51,22 @@ export const registerCommand: Register = on => {
         if (t !== undefined) await recordPullRequest($, t.id).catch(() => undefined)
         const moved = await finish($, 'In review')
         // Stewarding starts only once Tick-it has the ticket in review.
-        if (t === undefined || (await read($, current)) !== null) return { text: moved }
-        return { text: `${moved}\n${await startRound($, t, 1)}` }
+        // Refused for want of a checkout: Claude is told too, as it is the one to get it.
+        if (t === undefined || (await read($, current)) !== null) return { text: moved, ...(moved.includes(' was not moved to In review:') ? { context: [`tick-it: ${moved}`] } : {}) }
+        const started = await startRound($, t, 1)
+        return { text: `${moved}\n${started}`, ...((await read($, steward))?.noCheckout === true ? { context: [`tick-it: ${started}`] } : {}) }
       }
       case 'steward': {
         const id = (rest[0] ?? (await read($, steward))?.ticket ?? '').toUpperCase()
+        // A hold of another ticket's repository is released before anything is looked up or moved, so the whole command runs in one repository.
+        const restore = id === '' ? undefined : await releaseOtherHold($, id)
+        if (restore !== undefined) {
+          const problem = await readTicket($, id)
+          if (problem !== undefined) {
+            await restore()
+            return { text: `Could not read ${id}: ${problem}.` }
+          }
+        }
         const t = (await read($, tickets)).find(one => one.id === id)
         if (t === undefined) return { text: 'Usage: /tick-it steward <id>' }
         // The changed files can be measured only for the ticket being built here.
@@ -64,16 +75,19 @@ export const registerCommand: Register = on => {
         const stale = (await findCurrent($))?.id === t.id ? await copiesGate($, t.id) : {}
         if (stale.refusal !== undefined) return { text: stale.refusal }
         const why = await setStatus($, t.id, 'In review')
-        if (why !== undefined) return { text: `Could not move ${t.id} to In review: ${why}.` }
+        if (why !== undefined) {
+          await restore?.()
+          return { text: `Could not move ${t.id} to In review: ${why}.` }
+        }
         const started = await startRound($, t, 1, undefined, 'steward-command')
-        return { text: stale.note === undefined ? started : `${stale.note}\n${started}` }
+        return { text: stale.note === undefined ? started : `${stale.note}\n${started}`, ...((await read($, steward))?.noCheckout === true ? { context: [`tick-it: ${started}`] } : {}) }
       }
       case 'reviews':
         return { text: `${await reviewReport($, rest[0])}\n${await syncLine($)}` }
       case 'sync':
         return { text: await flush($) }
       case 'drop':
-        return { text: await finish($, 'Ready') }
+        return { text: (await letGo($)) ?? (await finish($, 'Ready')) }
       case 'add': {
         const size = (rest[0] ?? '').toUpperCase() as TicketSize
         const title = rest.slice(1).join(' ')

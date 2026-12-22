@@ -4,6 +4,7 @@ import { LIMITS } from './limits'
 import type { Limits } from './limits'
 import { report } from './work'
 import { log } from './log'
+import { runThere } from './tickit'
 import { STOP_CODES } from './state'
 import type { StopCode } from './state'
 
@@ -49,7 +50,7 @@ async function stopWith($: EngineInterface, code: StopCode, note: string, cause?
   if ((await read($, state)).stop !== null) return
   await update($, state, v => ({ ...v, stop: code }))
   await log($, 'info', 'backstop-stop', { code }, cause === undefined || cause === 0 ? {} : { cause })
-  const head = (await $.process.run(['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
+  const head = (await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
   await report($, 'stopped', note, true, { code, ...(head === '' ? {} : { head }), need: { kind: 'session-stopped', note } })
 }
 
