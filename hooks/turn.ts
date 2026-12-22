@@ -26,6 +26,7 @@ const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
 const lastUiRefusal = atom({ plugin: 'tick-it', key: 'lastUiRefusal' } as const, null as string | null)
 const diffLines = atom({ plugin: 'tick-it', key: 'diffLines' } as const, null)
 const turnRunning = atom({ plugin: 'tick-it', key: 'turnRunning' } as const, false)
+const runningTurn = atom({ plugin: 'tick-it', key: 'runningTurn' } as const, null as string | null)
 const pendingInstructions = atom({ plugin: 'tick-it', key: 'pendingInstructions' } as const, [] as string[])
 /** The prompt the mod submitted to start the turn now running (with the head and changed lines it began at), so the turn's end can tell a plugin prompt from one a person typed (TCK-98). */
 const pluginPrompt = atom({ plugin: 'tick-it', key: 'pluginPrompt' } as const, null as { text: string; head: string; lines: number; started?: boolean } | null)
@@ -55,6 +56,18 @@ async function unrecorded($: EngineInterface, agentId: string, ticket: string | 
 }
 
 export const registerTurn: Register = on => {
+  // The main loop's turns by id (TCK-152): a prompt of the steward's submitted during one is queued behind it, and that turn's end starts no round.
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      await update($, turnRunning, () => true)
+      await update($, runningTurn, () => e.turnId)
+      // The queued prompt's own turn is now running; another one that runs first is queued past in its turn.
+      if ((await read($, steward))?.queued !== undefined)
+        await update($, steward, v => (v?.queued === undefined ? v : { ...v, queued: e.text.includes(v.queued.line) ? undefined : { ...v.queued, behind: e.turnId } }))
+    }
+    return next(e)
+  })
+
   // A review agent's run ends here: its time and tokens, its findings, and
   // whether the round is over. The main loop's turn ending while a fix round
   // runs starts the next review round.
@@ -64,6 +77,7 @@ export const registerTurn: Register = on => {
     const done = await next(e)
     const s = await read($, steward)
     if (e.agentId === undefined) {
+      await update($, runningTurn, () => null)
       // The prompt that started this turn, if the mod submitted it: read at every main-loop turn end, so an old one is never counted later (TCK-98).
       const began = await read($, pluginPrompt)
       await update($, pluginPrompt, () => null)
@@ -248,6 +262,9 @@ export const registerTurn: Register = on => {
           await setSteward($, { ...rest, phase: 'fixing' })
           await startRound($, t, fixingNow.round + 1, fixingNow.ticking, resume)
         }
+      } else if (fixingNow?.phase === 'fixing' && fixingNow.queued?.behind === e.turnId) {
+        // The steward's prompt is still queued behind the turn that ended: no round starts before its own turn has run (TCK-152).
+        await log($, 'debug', 'round-not-started', { ticket: fixingNow.ticket, round: fixingNow.round + 1, why: 'fix-prompt-queued' })
       } else if (fixingNow?.phase === 'fixing' && suggested.length > 0) {
         // Tick-it suggests breaking the ticket down: no further fix round starts. Claude offers the breakdown to the person, and r starts the next round if they decline.
         const note = `Breakdown suggested for ${fixingNow.ticket} after ${fixingNow.round} rounds; it stays In review until you decide (r starts round ${fixingNow.round + 1}).`

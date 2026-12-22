@@ -217,8 +217,8 @@ export type Steward = {
   /** Shown as round x/y; the stop is the round limit of the change's size plus the round past it. */
   maxRounds: number
   note?: string
-  /** The ask to commit and push (TCK-152) was made while a turn was running, so it may still be queued: the next turn's end asks again instead of stopping. */
-  askedMidTurn?: true
+  /** A fix, ticking or commit prompt was submitted while another turn ran (TCK-152), so it is queued behind it: `behind` is the id of the turn whose end is not the prompt's, `line` the prompt's first line, by which its own turn is known. */
+  queued?: { behind: string; line: string }
   /** Stopped while a fix turn was running: that turn has not ended yet. */
   fixing?: boolean
   /** Claude has been asked, in this round's turn, to tick the acceptance checks it has met: a clean round that still has one unticked asks a person. */
@@ -296,6 +296,8 @@ declare module 'claude-code' {
       takenOnDefault: boolean
       reviews: ReviewRun[]
       steward: Steward | null
+      /** The id of the main loop's turn that is running; null between turns (TCK-152). */
+      runningTurn: string | null
       /** A ticket Claude moved to In review itself, whose review agents start when the turn ends. */
       reviewNext: string | null
       /** What Tick-it asked of the session (resolving a merge conflict), handed to Claude when the turn ends. */

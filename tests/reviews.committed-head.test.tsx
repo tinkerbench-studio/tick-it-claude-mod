@@ -196,17 +196,42 @@ test('a round Tick-it reads as clean is not settled clean over uncommitted chang
   expect(seen.submitted[0]).toContain('uncommitted changes to tracked files')
 })
 
-test('an ask made while another turn runs is not counted as ignored when that turn ends', async ($, on) => {
+/** A turn of the person's is running while the reviewer answers, so the steward's prompt is queued behind it. */
+const behindATypedTurn = async ($: $, on: Parameters<typeof engine>[0], answer: string, dirty = false) => {
   const diff: Diff = { lines: 10, changed: ['hooks/a.ts'] }
   const { seen } = await reviewing($, on, diff)
   await $.prompt.submit(typed('something else'))
-  diff.dirty = true
-  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
-  await $.turn.complete(finishTurn(undefined, 'Did the other thing.'))
+  await $.turn.start({ text: 'something else', turnId: 'typed' })
+  diff.dirty = dirty
+  await $.turn.complete(finishTurn('agent-1', answer))
+  await $.turn.complete({ ...finishTurn(undefined, 'Did the other thing.'), turnId: 'typed' })
+  return { seen, diff }
+}
+/** The queued prompt's own turn. */
+const queuedTurn = async ($: $, text: string, answer: string, turnId = 'queued') => {
+  await $.turn.start({ text, turnId })
+  await $.turn.complete({ ...finishTurn(undefined, answer), turnId })
+}
+
+test('the turn running when the fix prompt is sent starts no round when it ends; the fix turn does', async ($, on) => {
+  const { seen } = await behindATypedTurn($, on, 'BLOCKING: hooks/a.ts:1 wrong')
+  expect(seen.spawned).toHaveLength(1)
+  // Another queued turn that runs before the fix prompt's is waited out too.
+  await queuedTurn($, 'and another', 'Done that.', 'second')
+  expect(seen.spawned).toHaveLength(1)
+  await $.turn.start({ text: seen.submitted.find(p => p.startsWith('Round 1 review')) ?? '', turnId: 'fix' })
+  const out = (await $.command.run({ ...RUN, command: 'tick-it', args: 'steward TCK-143' })) as { text?: string }
+  expect(out.text).toContain('the fix turn for round 1 of TCK-143 is still running')
+  await $.turn.complete({ ...finishTurn(undefined, 'Fixed.'), turnId: 'fix' })
+  expect(seen.spawned).toHaveLength(2)
+})
+
+test('an ask made while another turn runs is not counted as ignored when that turn ends', async ($, on) => {
+  const { seen, diff } = await behindATypedTurn($, on, 'VERDICT: clean', true)
   expect(needs(seen)).toEqual([])
-  expect(seen.submitted.filter(p => p.includes('does not start yet'))).toHaveLength(2)
+  expect(seen.submitted.filter(p => p.includes('does not start yet'))).toHaveLength(1)
   diff.dirty = false
-  await $.turn.complete(finishTurn(undefined, 'Committed and pushed.'))
+  await queuedTurn($, seen.submitted.find(p => p.includes('does not start yet')) ?? '', 'Committed and pushed.')
   expect(seen.spawned).toHaveLength(2)
 })
 

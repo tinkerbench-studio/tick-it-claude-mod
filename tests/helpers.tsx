@@ -523,6 +523,7 @@ export const engine = (
     }
   })
   on('turn.complete', (_$, e) => ({ text: e.answer, usage: e.usage }))
+  on('turn.start', (_$, e) => ({ turnId: e.turnId }))
 
   return seen
 }

@@ -25,6 +25,7 @@ const reviewNext = atom({ plugin: 'tick-it', key: 'reviewNext' } as const, null)
 const baseCommit = atom({ plugin: 'tick-it', key: 'baseCommit' } as const, null)
 const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
 const turnRunning = atom({ plugin: 'tick-it', key: 'turnRunning' } as const, false)
+const runningTurn = atom({ plugin: 'tick-it', key: 'runningTurn' } as const, null as string | null)
 /** What reviewSpend.afterMerge says of the review rounds on a head that only merged the base in: tracked apart from costUsd and the round ceiling (tinkerbench-studio/tick-it#TCK-1641). */
 export type AfterMerge = { runs: number; costUsd: number; freeRounds: number; limit: number }
 
@@ -814,20 +815,29 @@ export async function checkoutProblem($: EngineInterface, reviewed?: string): Pr
  * A round that follows a fix, or one whose clean reading cannot stand, waits for the fix to be committed and pushed (TCK-152): the steward stays `fixing`, so the
  * next turn's end starts round `s.round + 1`, and Claude is asked once. Still so for the same reason at the next one, the mod stops and a person is asked.
  */
-async function awaitCommit($: EngineInterface, s: Steward, problem: string, midTurn = false): Promise<string> {
+async function awaitCommit($: EngineInterface, s: Steward, problem: string): Promise<string> {
   const note = `Round ${s.round + 1} waits for the fix to be committed and pushed: ${problem}.`
-  // An ask made while another turn runs may only be queued behind it: that turn's end is not an answer to it, so it asks again rather than stop.
-  const waiting: Steward = { ...s, phase: 'fixing', fixing: false, note, askedMidTurn: midTurn ? true : undefined }
+  const ask = `tick-it: round ${s.round + 1} of ${s.ticket} does not start yet: ${problem}. Finish the fix, commit it and push, then stop; tick-it reviews again when you finish. Do not discard or restore a change you did not make: say so and stop instead.`
+  const waiting: Steward = { ...s, phase: 'fixing', fixing: false, note, queued: await queuedBehind($, ask) }
   const stored = await read($, steward)
-  if (stored?.note === note && stored.askedMidTurn !== true) {
+  if (stored?.note === note) {
     const why = `Round ${s.round + 1} did not start: ${problem}, still so after Claude was asked to commit and push. r tries again.`
     await stopByMod($, waiting, STOP_CODES.other, why)
     $.ui.toast(`tick-it: ${why} Over to you.`)
     return why
   }
   await setSteward($, waiting)
-  await submitPrompt($, `tick-it: round ${s.round + 1} of ${s.ticket} does not start yet: ${problem}. Finish the fix, commit it and push, then stop; tick-it reviews again when you finish. Do not discard or restore a change you did not make: say so and stop instead.`, { kind: 'fix-round', bounded: true })
+  await submitPrompt($, ask, { kind: 'fix-round', bounded: true })
   return note
+}
+
+/**
+ * A prompt of the steward's submitted while a turn runs gets a turn of its own after it (TCK-152): the running turn's end is not the fix turn's, so it starts
+ * no round. Undefined with no turn running.
+ */
+async function queuedBehind($: EngineInterface, prompt: string): Promise<Steward['queued']> {
+  const turn = await read($, runningTurn)
+  return turn === null ? undefined : { behind: turn, line: prompt.split('\n')[0] ?? prompt }
 }
 
 /**
@@ -1607,8 +1617,7 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
       }
     }
     await decided($, 'warn', 'round-settled', { ticket: t.id, round: s.round, outcome: 'not-clean-checkout' })
-    // Settled by a reviewer's end or the timer, a main turn may be running.
-    await awaitCommit($, s, problem, await read($, turnRunning))
+    await awaitCommit($, s, problem)
     return
   }
   // A reviewer whose newest run of the round failed or gave no verdict (it was already run again once; one that could not be started is blocking by its own reason below) reviewed nothing: the round is not clean, whatever the others found, and a person is asked.
@@ -1664,11 +1673,9 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
       const many = (unticked?.length ?? 0) !== 1
       if (unticked !== null && s.ticking !== true) {
         await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'clean-asking-to-tick', unticked: unticked.length })
-        await setSteward($, { ...s, phase: 'fixing', ticking: true, note: `Clean, but ${unticked.length} acceptance check${many ? 's are' : ' is'} not ticked: asking Claude to tick them.` })
-        await submitPrompt($,
-          [`Round ${s.round} review of ${t.id} found nothing blocking, but ${unticked.length} acceptance check${many ? 's are' : ' is'} not ticked. Tick each one you have met with set_criterion_checked, each with a note on how it is met (add_criterion_note). Do not tick one that is not met: name it in your reply instead. Then stop; tick-it reviews again.`, ...unticked.map(text => `- ${text}`)].join('\n'),
-          { kind: 'ticking', bounded: true },
-        )
+        const ask = [`Round ${s.round} review of ${t.id} found nothing blocking, but ${unticked.length} acceptance check${many ? 's are' : ' is'} not ticked. Tick each one you have met with set_criterion_checked, each with a note on how it is met (add_criterion_note). Do not tick one that is not met: name it in your reply instead. Then stop; tick-it reviews again.`, ...unticked.map(text => `- ${text}`)].join('\n')
+        await setSteward($, { ...s, phase: 'fixing', ticking: true, queued: await queuedBehind($, ask), note: `Clean, but ${unticked.length} acceptance check${many ? 's are' : ' is'} not ticked: asking Claude to tick them.` })
+        await submitPrompt($, ask, { kind: 'ticking', bounded: true })
         return
       }
       const repository = await repositoryHere($)
@@ -1765,13 +1772,11 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
   // The budget has no room for a reviewer round after this fix: the pull request is read again instead, and settles the round.
   const beyondLimit = s.round > limit || s.afterStop === true
   const readOnly = pullRequestOnly && (over !== undefined || beyondLimit)
-  await setSteward($, { ...s, phase: 'fixing', ticking: false, ...(readOnly ? { pullRequestOnly: true } : {}), ...(pastLimit && !readOnly ? { maxRounds: s.round + 1, note: `Still blocking after ${s.round} rounds; round ${s.round + 1} goes past the limit.` } : {}) })
   const served = await servedConfig($)
   const afterFix = served !== null && served.ticket === t.id ? served.briefLines.afterFix : undefined
-  await submitPrompt($,
-    [`Round ${s.round} review of ${t.id} found ${blocking.length} blocking finding${blocking.length === 1 ? '' : 's'}. ` + (readOnly ? `Fix each one within the ticket, then stop. No reviewer round is left (${beyondLimit ? 'the round limit is passed' : 'the review budget has no room'}), so tick-it reads the pull request again when you finish: it is clean when CI passes and the branch is not conflicting or behind its base (a branch that is only behind is left to the merge queue where it is on).` : 'Fix each one within the ticket, then stop. tick-it reviews again when you finish.') + ` ${ONE_PUSH}` + (pastLimit && !readOnly ? ` The next review, round ${s.round + 1}, is the last: ${limit} rounds are the limit and it goes past it.` : ''), ...blocking.map(line => `- ${line}`), ...repeatedLines(repeated), ...(afterFix === undefined ? [] : [afterFix])].join('\n'),
-    { kind: 'fix-round', bounded: true },
-  )
+  const ask = [`Round ${s.round} review of ${t.id} found ${blocking.length} blocking finding${blocking.length === 1 ? '' : 's'}. ` + (readOnly ? `Fix each one within the ticket, then stop. No reviewer round is left (${beyondLimit ? 'the round limit is passed' : 'the review budget has no room'}), so tick-it reads the pull request again when you finish: it is clean when CI passes and the branch is not conflicting or behind its base (a branch that is only behind is left to the merge queue where it is on).` : 'Fix each one within the ticket, then stop. tick-it reviews again when you finish.') + ` ${ONE_PUSH}` + (pastLimit && !readOnly ? ` The next review, round ${s.round + 1}, is the last: ${limit} rounds are the limit and it goes past it.` : ''), ...blocking.map(line => `- ${line}`), ...repeatedLines(repeated), ...(afterFix === undefined ? [] : [afterFix])].join('\n')
+  await setSteward($, { ...s, phase: 'fixing', ticking: false, queued: await queuedBehind($, ask), ...(readOnly ? { pullRequestOnly: true } : {}), ...(pastLimit && !readOnly ? { maxRounds: s.round + 1, note: `Still blocking after ${s.round} rounds; round ${s.round + 1} goes past the limit.` } : {}) })
+  await submitPrompt($, ask, { kind: 'fix-round', bounded: true })
 }
 
 /** Runs the reviewers Tick-it's `incomplete` round names (those that failed, when it names none) again, each once; false when none can start, and the round is then read by the mod's own rules. */
