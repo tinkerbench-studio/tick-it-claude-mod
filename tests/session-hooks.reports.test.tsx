@@ -94,10 +94,31 @@ test('review skills report the expanded, usable globs only', async ($, on) => {
   expect(sent[0]?.args).toEqual({ repository: 'acme/web-app', agents: [{ skill: 'web', description: '', sizes: ['S', 'M'], paths: ['src/**/*.ts', 'src/**/*.tsx'] }] })
 })
 
-test('a repository whose review skills are all gone reports an empty list, so Tick-it drops them', async ($, on) => {
-  const seen = engine(on, { lines: 10 }, true, {})
+const SKILL_ON_DEFAULT = `100644 blob ${'a'.repeat(40)}\t.tick-it/skills/principal/SKILL.md\n`
+const EMPTY = { repository: 'acme/web-app', agents: [] }
+
+for (const [name, defaultTree, sent] of [
+  ['and on the default branch clears the stored list', { 'origin/HEAD': '' }, { ...EMPTY, clear: true }],
+  ['with no origin/HEAD reads origin/main', { 'origin/main': '' }, { ...EMPTY, clear: true }],
+  ['with only other files there clears it', { 'origin/HEAD': `100644 blob ${'a'.repeat(40)}\t.tick-it/skills/README.md\n` }, { ...EMPTY, clear: true }],
+  ['but some on the default branch (an older branch) does not clear it', { 'origin/HEAD': SKILL_ON_DEFAULT }, EMPTY],
+  ['but some under the old folder on the default branch does not clear it', { 'origin/HEAD': SKILL_ON_DEFAULT.replace('.tick-it', '.tickit') }, EMPTY],
+  ['but a linked skill folder on the default branch does not clear it', { 'origin/HEAD': `120000 blob ${'a'.repeat(40)}\t.tick-it/skills/shared\n` }, EMPTY],
+  ['with no default branch to read does not clear it', {}, EMPTY],
+] as const) {
+  test(`a checkout with no review skills ${name}`, async ($, on) => {
+    const seen = engine(on, { lines: 10, defaultTree }, true, {})
+    await start($)
+    expect(seen.ticketCalls.filter(c => c.tool === 'report_review_agents').map(c => c.args)).toEqual([sent])
+  })
+}
+
+test('a report with skills sends no clear, whatever the default branch holds', async ($, on) => {
+  const seen = engine(on, { lines: 10, defaultTree: { 'origin/HEAD': '' } }, true, SKILLS)
   await start($)
-  expect(seen.ticketCalls.filter(c => c.tool === 'report_review_agents').map(c => c.args)).toEqual([{ repository: 'acme/web-app', agents: [] }])
+  const sent = seen.ticketCalls.filter(c => c.tool === 'report_review_agents')
+  expect(sent).toHaveLength(1)
+  expect(Object.keys(sent[0]?.args ?? {})).toEqual(['repository', 'agents'])
 })
 
 test('the model cannot report the review agents itself', async ($, on) => {
