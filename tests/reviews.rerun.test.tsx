@@ -272,6 +272,18 @@ test('a report that ends just after Claude moved the ticket to review is still s
   expect(seen.toasts.some(t => t.includes('review of TCK-143') && t.includes('was not recorded'))).toBe(true)
 })
 
+test('the rerun tool starts nothing in the turn Claude moved the ticket to review: its end runs every reviewer once', async ($, on) => {
+  timers(on)
+  const seen = engine(on, { lines: 10 }, true, TWO, net([]))
+  await take($, seen, 'In progress')
+  await $.tool.call({ tool: 'mcp__plugin_tick-it_tickit__update_ticket', tool_use_id: 'tu-review', repository: 'acme/web-app', key: 'TCK-143', status: 'In review' } as never)
+  const out = await rerun($, 'security')
+  expect(out.result).toContain('was just moved to review')
+  expect(seen.spawned).toEqual([])
+  await $.turn.complete(finishTurn(undefined, 'Built.'))
+  expect(seen.spawned.map(s => s.description)).toEqual(['tick-it review: principal on TCK-143, round 1', 'tick-it review: security on TCK-143, round 1'])
+})
+
 test('after one ticket is finished and another taken, the rerun tool runs the reviewer on the one taken', async ($, on) => {
   timers(on)
   const seen = engine(on, { lines: 10 }, true, TWO, net([]))

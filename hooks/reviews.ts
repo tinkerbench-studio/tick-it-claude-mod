@@ -1183,6 +1183,8 @@ export async function rerunReviewer($: EngineInterface, skill: string): Promise<
   await failLostRuns($, t.id)
   if ((await hereRuns($)).some(r => r.ticket === t.id && r.status === 'running')) return `Not started: ${t.id} is still being reviewed.`
   if (stewarded?.phase === 'fixing') return `Not started: a fix round of ${t.id} is running, and every applicable reviewer runs when it ends.`
+  // Claude moved it to review in this turn: the turn's end starts a full round, which would give this run up.
+  if ((await read($, reviewNext)) === t.id) return `Not started: ${t.id} was just moved to review, and every applicable reviewer runs when this turn ends.`
   const status = await statusOnTickit($, t.id)
   // A session that took a held ticket has it In progress: it goes back to review once everything else allows the run.
   const taken = (await read($, current)) === t.id
