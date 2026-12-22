@@ -221,3 +221,50 @@ test('without costs or a readable budget the notice says the spend is unknown', 
   await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
   expect(texts(seen)).toEqual(['tick-it: TCK-143 review round 1: clean. Blocking findings: 0. Review spend: unknown. Clean after 1 round.'])
 })
+
+test('a stop for a suggested breakdown says to decide it', async ($, on) => {
+  const net: Net = { ...COSTED }
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL, net)
+  await start($)
+  await $.prompt.submit(typed(STARTED.replace('TCK-151', 'TCK-143')))
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  net.reportInstructions = ['Tick-it suggests breaking TCK-143 down: its last 3 review rounds in a row each ended with blocking findings. Do not start another fix round.']
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: still wrong'))
+  await $.turn.complete(finishTurn(undefined, 'Tried to fix it.'))
+  expect(texts(seen)).toHaveLength(2)
+  expect(texts(seen)[1]).toContain('review round 1: stopped.')
+  expect(texts(seen)[1]).toContain('What you need to do: accept or decline the suggested breakdown; if you decline it, press r to start round 2.')
+})
+
+test('a stop for a change left uncommitted with no round left asks for the commit, not for findings', async ($, on) => {
+  const diff = { lines: 10, dirty: false }
+  const seen = await reviewing($, on, { modConfig: served({ reviewBudget: 3 }), reviewSpend: spend(3.4) }, diff)
+  diff.dirty = true
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  expect(texts(seen)).toHaveLength(1)
+  expect(texts(seen)[0]).toContain('review round 1: stopped. Blocking findings: 0.')
+  expect(texts(seen)[0]).toContain("What you need to do: commit and push the change, with the checkout on the pull request's head, then run /tick-it steward TCK-143.")
+})
+
+/** A ticket no review skill applies to: the move to Done is Tick-it's to take or refuse. */
+const unreviewed = async ($: Ctx, on: On, net: Net, diff: Parameters<typeof engine>[1]) => {
+  const seen = engine(on, diff, true, {}, net)
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-147' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  return seen
+}
+
+test('a ticket no review skill applies to says it is done without review', async ($, on) => {
+  const seen = await unreviewed($, on, COSTED, { lines: 10 })
+  expect(texts(seen)).toHaveLength(1)
+  expect(texts(seen)[0]).toContain('TCK-147 review, before round 1: done without review. Blocking findings: 0.')
+  expect(texts(seen)[0]).not.toContain('What you need to do')
+})
+
+test('where Tick-it refuses that move, the notice does not say done and asks for the pull request', async ($, on) => {
+  const seen = await unreviewed($, on, COSTED, { lines: 10, pr: 7 })
+  expect(texts(seen)).toHaveLength(1)
+  expect(texts(seen)[0]).toContain('TCK-147 review, before round 1: not reviewed, and not Done.')
+  expect(texts(seen)[0]).toContain('What you need to do: review and merge pull request #7.')
+})

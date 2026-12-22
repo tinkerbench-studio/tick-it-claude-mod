@@ -836,7 +836,7 @@ export const withoutStopMarks = (s: Steward): Steward => {
 }
 
 /** `stop`: why the mod stopped, sent in the same report_session call as the status and the need (the typed stop); with no Tick-it session to report to, the need goes with set_needs_human as before. */
-export async function setSteward($: EngineInterface, next: Steward | null, stop?: StopReport, said: { blocking?: number; todo?: string } = {}) {
+export async function setSteward($: EngineInterface, next: Steward | null, stop?: StopReport, said: { blocking?: number; todo?: string; silent?: boolean } = {}) {
   const from = await read($, steward)
   // A rerun's mark outlives every steward of its ticket, whatever stopped it or kept a round from starting: only one that says `rerun` itself changes or clears it.
   const marked = next !== null && from?.ticket === next.ticket && from.rerun !== undefined && !('rerun' in next) ? { ...next, rerun: from.rerun } : next
@@ -861,7 +861,7 @@ export async function setSteward($: EngineInterface, next: Steward | null, stop?
     if (repository !== undefined) await callTickit($, 'set_needs_human', { repository, key: next.ticket, kind: stop.need.kind, note: stop.need.note.slice(0, 200) }).catch(() => undefined)
   }
   // TCK-164: each stop and each finish adds its notice to the chat, once: the same steward written again adds none.
-  if (next === null || (next.phase !== 'stopped' && next.phase !== 'done')) return
+  if (said.silent === true || next === null || (next.phase !== 'stopped' && next.phase !== 'done')) return
   if (from !== null && from.ticket === next.ticket && from.phase === next.phase && from.round === next.round && from.note === next.note) return
   const outcome = next.phase === 'stopped' ? 'stopped' : next.unticked === true ? 'clean, but not reviewed' : next.unreviewed === true ? 'done without review' : 'clean'
   const todo = said.todo ?? (next.noCheckout === true ? 'check out the ticket’s repository in this session; the review starts when a turn ends with it found' : next.phase === 'stopped' ? stopTodo(next.ticket, stop?.code, stop?.need?.kind) : undefined)
@@ -877,6 +877,16 @@ async function tellRound($: EngineInterface, ticket: string, round: number, outc
   await postNotice($, { ticket, round, outcome, blocking, spend, ...(said.detail === undefined ? {} : { detail: said.detail }), ...(said.todo === undefined ? {} : { todo: said.todo }) })
 }
 
+/** The notice of a ticket no review skill applies to, worded from what Tick-it answered the move to Done with (`why`, its refusal). */
+async function tellUnreviewed($: EngineInterface, ticket: string, round: number, none: string, why: string | undefined): Promise<void> {
+  if (why === undefined) return tellRound($, ticket, round, 'done without review', { blocking: 0, detail: none })
+  const pr = /pull request #(\d+) is still open/.exec(why)?.[1]
+  const repository = pr === undefined ? undefined : await repositoryHere($)
+  // With its pull request open the ticket waits for the merge: the person's to do, unless Tick-it merges it itself.
+  const todo = pr === undefined ? `see why Tick-it did not take it to Done, then run /tick-it steward ${ticket}` : repository !== undefined && (await autoMergeOn($, repository)) ? undefined : `review and merge pull request #${pr}`
+  await tellRound($, ticket, round, 'not reviewed, and not Done', { blocking: 0, detail: `${none} Tick-it did not take ${ticket} to Done: ${why}`, ...(todo === undefined ? {} : { todo }) })
+}
+
 /** The notice of a round that asked Claude for a turn: what became of the ask decides what the person has to do. */
 async function tellAsked($: EngineInterface, ticket: string, round: number, outcome: string, asked: Asked, blocking: number): Promise<void> {
   if (asked === 'held') return tellRound($, ticket, round, `stopped before Claude was asked (${outcome})`, { blocking, todo: 'type a prompt: tick-it is stopped and sends nothing until you do' })
@@ -884,10 +894,10 @@ async function tellAsked($: EngineInterface, ticket: string, round: number, outc
 }
 
 /** The mod stops stewarding: one report_session call with status stopped, the stop reason and the need, never a report followed by set_needs_human. */
-async function stopByMod($: EngineInterface, s: Steward, code: StopCode, note: string, needNote = note, skills?: string[], extra: Partial<Steward> & { blocking?: number } = {}, failure?: 'run-failed' | 'no-verdict-line') {
+async function stopByMod($: EngineInterface, s: Steward, code: StopCode, note: string, needNote = note, skills?: string[], extra: Partial<Steward> & { blocking?: number; todo?: string } = {}, failure?: 'run-failed' | 'no-verdict-line') {
   const head = await checkedOut($)
-  const { blocking, ...fields } = extra
-  await setSteward($, { ...s, ...fields, phase: 'stopped', stoppedBy: 'mod', note }, { code, round: s.round, ...(skills === undefined ? {} : { skills }), ...(head === undefined ? {} : { head }), ...(failure === undefined ? {} : { failure }), need: { kind: 'no-clean-round', note: needNote } }, blocking === undefined ? {} : { blocking })
+  const { blocking, todo, ...fields } = extra
+  await setSteward($, { ...s, ...fields, phase: 'stopped', stoppedBy: 'mod', note }, { code, round: s.round, ...(skills === undefined ? {} : { skills }), ...(head === undefined ? {} : { head }), ...(failure === undefined ? {} : { failure }), need: { kind: 'no-clean-round', note: needNote } }, { ...(blocking === undefined ? {} : { blocking }), ...(todo === undefined ? {} : { todo }) })
 }
 
 const BACKSLASH = String.fromCharCode(92)
@@ -1278,8 +1288,10 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
       await stopHeld($, { ticket: t.id, round, phase: 'reviewing', maxRounds: limit }, hold)
       return `${none} Not clean: Tick-it holds ${t.id} back: ${hold}`
     }
-    await setSteward($, { ticket: t.id, round, phase: 'done', maxRounds: limit, note: none, unreviewed: true })
+    // Its notice waits for Tick-it's answer to the move (TCK-164): a move it refuses is not told as done.
+    await setSteward($, { ticket: t.id, round, phase: 'done', maxRounds: limit, note: none, unreviewed: true }, undefined, { silent: true })
     const why = await setStatus($, t.id, 'Done', sized.length === 0 ? 'Done without review: no review skill applies to this ticket.' : 'Done without review: no changed file matches the paths of any review skill that applies to this ticket.')
+    await tellUnreviewed($, t.id, round - 1, none, why)
     if (why !== undefined) return `${none} Tick-it did not take ${t.id} to Done: ${why}.`
     return `${none} ${t.id} is Done without review.${all.length === 0 ? ' /tick-it:review-agents sets some up.' : ''}`
   }
@@ -1809,7 +1821,8 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
         await decided($, 'warn', 'round-settled', { ticket: t.id, round: s.round, outcome: past ? 'stopped-past-limit' : 'stopped-at-budget' })
         const why = over === undefined ? `no reviewer round is left after round ${s.round}` : `the $${over.budget} review budget ${over.reached ? 'is reached' : 'has no room for another round'}`
         const note = `Round ${s.round} is not read as clean and ${why}: ${problem}.`
-        await stopByMod($, s, over === undefined ? STOP_CODES.roundsExhausted : STOP_CODES.budget, note, note.slice(0, 200))
+        // No finding is open here: what stands in the way is the checkout, so that is what the person is asked to put right (TCK-164).
+        await stopByMod($, s, over === undefined ? STOP_CODES.roundsExhausted : STOP_CODES.budget, note, note.slice(0, 200), undefined, { todo: `commit and push the change, with the checkout on the pull request's head, then run /tick-it steward ${t.id}` })
         $.ui.toast(`tick-it: ${t.id} is not read as clean and ${why}. Over to you.`)
         return
       }
