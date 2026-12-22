@@ -826,16 +826,18 @@ export async function take($: EngineInterface, id: string, meant?: string): Prom
   const stewarded = await read($, steward)
   // A shell in no repository names none, so a take of a repository checked out below it is held there before the ticket is read.
   const below = fresh && meant !== undefined && (await checkoutBelow($, meant)) !== undefined
+  // A finished stewarding of this same ticket would hide that repository (heldRepository).
+  const hides = below && stewarded?.ticket === id.toUpperCase() && stewarded.phase === 'done'
   if (below) {
     await update($, takenIn, () => ({ ticket: id.toUpperCase(), repository: meant }))
-    // A finished stewarding of this same ticket would hide that repository (heldRepository).
-    if (stewarded?.ticket === id.toUpperCase() && stewarded.phase === 'done') await update($, steward, () => null)
+    if (hides) await update($, steward, () => null)
   } else if (fresh && !sameRepository(held?.repository, meant)) await update($, takenIn, () => null)
   const taken = await takeHere($, id)
   if (!fresh) return taken
   if (typeof taken === 'string') {
     await update($, takenIn, () => held)
-    if (below) await update($, steward, () => stewarded)
+    // Only what was cleared here is put back, and never over a stewarding that began while the take waited.
+    if (hides) await update($, steward, now => now ?? stewarded)
     return taken
   }
   // Taken in another repository: what was waiting on the ticket before is not carried on here.

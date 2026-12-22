@@ -207,3 +207,12 @@ test('from inside another repository’s checkout, Claude’s take of one beside
   expect(seen.ticketCalls.length).toBe(calls)
   expect((await $.prompt.compose(COMPOSE)).sections.some(s => s.id === 'tick-it:brief')).toBe(false)
 })
+
+test('with a ticket in hand, a take from above of another checkout’s ticket is left alone', async ($, on) => {
+  const { seen } = above(on)
+  await start($)
+  await $.tool.call(TAKE)
+  const calls = seen.ticketCalls.length
+  await $.tool.call({ ...(TAKE as object), repository: 'acme/other', key: 'TCK-148' } as never)
+  expect(seen.ticketCalls.length).toBe(calls)
+})
