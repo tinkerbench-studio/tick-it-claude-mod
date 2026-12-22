@@ -770,7 +770,9 @@ export async function startHeartbeat($: EngineInterface): Promise<void> {
       await update($, heartbeat, v => ({ ...v, toolCalls: 0, filesWritten: 0, commands: 0, sentAt: now }))
       // The status is read again just before the send: a report made meanwhile (turn end, waiting) is not overwritten by a stale one.
       const now2 = (await read($, startedSession)) ?? s
-      const sent = await callTickit($, REPORT_TOOL, { repository: s.repository, session: s.id, status: now2.status, ...(s.summary === undefined ? {} : { summary: s.summary }), heartbeat: counts })
+      // Nothing goes out once the turn ended or the session finished or was stopped in the meantime.
+      if (now2.status === 'done' || now2.status === 'stopped' || !(await read($, turnRunning)) || (await stoppedBy($)) !== null) return stopHeartbeat()
+      const sent = await callTickit($, REPORT_TOOL, { repository: s.repository, session: s.id, status: now2.status, ...(now2.summary === undefined ? {} : { summary: now2.summary }), heartbeat: counts })
       if (sent.ok) {
         // Its answer is handled as any report's: instructions are kept for the turn's end, and a halt stops the session.
         await takeAnswer($, sent, now2.status)

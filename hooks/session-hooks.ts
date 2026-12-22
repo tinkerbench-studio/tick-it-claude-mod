@@ -5,7 +5,7 @@ import { APPROVAL_MESSAGE, answeredIds, STORE_KEY, STORE_REPOSITORY_KEY, STARTED
 import { callTickit, originHere, checkoutBeside, freshBriefOf, repositoryHere, sameRepository } from './tickit'
 import { isTickitTool } from './tickit-tools'
 import { refreshBoard, showStatus } from './board'
-import { reportsForItself, instructionsOf, take, resume, report, stopWatching, watchApproval, startHeartbeat } from './work'
+import { reportsForItself, instructionsOf, take, resume, report, stopWatching, watchApproval, startHeartbeat, stopHeartbeat } from './work'
 import { reportAgents, flush } from './outbox'
 import { failRuns, rerunReviewer } from './reviews'
 import { log, takeTurn } from './log'
@@ -268,6 +268,7 @@ export const registerSession: Register = on => {
 
   on('session.end', async ($, e, next) => {
     stopWatching()
+    stopHeartbeat()
     await flush($).catch(() => undefined)
     return next(e)
   })
