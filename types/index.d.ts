@@ -109,9 +109,11 @@ export type ReviewRun = {
   retry?: true
   /** Set on the short run that asks a reviewer for the VERDICT line its answer left out (TCK-138): it is not the retry; a run that gives no verdict after it is run again in full. */
   asked?: true
-  /** Set on a failed run: `no-verdict-line` when its turn ended with an answer with no VERDICT line, else `run-failed`; sent as the stop's `failure`. `timeBox` is set when the run was ended for using 10 minutes. */
+  /** Set on a failed run: `no-verdict-line` when its turn ended with an answer with no VERDICT line, else `run-failed`; sent as the stop's `failure`. `timeBox` is set when the run was ended for using its time limit. */
   failure?: 'run-failed' | 'no-verdict-line'
   timeBox?: true
+  /** The time this run may use before it is ended, when not the usual 10 minutes: set for the tests reviewer (TCK-174). */
+  limitMs?: number
   /** The last 3 lines of a failed run's answer, clipped and with credential-shaped words left out: the stop's note says them. */
   tail?: string
   /** The reviewer's verdict on each of those, sent to Tick-it as the run's verdicts. */
@@ -256,7 +258,7 @@ export type Steward = {
   /** Tick-it said (sessionStopped) that its session is stopped: the pane shows it until a report says otherwise. */
   tickitStopped?: string
   /** The round holds `held` reviewers back until CI finishes on `head` (TCK-157), since `since`; the round settles only once they have started. */
-  ciWait?: { head: string; pullRequest: number; since: number; held: { skill: string; model?: string; prompt: string; description: string; earlier?: ReviewRun['earlier'] }[] }
+  ciWait?: { head: string; pullRequest: number; since: number; held: { skill: string; model?: string; prompt: string; description: string; earlier?: ReviewRun['earlier']; limitMs?: number }[] }
   /** Blocking findings raised in a round the CI wait's limit stopped (TCK-157): `r`, or Tick-it's resume, sends them to be fixed. */
   unfixed?: string[]
   /** For a blocking finding (skill, file and text) a person decided (decide_finding), the round the mod first saw the decision in: appearances up to it no longer count towards the two-fix-round limit (TCK-80). */

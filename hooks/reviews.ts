@@ -226,6 +226,8 @@ export const correction = (prompt: string): string =>
 
 /** A reviewer run that has used this long is ended as failed, reason `time-box` (TCK-138). */
 export const TIME_BOX_MS = 10 * 60_000
+/** The limit of the tests reviewer, which runs the repository's checks and has taken 11 to 13 minutes (TCK-174). */
+export const TESTS_TIME_BOX_MS = 20 * 60_000
 
 /** How a run failed, for the stop: `no-verdict-line` when its turn ended with an answer that has no VERDICT line, else `run-failed`. */
 export const failureOf = (answer: string, reason: string): 'run-failed' | 'no-verdict-line' => (reason === 'answer' && answer.trim() !== '' && readVerdict(answer) === undefined ? 'no-verdict-line' : 'run-failed')
@@ -657,14 +659,14 @@ export function watchTimeBox($: EngineInterface): void {
 /** How long a round waits for CI on its head before the tests reviewer (TCK-157). */
 export const CI_WAIT_MS = 60 * 60_000
 
-/** The reviewer that reads CI, and so waits for it: the `tests` skill, by its folder, name or base. */
-const waitsForCi = ({ folder, skill }: { folder: string; skill: ReviewSkill }): boolean => [folder, skill.name, skill.base].includes('tests')
+/** The reviewer that reads CI and runs the checks, so it waits for CI and has the longer time limit: the `tests` skill, by its folder, name or base. */
+const isTestsReviewer = ({ folder, skill }: { folder: string; skill: ReviewSkill }): boolean => [folder, skill.name, skill.base].includes('tests')
 
 type HeldReviewer = NonNullable<Steward['ciWait']>['held'][number]
 
 /** Starts one reviewer's subagent: the running run it makes, or the failed run of one that could not be started, with why. */
 async function spawnReviewer($: EngineInterface, t: { id: string; epic: Ticket['epic'] }, round: number, head: string | undefined, one: HeldReviewer): Promise<{ run: ReviewRun; refused?: string }> {
-  const { skill: folder, model, prompt, description, earlier } = one
+  const { skill: folder, model, prompt, description, earlier, limitMs } = one
   const startedAt = await $.clock.now()
   const checkout = await checkoutDir($)
   const spawn = async (model: string | undefined) => {
@@ -685,7 +687,7 @@ async function spawnReviewer($: EngineInterface, t: { id: string; epic: Ticket['
   // Core answers the id; where a hook answered the spawn without it, the agent list still names the run.
   const agentId = spawned.agentId ?? (await $.agent.list()).find(a => a.description === description)?.id
   if (agentId === undefined) return failed(spawned.model, 'started, but Claude Code did not say which agent it is')
-  return { run: { agentId, ticket: t.id, epic: t.epic, round, skill: folder, model: spawned.model, startedAt, status: 'running', prompt, description, claudeSession: await $.session.id(), ...(head === undefined ? {} : { headSha: head }), ...(earlier === undefined ? {} : { earlier }) } }
+  return { run: { agentId, ticket: t.id, epic: t.epic, round, skill: folder, model: spawned.model, startedAt, status: 'running', prompt, description, claudeSession: await $.session.id(), ...(head === undefined ? {} : { headSha: head }), ...(earlier === undefined ? {} : { earlier }), ...(limitMs === undefined ? {} : { limitMs }) } }
 }
 
 /** The timer of a round that holds a reviewer back until CI finishes (TCK-157), so no model turn polls: one at a time, ended when no round waits. */
@@ -803,10 +805,10 @@ async function checkCiWait($: EngineInterface): Promise<void> {
   await settleRound($, rest)
 }
 
-/** A running reviewer run that has used TIME_BOX_MS ends as failed with failure `run-failed` and `timeBox` (TCK-138); answers how many. */
+/** A running reviewer run that has used its time limit (`limitMs`, else TIME_BOX_MS) ends as failed with failure `run-failed` and `timeBox` (TCK-138); answers how many. */
 export async function failTimeBoxed($: EngineInterface, ticket: string): Promise<number> {
   const now = await $.clock.now()
-  return failRuns($, r => r.ticket === ticket && r.notApplicable === undefined && now - r.startedAt >= TIME_BOX_MS, { failure: 'run-failed', timeBox: true })
+  return failRuns($, r => r.ticket === ticket && r.notApplicable === undefined && now - r.startedAt >= (r.limitMs ?? TIME_BOX_MS), { failure: 'run-failed', timeBox: true })
 }
 
 export async function saveReviews($: EngineInterface, fn: (list: ReviewRun[]) => ReviewRun[]) {
@@ -1290,8 +1292,8 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     if (!bySize(skill) && mine.length > 0) forChanges.push(`${folder} runs for what the change touches: ${mine.map(m => m.area).join(', ')}.`)
     const description = `tick-it review: ${skill.name} on ${t.id}, round ${round}`
     const prompt = reviewPrompt({ ...t, size }, skill, round, earlier, head, change, base, context, checked)
-    const one: HeldReviewer = { skill: folder, ...(skill.model === undefined ? {} : { model: skill.model }), prompt, description, ...(earlier.length === 0 ? {} : { earlier }) }
-    if (waitOn !== undefined && waitsForCi({ folder, skill })) {
+    const one: HeldReviewer = { skill: folder, ...(skill.model === undefined ? {} : { model: skill.model }), prompt, description, ...(earlier.length === 0 ? {} : { earlier }), ...(isTestsReviewer({ folder, skill }) ? { limitMs: TESTS_TIME_BOX_MS } : {}) }
+    if (waitOn !== undefined && isTestsReviewer({ folder, skill })) {
       held.push(one)
       continue
     }
