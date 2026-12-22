@@ -64,6 +64,8 @@ export type Seen = {
   /** Tick-it refuses to read tickets (a test sets it once the ticket is taken). */
   failTicketReads?: boolean
   toasts: string[]
+  /** Each row the mod added to the chat with $.session.append, as the engine was handed it. */
+  notices: { type: string; role?: string; content: { type: string; text?: string }[] }[]
   /** Each status line the mod set. */
   statuses: (string | undefined)[]
   /** Each pane the mod opened. */
@@ -137,6 +139,8 @@ export type Net = {
   reportFails?: number
   /** The next this many report_session calls fail to reach Tick-it at all (the call throws). */
   reportUnreachable?: number
+  /** A plugin's $.session.append is refused, as a plugin above or a policy does. */
+  refuseNotices?: boolean
   /** A done report_session is refused with this text while it is set (Tick-it's refusal of a pull request that is behind its base). */
   doneRefusal?: string
   /** Fields merged into each report_session answer in turn (waitingOn, next, resume): one entry per call, the last one kept for every call after. */
@@ -175,7 +179,7 @@ export const engine = (
   net: Net = {},
 ): Seen => {
   let lastKey = 'TCK-143'
-  const seen: Seen = { audit: auditStore(), written: [], spawned: [], tools: [], submitted: [], contexts: [], toasts: [], statuses: [], opened: [], advance: () => undefined, recorded: [], server: SAMPLE(), ticketCalls: [], processes: [] }
+  const seen: Seen = { audit: auditStore(), written: [], spawned: [], tools: [], submitted: [], contexts: [], toasts: [], notices: [], statuses: [], opened: [], advance: () => undefined, recorded: [], server: SAMPLE(), ticketCalls: [], processes: [] }
   const answer = (value: Record<string, unknown>) => ({
     // As $.mcp.call hands a plugin a reply: the content blocks only, never structuredContent.
     value: { isError: false, content: [{ type: 'text', text: JSON.stringify(value) }] },
@@ -402,6 +406,14 @@ export const engine = (
   on('tool.register', (_$, e) => {
     seen.tools.push({ name: e.name, inputSchema: (e as { inputSchema?: unknown }).inputSchema })
     return { value: { tool: `mcp__tick-it__${e.name}` } } as never
+  })
+  // The kit's own bottom stores the row (or refuses it) as a session does.
+  on('session.append', (_$, e, next) => {
+    if (e.door === 'note') {
+      if (net.refuseNotices === true) return { deny: 'no notices here' } as never
+      seen.notices.push(e.message as never)
+    }
+    return next(e)
   })
   on('ui.status', (_$, e) => {
     seen.statuses.push(typeof e === 'string' ? e : (e as { text?: string } | undefined)?.text ?? JSON.stringify(e))

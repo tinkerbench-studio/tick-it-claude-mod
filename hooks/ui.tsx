@@ -75,6 +75,12 @@ async function progressNow($: EngineInterface, turnRuns: boolean): Promise<Progr
 }
 
 export const registerUi: Register = on => {
+  // The notice of how a round ended (TCK-164, notice.ts), in full: left to itself the engine draws a named row's first line only, cut to the width.
+  on('ui.render', { plugin: 'tick-it', component: 'round' }, ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text dimColor wrap="wrap">{e.props.text}</Text>
+  })
+
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
     const p = await progressNow($, e.props.isWorking)

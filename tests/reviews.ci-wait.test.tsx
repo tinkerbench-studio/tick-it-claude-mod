@@ -111,6 +111,10 @@ test('CI not finished within 60 minutes stops the session with ci-pending, namin
   expect(stopped[0]?.stop).toMatchObject({ code: 'ci-pending', round: 1, head: HEAD })
   expect(stopped[0]?.needsHuman).toMatchObject({ kind: 'no-clean-round', note: expect.stringContaining(`CI on head ${HEAD.slice(0, 12)} of pull request #12 did not finish within 60 minutes`) })
   expect(runs(seen).filter(r => r.skill !== undefined)).toEqual([])
+  // The chat keeps the record of it (TCK-164).
+  expect(seen.notices).toHaveLength(1)
+  expect(seen.notices[0]?.content[0]?.text).toContain('review, before round 1: stopped. Blocking findings: 0.')
+  expect(seen.notices[0]?.content[0]?.text).toContain('What you need to do: wait for CI on the pull request to finish, then run /tick-it steward TCK-143.')
   // The wait is over: CI finishing now starts nothing by itself.
   pr.ci = 'success'
   await pass()
