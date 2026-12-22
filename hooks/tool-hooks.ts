@@ -5,11 +5,11 @@ import { SIZES, REQUEST_REVIEW_TOOL, ASK_TOOL, STOP_CODES } from './state'
 import { areaNudge, touchedAreas } from './security-areas'
 import { ruleFor } from './rules'
 import { log } from './log'
-import { isTickitTool, onAnyServer } from './tickit-tools'
 import { repositoryHere, originHere, freshBriefOf, sameRepository, runThere, resultText } from './tickit'
 import { findCurrent, save, showStatus } from './board'
 import { setSteward } from './reviews'
 import { heardSessionStopped, refreshDiff, take, finishedByClaude, report, noteQuestion } from './work'
+import { isTickitTool, onAnyServer } from './tickit-tools'
 
 /** Whether ask_question's result says the person filled its form, so the answer came back in the call (`form: 'answered'`). */
 const answeredInCall = (result: unknown): boolean => {
