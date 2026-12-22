@@ -168,8 +168,8 @@ test('budgetStop with the timeline unreadable divides by this session’s own ro
   expect(seen.ticketCalls.find(c => c.tool === 'set_needs_human')?.args).toMatchObject({ kind: 'no-clean-round' })
 })
 
-test('a head reviewed clean with uncommitted edits since is reviewed again: the commit alone does not say what was reviewed', async ($, on) => {
-  const seen = engine(on, { lines: 10, dirty: true }, true, PRINCIPAL, { timeline: [entry(1, 0, HEAD)] })
+test('a head reviewed clean with untracked files since is reviewed again: the commit alone does not say what was reviewed', async ($, on) => {
+  const seen = engine(on, { lines: 10, untrackedOnly: true }, true, PRINCIPAL, { timeline: [entry(1, 0, HEAD)] })
   await done($)
   expect(seen.spawned).toHaveLength(1)
   expect(seen.spawned[0]?.description).toContain('round 2')

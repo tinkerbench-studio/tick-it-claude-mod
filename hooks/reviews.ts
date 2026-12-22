@@ -19,6 +19,7 @@ const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
 const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null)
 const reviews = atom({ plugin: 'tick-it', key: 'reviews' } as const, [])
 const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
+const turnRunning = atom({ plugin: 'tick-it', key: 'turnRunning' } as const, false)
 /** What reviewSpend.afterMerge says of the review rounds on a head that only merged the base in: tracked apart from costUsd and the round ceiling (tinkerbench-studio/tick-it#TCK-1641). */
 export type AfterMerge = { runs: number; costUsd: number; freeRounds: number; limit: number }
 
@@ -766,11 +767,54 @@ export async function checkOutHead($: EngineInterface, pr: PullRequestView): Pro
   return (await git($, ['rev-parse', 'HEAD']))?.trim() === pr.headSha
 }
 
+/** Why the working tree is not what a commit holds (TCK-152): tracked files have uncommitted changes, or git cannot say. Undefined when it is clean; untracked files do not count. */
+async function uncommitted($: EngineInterface): Promise<string | undefined> {
+  const status = await git($, ['status', '--porcelain', '--untracked-files=no'])
+  if (status === undefined) return 'git did not say whether the working tree has uncommitted changes'
+  return status.trim() === '' ? undefined : 'the working tree has uncommitted changes to tracked files'
+}
+
+/**
+ * Why a review of this checkout would not be a review of the pull request's head (TCK-152): uncommitted changes to tracked files, HEAD not the head of the open
+ * pull request as last read, or HEAD not `reviewed`, the commit the reviewer started on. Such a run records no clean and no fixed verdict.
+ */
+export async function checkoutProblem($: EngineInterface, reviewed?: string): Promise<string | undefined> {
+  const dirty = await uncommitted($)
+  if (dirty !== undefined) return dirty
+  const pr = await read($, pullRequest)
+  const head = pr !== null && pr.state === 'open' ? pr.headSha : undefined
+  if (head === undefined && reviewed === undefined) return undefined
+  const here = await checkedOut($)
+  if (head !== undefined && here !== head) return `the checkout is at ${here ?? 'an unknown commit'}, but pull request #${pr?.number} is at ${head}`
+  return reviewed !== undefined && here !== reviewed ? `HEAD moved from ${reviewed} to ${here ?? 'an unknown commit'} during the review` : undefined
+}
+
+/**
+ * A round that follows a fix, or one whose clean reading cannot stand, waits for the fix to be committed and pushed (TCK-152): the steward stays `fixing`, so the
+ * next turn's end starts round `s.round + 1`, and Claude is asked once per reason.
+ */
+async function awaitCommit($: EngineInterface, s: Steward, problem: string): Promise<string> {
+  const note = `Round ${s.round + 1} waits for the fix to be committed and pushed: ${problem}.`
+  const asked = (await read($, steward))?.note === note
+  await setSteward($, { ...withoutStopMarks(s), ...(s.afterStop === true ? { afterStop: true } : {}), phase: 'fixing', fixing: false, note })
+  if (!asked) await submitPrompt($, `tick-it: round ${s.round + 1} of ${s.ticket} does not start yet: ${problem}. Finish the fix, commit it (or restore what should not change) and push, then stop; tick-it reviews again when you finish.`, { kind: 'fix-round', bounded: true })
+  return note
+}
+
 /**
  * What stops a round before any reviewer starts (TCK-51): the checkout is not at the head of the ticket's open pull request, or the change against the base is empty.
  * `stop` says why; `note` is set when the head could not be checked (Tick-it unreadable, or it gave no head), and the round then runs as before.
  */
-export async function roundGate($: EngineInterface, ticket: string): Promise<{ stop?: string; why?: 'head-differs' | 'empty-diff'; note?: string; checkedOut?: boolean; changed: string[] | null }> {
+export async function roundGate($: EngineInterface, ticket: string): Promise<RoundGate> {
+  const gate = await headGate($, ticket)
+  if (gate.stop !== undefined) return gate
+  const dirty = await uncommitted($)
+  return dirty === undefined ? gate : { why: 'dirty-tree', problem: dirty, stop: `No review started: ${dirty}. Commit (or stash) them and push, then review again.`, changed: gate.changed }
+}
+
+type RoundGate = { stop?: string; why?: 'head-differs' | 'empty-diff' | 'dirty-tree'; note?: string; checkedOut?: boolean; /** The stop's reason alone, for a round that waits for it to be fixed. */ problem?: string; changed: string[] | null }
+
+async function headGate($: EngineInterface, ticket: string): Promise<RoundGate> {
   await refreshPullRequest($, ticket).catch(() => update($, pullRequestError, () => 'could not read the pull request'))
   const pr = await read($, pullRequest)
   // Listed once for the round: the paths of the reviewers use it too.
@@ -784,7 +828,8 @@ export async function roundGate($: EngineInterface, ticket: string): Promise<{ s
     if (here !== pr.headSha) {
       // A session started on another commit (a recovery session starts on the default branch) checks out the head itself, when that loses no work, and reviews it.
       const moved = await checkOutHead($, pr).catch(() => false)
-      if (!moved) return { why: 'head-differs', stop: `No review started: the checkout is at ${here}, but pull request #${pr.number} is at ${pr.headSha}. Check out or push the pull request's head, then review again.`, changed }
+      const problem = `the checkout is at ${here}, but pull request #${pr.number} is at ${pr.headSha}`
+      if (!moved) return { why: 'head-differs', problem, stop: `No review started: ${problem}. Check out or push the pull request's head, then review again.`, changed }
       await log($, 'info', 'head-checked-out', { ticket, pullRequest: pr.number, from: here, to: pr.headSha })
       const after = await changedSinceBase($).catch(() => null)
       if (after !== null && after.length === 0) return { stop: 'No review started: git diff against the base branch is empty, so there is nothing to review.', why: 'empty-diff', changed: after }
@@ -798,6 +843,12 @@ export async function roundGate($: EngineInterface, ticket: string): Promise<{ s
 
 /** Starts one review round: every skill that applies to the ticket's size and whose paths match a changed file, each as a subagent (from round 2, only those with work left). */
 export async function startRound($: EngineInterface, t: Ticket, fromRound: number, ticking?: boolean, trigger: RoundTrigger = 'done-command'): Promise<string> {
+  // A command during the fix turn of the last round starts nothing (TCK-152): the turn's own end starts the next round.
+  const fixingNow = await read($, steward)
+  if ((trigger === 'done-command' || trigger === 'steward-command') && fixingNow?.ticket === t.id && (fixingNow.phase === 'fixing' || fixingNow.fixing === true) && (await read($, turnRunning))) {
+    await log($, 'debug', 'round-not-started', { ticket: t.id, round: fixingNow.round + 1, why: 'fix-turn-running' })
+    return `No review started: the fix turn for round ${fixingNow.round} of ${t.id} is still running. Review again once it has ended.`
+  }
   // The ticket may not have been taken in this session: the repository's settings are read afresh as its rounds begin, before the stop check below.
   if (fromRound === 1) {
     await fetchInstructions($).catch(() => undefined)
@@ -828,6 +879,20 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   const limit = await roundLimit($, size, t.id, t.size)
   // A reviewer of an earlier round still running is given up: a late answer from it changes no round.
   await failRuns($, r => r.ticket === t.id && r.round < round)
+  // The checkout must be the pull request's head and the change not empty: otherwise no reviewer starts and no run is recorded.
+  const gate = await roundGate($, t.id)
+  if (gate.stop !== undefined) {
+    // The round never ran: the steward keeps the last one that did, so r tries this round number again.
+    const ran = first ? carried : fromRound - 1
+    await decided($, 'warn', 'round-not-started', { ticket: t.id, round, why: gate.why ?? 'head-differs' })
+    // After a fix, an uncommitted or unpushed one is not finished: the round waits for it instead of stopping (TCK-152). Not when the stop button was pressed meanwhile.
+    const fixed = await read($, steward)
+    if ((trigger === 'after-fix' || trigger === 'after-stop') && gate.why !== 'empty-diff' && fixed !== null && fixed.phase !== 'stopped') {
+      return awaitCommit($, { ...fixed, round: ran, maxRounds: Math.max(limit, fixed.maxRounds) }, gate.problem ?? gate.stop)
+    }
+    await setSteward($, { ticket: t.id, round: ran, phase: 'stopped', maxRounds: Math.max(limit, ran), note: gate.stop, fixing: false })
+    return gate.stop
+  }
   // The fix that followed a round blocked by the pull request alone, with no budget for a reviewer round: no review agent starts, the pull request is read again and settles the round.
   if (trigger === 'after-fix' && (await read($, steward))?.pullRequestOnly === true && (round > limit || (await read($, steward))?.afterStop === true || (await budgetStop($, t.id, await reviewedRounds($, t.id), size, t.size)) !== undefined)) {
     // The stop button pressed while the spend was read: that round does not start.
@@ -844,15 +909,6 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     await settleRound($, next, true)
     return `Round ${round}: no reviewer started for ${t.id} (the review budget has no room); the pull request is read again.`
   }
-  // The checkout must be the pull request's head and the change not empty: otherwise no reviewer starts and no run is recorded.
-  const gate = await roundGate($, t.id)
-  if (gate.stop !== undefined) {
-    // The round never ran: the steward keeps the last one that did, so r tries this round number again.
-    const ran = first ? carried : fromRound - 1
-    await decided($, 'warn', 'round-not-started', { ticket: t.id, round, why: gate.why ?? 'head-differs' })
-    await setSteward($, { ticket: t.id, round: ran, phase: 'stopped', maxRounds: Math.max(limit, ran), note: gate.stop, fixing: false })
-    return gate.stop
-  }
   // Another session's round on this ticket's head is still being recorded (TCK-75): a second round would repeat its number and review its own checkout, so none starts here.
   const other = await otherReviewingSession($, t.id)
   if (other !== undefined) {
@@ -867,7 +923,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     if (gate.checkedOut !== true) await log($, 'debug', 'head-not-checked', { ticket: t.id, round }, { detail: true })
   }
   const fromCommand = trigger === 'done-command' || trigger === 'steward-command'
-  // Reviewers read the working tree against HEAD: edits made since a review at this head (uncommitted or untracked) have not been reviewed, so the head alone does not say it was.
+  // Reviewers read the working tree against HEAD: files added since a review at this head (untracked; uncommitted tracked changes already stopped the round at its gate) have not been reviewed, so the head alone does not say it was.
   const cleanTree = async () => {
     const status = await $.process.run(['git', 'status', '--porcelain'])
     return status.exitCode === 0 && status.stdout.trim() === ''
@@ -1331,6 +1387,14 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
   const spent = summarise(runs)
   // The stop button may be pressed while this waits on Tick-it or GitHub: stopped stays stopped.
   const stillReviewing = async () => (await read($, steward))?.phase === 'reviewing'
+  // No round reads as clean off the pull request's head or over uncommitted changes (TCK-152), whether a reviewer ended that way or it is so now.
+  const problem = reviewed.length === 0 ? (runs.find(r => r.voided !== undefined)?.voided ?? (blocking.length === 0 && !pending ? await checkoutProblem($) : undefined)) : undefined
+  if (problem !== undefined) {
+    if (!(await stillReviewing())) return
+    await decided($, 'warn', 'round-settled', { ticket: t.id, round: s.round, outcome: 'not-clean-checkout' })
+    await awaitCommit($, s, problem)
+    return
+  }
   // A reviewer whose newest run of the round failed or gave no verdict (it was already run again once; one that could not be started is blocking by its own reason below) reviewed nothing: the round is not clean, whatever the others found, and a person is asked.
   const newest = new Map<string, ReviewRun>()
   for (const r of runs) if (r.notApplicable === undefined && r.reason === undefined) newest.set(r.skill, r)

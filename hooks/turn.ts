@@ -4,7 +4,7 @@ import type { ReviewRun, ReviewUsage, WorkRun } from '../types'
 import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS } from './state'
 import { findCurrent, refreshPullRequest, statusOnTickit, showStatus } from './board'
 import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish, stopHeartbeat, parkOnQuestion, handOverQuestionAnswer } from './work'
-import { gaveVerdict, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn } from './reviews'
+import { gaveVerdict, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, checkoutProblem, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn } from './reviews'
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
 import { log, noteTurn, takeTurn } from './log'
@@ -300,11 +300,22 @@ export const registerTurn: Register = on => {
     const reported = readFindings(e.answer)
     // From round 2 the prompt asks for BLOCKING lines only: an OPTIONAL line written anyway is neither stored nor shown (optionalOnly still reads the whole answer).
     const found = { blocking: reported.blocking, optional: run.round >= 2 ? [] : reported.optional }
-    const verdicts = run.earlier === undefined ? [] : readVerdicts(e.answer, run.earlier)
+    let verdicts = run.earlier === undefined ? [] : readVerdicts(e.answer, run.earlier)
+    // A run that would record a clean or a fixed verdict over uncommitted changes or off the pull request's head records neither (TCK-152): the findings stay open, and a clean run fails.
+    let voided: string | undefined
+    const settles = verdicts.some(v => v.verdict !== 'open') || (found.blocking.length === 0 && verdicts.length === 0)
+    if (settles && gaveVerdict(e.answer, e.reason, found.blocking.length + verdicts.filter(v => v.verdict === 'open').length)) {
+      await refreshPullRequest($, run.ticket).catch(() => update($, pullRequestError, () => 'could not read the pull request'))
+      const problem = await checkoutProblem($, run.headSha)
+      if (problem !== undefined) {
+        if (verdicts.length === 0) voided = problem
+        verdicts = verdicts.map(v => (v.verdict === 'open' ? v : { ...v, verdict: 'open' as const, reason: `Not confirmed: ${problem}.`.slice(0, 500) }))
+      }
+    }
     const held = verdicts.filter(v => v.verdict === 'open')
     // A run is a review only when its turn ended with an answer that gave a verdict; otherwise it reviewed nothing and is failed (it is run again once, see below).
     const blockingCount = found.blocking.length + held.length
-    const status = gaveVerdict(e.answer, e.reason, blockingCount) ? 'done' : 'failed'
+    const status = voided === undefined && gaveVerdict(e.answer, e.reason, blockingCount) ? 'done' : 'failed'
     // A failed run is started again once in the same round. The retry is started before the failed run is saved, and both are saved together, so no moment shows the round without a running reviewer for another reviewer's end to settle on.
     let retry: ReviewRun | undefined
     // Why a run with no verdict was not run again: the log names it, as the run's end otherwise leaves no trace of the skipped retry.
@@ -313,7 +324,9 @@ export const registerTurn: Register = on => {
       const why = failure(e.answer, e.reason)
       await log($, 'info', 'run-failed', { ticket: run.ticket, round: run.round, skill: run.skill, ...why.fields, retry: run.retry === true }, { quoted: { answerEnd: why.tail } })
       const before = await read($, steward)
-      if (run.retry === true) notRetried = { why: 'already-run-again' }
+      // Another reviewer would read the same checkout.
+      if (voided !== undefined) notRetried = { why: 'checkout-not-the-head' }
+      else if (run.retry === true) notRetried = { why: 'already-run-again' }
       else if (run.prompt === undefined) notRetried = { why: 'no-saved-prompt' }
       else if (before === null || before.ticket !== run.ticket || before.round !== run.round || before.phase !== 'reviewing') notRetried = { why: 'steward-not-reviewing', steward: before === null ? 'none' : `${before.ticket}:round-${before.round}:${before.phase}` }
       else {
@@ -338,6 +351,7 @@ export const registerTurn: Register = on => {
               ...r,
               model,
               status,
+              ...(voided === undefined ? {} : { voided }),
               ...(status === 'failed' ? { failure: failureOf(e.answer, e.reason), tail: tailOf(e.answer) } : {}),
               durationMs: e.durationMs,
               usage,
