@@ -119,6 +119,9 @@ export async function callTickit($: EngineInterface, tool: string, args: Record<
  */
 const SAVED_REPLY = /^(?:<persisted-output>\s*Output too large \([^)\n]*\)\. Full output saved to: |Error: result \([^)\n]*\) exceeds maximum allowed tokens\. Output has been saved to )((?:\/|[A-Za-z]:\\)[^\n]*[\\/]tool-results[\\/][\w-]+\.(?:txt|json))\.?(?:\r?\n|$)/
 
+/** The tools whose too-long answer is read from that file. */
+const SAVED_READ = new Set(['list_screenshots', 'presign_screenshot_upload', 'confirm_screenshot'])
+
 /** The answer in the file a saved-reply note names; undefined with no such note, or a file that does not read as an answer. */
 async function savedAnswer($: EngineInterface, note: string): Promise<Record<string, unknown> | undefined> {
   const path = SAVED_REPLY.exec(note)?.[1]
@@ -150,8 +153,8 @@ async function callRaw($: EngineInterface, tool: string, args: Record<string, un
   }
   // Claude Code replaces a tool reply over 50,000 characters with a note (and may truncate one): the reply was never Tick-it's answer, so say so.
   const said = result.content.map(b => (b.type === 'text' ? (b.text ?? '') : '')).join(' ')
-  // list_screenshots carries a presigned URL for every picture and has no shorter form, so a ticket with many pictures is read from the saved file.
-  if (tool === 'list_screenshots') {
+  // These answer for many pictures at once (a presigned URL or a result each) and have no shorter form, so such an answer is read from the saved file.
+  if (SAVED_READ.has(tool)) {
     const saved = await savedAnswer($, said)
     if (saved !== undefined) return { ok: true, value: saved }
   }

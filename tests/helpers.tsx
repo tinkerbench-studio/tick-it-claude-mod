@@ -160,6 +160,10 @@ export type Net = {
   /** list_tickets answers this many tickets a page with a nextCursor (the page's offset); `failAt` refuses the page with that cursor. */
   pageSize?: number
   failAt?: string
+  /** The screenshot tools' answers arrive as Claude Code's saved-reply note, the answer in the file it names. */
+  savedBatches?: boolean
+  /** The screenshot tool that refuses the whole call. */
+  refuseBatch?: string
   /** Every page names the cursor '2' as the next one. */
   loop?: boolean
   /** Milliseconds each clock read jumps by on top of its second, to get past a throttle. */
@@ -222,8 +226,17 @@ export const engine = (
         // The last page leaves nextCursor out; the pages before it name the next.
         return answer({ tickets: seen.server.slice(from, to).map(row), ...(net.loop === true ? { nextCursor: '2' } : to < seen.server.length ? { nextCursor: String(to) } : {}) })
       }
-      if (e.tool === 'presign_screenshot_upload') return String(a.name).startsWith('bad') ? refuse('No such picture type') : answer({ url: `${String(a.name).startsWith('plain') ? 'http' : 'https'}://store.example/${String(a.name)}`, headers: { 'content-type': String(a.type) } })
-      if (e.tool === 'confirm_screenshot') return answer({ ok: true })
+      // The batch form of the two tools. A name says how its picture is answered: bad (presign refuses it), plain (an http url), twin (every twin is one object) and unconfirmed (confirm refuses it).
+      if (e.tool === 'presign_screenshot_upload' || e.tool === 'confirm_screenshot') {
+        if (net.refuseBatch === e.tool) return refuse('No ticket TCK-143.')
+        const reply = e.tool === 'presign_screenshot_upload'
+          ? { pictures: (a.pictures as { name: string; type: string }[]).map(({ name, type }) => (name.startsWith('bad') ? { name, error: 'No such picture type.' } : { name, key: `r/TCK-143/${name.startsWith('twin') ? 'twin' : name}`, url: `${name.startsWith('plain') ? 'http' : 'https'}://store.example/${name}`, headers: { 'content-type': type } })) }
+          : { pictures: (a.names as string[]).map(name => (name.startsWith('unconfirmed') ? { name, confirmed: false, error: `${name} is not in storage yet.` } : { name, confirmed: true })) }
+        if (net.savedBatches !== true) return answer(reply)
+        const path = `/home/u/.claude/tool-results/${e.tool}-${seen.ticketCalls.length}.txt`
+        diff.files = { ...diff.files, [path]: JSON.stringify(reply) }
+        return { value: { isError: false, content: [{ type: 'text', text: `<persisted-output>\nOutput too large (51.4KB). Full output saved to: ${path}\n</persisted-output>` }] } }
+      }
       if (e.tool === 'list_screenshots') {
         if (diff.pictures === 'unreachable') return refuse('Tick-it is down')
         if (diff.pictures === 'throws') throw new Error('connection refused')
