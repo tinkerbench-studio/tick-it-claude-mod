@@ -49,6 +49,7 @@ async function nudgeFor($: EngineInterface, ticket: string, file: string, text: 
 const wrote = atom({ plugin: 'tick-it', key: 'wrote' } as const, false)
 
 /** What the turn running has done since the last heartbeat (TCK-136): read and sent by work.ts. */
+const askingCalls = atom({ plugin: 'tick-it', key: 'askingCalls' } as const, 0)
 const heartbeat = atom({ plugin: 'tick-it', key: 'heartbeat' } as const, { toolCalls: 0, filesWritten: 0, commands: 0, sentAt: 0, refused: false })
 
 export const registerTools: Register = on => {
@@ -100,7 +101,8 @@ export const registerTools: Register = on => {
   // Claude asking a person a question: once Tick-it has it with no answer yet, the turn's end reports the session done (turn.ts), as the session may not report for itself. A call that ends as an error may have stored it all the same (a form nobody filled in time).
   on('tool.call', { tool: onAnyServer(ASK_TOOL) }, async ($, e, next) => {
     if (!(await isTickitTool($, e.tool))) return next(e)
-    const ran = await next(e)
+    await update($, askingCalls, n => n + 1)
+    const ran = await Promise.resolve(next(e)).finally(() => update($, askingCalls, n => n - 1))
     if (!('result' in ran)) return ran
     if (ran.isError !== true) await noteQuestion($, (e as { session?: unknown }).session, answeredInCall(ran.result))
     else await noteFailedQuestion($, e as { repository?: unknown; key?: unknown; session?: unknown; text?: unknown }, resultText(ran.result))

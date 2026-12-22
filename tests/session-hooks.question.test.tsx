@@ -417,7 +417,7 @@ test('an ask_question Tick-it refused stored nothing, so the fix turn is not par
   expect(seen.spawned).toHaveLength(2)
 })
 
-test('a question asked while the reviewers run, its form timed out: the fix turn that follows changes nothing and starts no next round', async ($, on) => {
+test('a question asked while the reviewers run, its form timed out: no fix prompt is sent and no next round starts', async ($, on) => {
   failing(on, TIMEOUT)
   const seen = engine(on, { lines: 10 }, true, PRINCIPAL_ONLY, { sessions: stored('open') })
   await start($)
@@ -427,8 +427,10 @@ test('a question asked while the reviewers run, its form timed out: the fix turn
   await ask($)
   await end($, 'I asked who should finish it.')
   expect(statuses(seen).at(-1)).toBe('done')
+  const before = seen.submitted.length
   await $.turn.complete(finishTurn('agent-1', 'BLOCKING: wrong\nVERDICT: changes'))
-  await $.prompt.submit(typed(seen.submitted.at(-1) ?? ''))
+  expect(seen.submitted).toHaveLength(before)
+  await $.prompt.submit(typed('Anything yet?'))
   await end($, 'Waiting for the answer.')
   expect(seen.spawned).toHaveLength(1)
   expect(statuses(seen).at(-1)).toBe('done')
@@ -488,3 +490,95 @@ test('an ask_question of another session that timed out parks nothing', async ($
   await end($, 'Carried on.')
   expect(statuses(seen)).toEqual(['working', 'working'])
 })
+
+// TCK-169: reviewers still running when the asking turn ends must not send their fix prompt to a session waiting on a person.
+const FIX = 'Round 1 review of TCK-151 found 1 blocking finding.'
+const fixPrompts = (seen: Seen) => seen.submitted.filter(t => t.includes(FIX))
+
+/** A turn that asked while round 1's reviewer runs, has ended, and the reviewer has then answered with a blocking finding. */
+const settledWhileAsked = async ($: Ctx, on: Parameters<typeof engine>[0], net: Net = {}) => {
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL_ONLY, net)
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+  await finishReview($)
+  await end($, 'Built it.')
+  await $.prompt.submit(typed('Anything to decide?'))
+  await ask($)
+  await end($, 'Which way should this go?')
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: wrong\nVERDICT: changes'))
+  return seen
+}
+
+test('a round that settles while a question is open sends no fix prompt, and the session stays reported done', async ($, on) => {
+  const seen = await settledWhileAsked($, on)
+  expect(fixPrompts(seen)).toEqual([])
+  expect(statuses(seen).at(-1)).toBe('done')
+  expect(statuses(seen)).not.toContain('fixing')
+  await $.prompt.submit(typed('Is it answered?'))
+  await end($, 'Not yet.')
+  expect(fixPrompts(seen)).toEqual([])
+  expect(seen.spawned).toHaveLength(1)
+})
+
+test('the held findings reach Claude once the question is answered, once, and the next round follows the fix', async ($, on) => {
+  const instructions: string[] = []
+  const seen = await settledWhileAsked($, on, { reportInstructions: instructions })
+  instructions.push(ANSWER)
+  const next = await $.prompt.submit(typed('Is it answered?'))
+  expect(contextOf(next)).toContain(ANSWER)
+  await end($, 'Read the answer.')
+  expect(fixPrompts(seen)).toHaveLength(1)
+  expect(fixPrompts(seen)[0]).toContain('[principal] BLOCKING: wrong')
+  expect(seen.spawned).toHaveLength(1)
+  await edit($)
+  await end($, 'Fixed it.')
+  expect(fixPrompts(seen)).toHaveLength(1)
+  expect(seen.spawned).toHaveLength(2)
+})
+
+test('a round that settles before the asking turn ends holds its fix prompt too', async ($, on) => {
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL_ONLY)
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+  await finishReview($)
+  await end($, 'Built it.')
+  await $.prompt.submit(typed('Anything to decide?'))
+  await ask($)
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: wrong\nVERDICT: changes'))
+  await end($, 'Which way should this go?')
+  expect(fixPrompts(seen)).toEqual([])
+  expect(statuses(seen).at(-1)).toBe('done')
+})
+
+test('r sends the findings held for an open question, after an s stop too', async ($, on) => {
+  const seen = await settledWhileAsked($, on)
+  const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+  await ui.press({ key: 'stop-stewarding' })
+  expect(fixPrompts(seen)).toEqual([])
+  await ui.press({ key: 'review-again' })
+  expect(fixPrompts(seen)).toHaveLength(1)
+})
+
+for (const form of ['timed out', 'answered'] as const)
+  test(`a round that settles while the ask_question form is showing holds its fix prompt (form ${form})`, async ($, on) => {
+    const whileShowing: number[] = []
+    let submitted = () => 0
+    on('tool.call', { tool: ASK }, async () => {
+      await $.turn.complete(finishTurn('agent-1', 'BLOCKING: wrong\nVERDICT: changes'))
+      whileShowing.push(submitted())
+      return (form === 'answered' ? { result: result('answered') } : { result: TIMEOUT, isError: true }) as never
+    })
+    const seen = engine(on, { lines: 10 }, true, PRINCIPAL_ONLY, { sessions: stored('open') })
+    submitted = () => fixPrompts(seen).length
+    await start($)
+    await $.prompt.submit(typed(STARTED))
+    await finishReview($)
+    await end($, 'Built it.')
+    await $.prompt.submit(typed('Anything to decide?'))
+    await ask($)
+    await end($, 'Asked.')
+    expect(whileShowing).toEqual([0])
+    // Answered in the form, the turn's end sends it; timed out, it stays held.
+    expect(fixPrompts(seen)).toHaveLength(form === 'answered' ? 1 : 0)
+    expect(seen.spawned).toHaveLength(1)
+  })
