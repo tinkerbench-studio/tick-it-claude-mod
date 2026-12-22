@@ -23,6 +23,25 @@ export const MERGE_ONLY_MARKER = /^[ \t]*Tick-it session kind: merge-only\.$/m
 /** The first line of a breakdown session (or a temporary suggestion-analysis or post-deploy check session) Tick-it started: it builds nothing, so the mod does not track it. */
 export const BREAKDOWN_LINE = /^[ \t]*Tick-it session (s_[a-z0-9]{8,40}): (?:break down|analyse suggestions of|check) ([A-Z]{3}-[1-9]\d*)(?: after deploy)? in ([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)\.$/m
 export const BREAKDOWN_KEY = 'breakdown-session'
+/** Every stop code the mod sends with a stopped report_session (docs/cloud-sessions.md in tinkerbench-studio/tick-it, "The stop contract"). tests/contract-fixtures.json records a call for each, which checks/contract-fixtures.test.mjs holds it to. */
+export const STOP_CODES = {
+  reviewerNoVerdict: 'reviewer-no-verdict',
+  ciPending: 'ci-pending',
+  roundsExhausted: 'rounds-exhausted',
+  budget: 'budget',
+  pullRequestBlocking: 'pull-request-blocking',
+  reviewNeeded: 'review-needed',
+  spendCap: 'spend-cap',
+  timeLimit: 'time-limit',
+  halted: 'halted',
+  promptRate: 'prompt-rate',
+  promptLoop: 'prompt-loop',
+  unseenHeadRepeated: 'unseen-head-repeated',
+  doneRefusedRepeated: 'done-refused-repeated',
+  personStopped: 'person-stopped',
+  other: 'other',
+} as const
+export type StopCode = (typeof STOP_CODES)[keyof typeof STOP_CODES]
 /** Progress goes to Tick-it on every change of status, and otherwise at most this often. */
 export const REPORT_EVERY_MS = 60_000
 export const REPORT_TOOL = 'report_session'

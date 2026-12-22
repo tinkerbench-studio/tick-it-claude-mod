@@ -4,6 +4,8 @@ import { PANE, RUN, SKILLS, engine, finishTurn, reports, start } from './helpers
 import type { Net, Seen } from './helpers'
 
 const HEAD = 'ab12'.repeat(10)
+const OTHER_HEAD = 'cd34'.repeat(10)
+const ROUNDS = { XS: 6, S: 6, M: 6, L: 6 }
 const TWO = { '.tick-it/skills/principal/SKILL.md': SKILLS['.tick-it/skills/principal/SKILL.md'] ?? '', '.tick-it/skills/security/SKILL.md': SKILLS['.tick-it/skills/security/SKILL.md'] ?? '' }
 const agent = (skill: string, extra: Record<string, unknown> = {}) => ({ skill, blocking: 0, optional: 0, headSha: HEAD, ...extra })
 const round2 = (...agents: Record<string, unknown>[]) => [{ type: 'review', round: 2, agents }]
@@ -142,7 +144,6 @@ test('a hold that only waits for this session to say done clears, and the round 
   expect(String(reports(seen).at(-1)?.summary)).toContain('Clean after 1 round')
 })
 
-const OTHER_HEAD = 'cd34'.repeat(10)
 
 test('a rerun is not read as clean while another reviewer has a blocking finding on record: the steward stops and names it', async ($, on) => {
   timers(on)
@@ -298,13 +299,16 @@ test('a rerun stays a rerun when its fix only merges the base and the review car
 test('in the fix round after a rerun no reviewer carries its clean verdict forward', async ($, on) => {
   timers(on)
   const skills = { '.tick-it/skills/api/SKILL.md': '---\nname: api\npaths: api/**\n---\nReview the API.', '.tick-it/skills/security/SKILL.md': TWO['.tick-it/skills/security/SKILL.md'] }
-  const seen = engine(on, { lines: 10, changed: ['api/a.ts'], since: ['README.md'] }, true, skills, net([], { reviewRounds: { XS: 6, S: 6, M: 6, L: 6 } }))
+  const diff = { lines: 10, changed: ['api/a.ts'], since: ['README.md'], headNow: OTHER_HEAD as string | undefined }
+  const seen = engine(on, diff, true, skills, net([], { reviewRounds: ROUNDS }))
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
   await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
   await $.turn.complete(finishTurn('agent-2', ''))
   await $.turn.complete(finishTurn('agent-3', ''))
+  // A new commit after api's clean run: api/a.ts changed since it.
+  diff.headNow = undefined
   await rerun($, 'security')
   await $.turn.complete(finishTurn('agent-4', 'BLOCKING: api/a.ts:1 wrong\nVERDICT: changes'))
   const before = seen.spawned.length
@@ -313,19 +317,21 @@ test('in the fix round after a rerun no reviewer carries its clean verdict forwa
 })
 
 const API_AND_SECURITY = { '.tick-it/skills/api/SKILL.md': '---\nname: api\npaths: api/**\n---\nReview the API.', '.tick-it/skills/security/SKILL.md': TWO['.tick-it/skills/security/SKILL.md'] ?? '' }
-const ROUNDS = { XS: 6, S: 6, M: 6, L: 6 }
 
 /** TCK-143 after a first round (api clean, security gave no verdict) and a rerun of security, whose reviewer is `agent-4`; the fix since changed only README.md, which api's paths do not match. */
 const rerunAfterRound = async ($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<typeof engine>[0], extra: Net = {}) => {
   timers(on)
   const network = net([], { reviewRounds: ROUNDS, ...extra })
-  const seen = engine(on, { lines: 10, changed: ['api/a.ts'], since: ['README.md'] }, true, API_AND_SECURITY, network)
+  const diff = { lines: 10, changed: ['api/a.ts'], since: ['README.md'], headNow: OTHER_HEAD as string | undefined }
+  const seen = engine(on, diff, true, API_AND_SECURITY, network)
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
   await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
   await $.turn.complete(finishTurn('agent-2', ''))
   await $.turn.complete(finishTurn('agent-3', ''))
+  // A new commit after api's clean run: api/a.ts changed since it.
+  diff.headNow = undefined
   await rerun($, 'security')
   return { seen, network }
 }
@@ -355,4 +361,77 @@ test('a round that does not start after a rerun keeps its mark: the next one car
   await board.unmount()
   await $.turn.complete(finishTurn(undefined, 'reviewing again'))
   expect(seen.spawned.slice(before).map(x => x.description)).toEqual(both(3))
+})
+
+test('a round run again after a restart carries no clean verdict past a commit that reviewer never saw', async ($, on) => {
+  const run = (skill: string, round: number, headSha: string) => ({ agentId: `old-${skill}`, ticket: 'TCK-143', epic: 'One-page checkout', round, skill, model: 'none', startedAt: round, status: 'done', durationMs: 1, blocking: 0, headSha, repository: 'acme/web-app' })
+  const saved = { claudeSession: 'session-1', repository: 'acme/web-app', current: null, baseCommit: null, reviewNext: null, steward: { ticket: 'TCK-143', round: 3, phase: 'reviewing', maxRounds: 6 } }
+  const stored = { tickets: [{ id: 'TCK-143', title: 'Persist checkout step', epic: 'One-page checkout', epicId: 'e-checkout', size: 'M', status: 'In review', acceptance: [] }], reviews: [run('api', 1, OTHER_HEAD), run('security', 2, HEAD)], 'resume-state': saved }
+  timers(on)
+  const seen = engine(on, { lines: 10, changed: ['api/a.ts'], since: ['README.md'], stored }, true, API_AND_SECURITY)
+  seen.server.find(t => t.key === 'TCK-143')!.status = 'In review'
+  await start($)
+  await $.turn.complete(finishTurn(undefined, 'Carried on.'))
+  expect(seen.spawned.map(x => x.description)).toEqual(both(3))
+})
+
+test('the rerun tool does not move a taken ticket to review past a failing copies:check', async ($, on) => {
+  timers(on)
+  const files = { 'package.json': JSON.stringify({ scripts: { 'copies:check': 'node scripts/copies-check.mjs' } }), 'node_modules/.bin/npm': '' }
+  const seen = engine(on, { lines: 10, copies: { exitCode: 1, stdout: 'README.md:1: old words', stderr: '' } }, true, { ...TWO, ...files }, net(round2(agent('principal'), agent('security', { failed: true }))))
+  await take($, seen, 'In progress')
+  const out = await rerun($, 'security')
+  expect(out.result).toContain('copies:check')
+  expect(seen.server.find(t => t.key === 'TCK-143')?.status).toBe('In progress')
+  expect(seen.spawned).toEqual([])
+})
+
+test('lost runs count toward the failed-run limit, and a lost reviewer that answers late is said to be unrecorded', async ($, on) => {
+  timers(on)
+  const seen = engine(on, { lines: 10 }, true, TWO, net([], { reviewRounds: ROUNDS }))
+  await take($, seen)
+  // Each reviewer is lost once it has started.
+  expect((await rerun($, 'security')).result).toContain('reviewing TCK-143')
+  seen.unlisted = ['agent-1']
+  expect((await rerun($, 'security')).result).toContain('reviewing TCK-143')
+  seen.unlisted = ['agent-1', 'agent-2']
+  const third = await rerun($, 'security')
+  expect(third.result).toContain('has failed on this head')
+  expect(seen.spawned).toHaveLength(2)
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  expect(seen.toasts.some(t => t.includes('had already ended'))).toBe(true)
+  expect(seen.recorded).toEqual([])
+})
+
+test('a second answer from a reviewer whose run was already taken is not recorded again, and Claude is told so', async ($, on) => {
+  timers(on)
+  const seen = engine(on, { lines: 10 }, true, { '.tick-it/skills/principal/SKILL.md': TWO['.tick-it/skills/principal/SKILL.md'] ?? '' })
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  const recorded = seen.recorded.length
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: hooks/a.ts:1 late\nVERDICT: changes'))
+  await $.turn.complete(finishTurn(undefined, 'ok'))
+  expect(seen.submitted.find(p => p.includes('had already ended')) ?? '').toContain('agent-1')
+  expect(seen.recorded).toHaveLength(recorded)
+})
+
+test('a review report with no ticket taken is said to be unrecorded, and Claude is told to take it first', async ($, on) => {
+  timers(on)
+  const seen = engine(on, { lines: 10 }, true, TWO)
+  await start($)
+  await $.turn.complete(finishTurn('claudes-own', 'VERDICT: clean'))
+  expect(seen.toasts.some(t => t.includes('was not recorded'))).toBe(true)
+  await $.turn.complete(finishTurn(undefined, 'ok'))
+  expect(seen.submitted.find(p => p.includes('was not recorded')) ?? '').toContain('take the ticket')
+  expect(seen.recorded).toEqual([])
+})
+
+test('a review report in a repository with no review skill and no ticket says nothing', async ($, on) => {
+  timers(on)
+  const seen = engine(on, { lines: 10 }, true, {})
+  await start($)
+  await $.turn.complete(finishTurn('claudes-own', 'VERDICT: clean'))
+  expect(seen.toasts.some(t => t.includes('not recorded'))).toBe(false)
 })
