@@ -98,3 +98,53 @@ test('the timer ends a stuck reviewer past 10 minutes with no other event, and t
   expect(stops(seen)[0]).toMatchObject({ stop: { code: 'reviewer-no-verdict', skills: ['principal'], failure: 'run-failed' }, needsHuman: { kind: 'no-clean-round', note: expect.stringContaining('Cause: run-failed, time-box.') } })
   expect(seen.spawned).toHaveLength(1)
 })
+
+// TCK-174: the tests reviewer runs the checks, so it has 20 minutes where the others have 10.
+const TESTS = { '.tick-it/skills/tests/SKILL.md': '---\nname: tests\ndescription: Runs the checks\n---\nRun them.' }
+
+/** The mod's once-a-minute timer, held until `tick` fires it after `minutes`. */
+const timed = (on: Parameters<typeof engine>[0]) => {
+  const waits: (() => void)[] = []
+  on('clock.every', () => new Promise<{ value: undefined }>(resolve => waits.push(() => resolve({ value: undefined }))) as never)
+  const seen = engine(on, { lines: 10 }, true, TESTS)
+  const tick = async (minutes: number) => {
+    seen.advance(minutes * 60_000)
+    waits.shift()?.()
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  return { seen, tick }
+}
+
+test('a tests reviewer that takes 13 minutes is not ended and its verdict is recorded', async ($, on) => {
+  const { seen, tick } = timed(on)
+  await toReview($)
+  await tick(13)
+  expect(stops(seen)).toHaveLength(0)
+  expect(await report($ as never)).toContain('running')
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  expect(await report($ as never)).toContain('✓ tests')
+  expect(status(seen)).toBe('Done')
+  expect(needs(seen)).toEqual([])
+})
+
+test('the tests reviewer run again after a failed turn has 20 minutes too', async ($, on) => {
+  const { seen, tick } = timed(on)
+  await toReview($)
+  await $.turn.complete({ ...finishTurn('agent-1', ''), reason: 'error' as never })
+  expect(seen.spawned).toHaveLength(2)
+  await tick(13)
+  expect(stops(seen)).toHaveLength(0)
+  expect(await report($ as never)).toContain('running')
+})
+
+test('a tests reviewer that never answers is ended at 20 minutes and the round stops with a no-clean-round need', async ($, on) => {
+  const { seen, tick } = timed(on)
+  await toReview($)
+  await tick(19)
+  expect(stops(seen)).toHaveLength(0)
+  await tick(1)
+  expect(stops(seen)).toHaveLength(1)
+  expect(stops(seen)[0]).toMatchObject({ stop: { code: 'reviewer-no-verdict', skills: ['tests'], failure: 'run-failed' }, needsHuman: { kind: 'no-clean-round', note: expect.stringContaining('Cause: run-failed, time-box.') } })
+  expect(seen.spawned).toHaveLength(1)
+  expect(status(seen)).toBe('In review')
+})
