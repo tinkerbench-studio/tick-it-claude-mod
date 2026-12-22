@@ -100,11 +100,21 @@ export async function attachFile($: EngineInterface, ticket: string, note: strin
 
 const PICTURE_TYPES = ['png', 'jpg', 'jpeg', 'gif', 'webp']
 const MAX_PICTURE_BYTES = 4 * 1024 * 1024
+/** The most pictures one call of presign_screenshot_upload or confirm_screenshot takes. */
+const UPLOAD_BATCH = 100
+
+type Picture = { name: string; type: string; content: string }
+type BatchEntry = { name?: unknown; error?: unknown; url?: unknown; headers?: unknown; key?: unknown; confirmed?: unknown }
+
+/** The entries of a batch answer by the picture name each carries. */
+const byName = (value: Record<string, unknown>) =>
+  new Map((Array.isArray(value.pictures) ? (value.pictures as (BatchEntry | null)[]) : []).flatMap(p => (typeof p?.name === 'string' ? [[p.name, p] as const] : [])))
 
 /**
- * Uploads the picture files directly in a folder to a ticket in one step: presign_screenshot_upload for each, a PUT of
- * the file to the url it gave (with its headers), then confirm_screenshot. A picture that fails at any step is named
- * with the step and is not confirmed; the others go on. What happened, as lines.
+ * Uploads the picture files directly in a folder to a ticket in one step, up to UPLOAD_BATCH at a time: one
+ * presign_screenshot_upload for the batch, a PUT of each file to the url given for it (with its headers), then one
+ * confirm_screenshot for those stored. A picture that fails at any step is named with why and is not confirmed; the
+ * others go on. What happened, as lines.
  */
 export async function uploadPictures($: EngineInterface, ticket: string, dir: string): Promise<string> {
   const repository = await repositoryHere($)
@@ -116,54 +126,93 @@ export async function uploadPictures($: EngineInterface, ticket: string, dir: st
     return `Could not read ${dir}: ${error instanceof Error ? error.message : 'it cannot be listed'}.`
   }
   if (names.length === 0) return `No picture files (png, jpg, gif, webp) in ${dir}.`
-  const lines: string[] = []
+  const lines = new Map<string, string>()
   let done = 0
+  const failed = (name: string, why: string) => lines.set(name, `${name}: not uploaded, ${why.replace(/\.$/, '')}.`)
+
+  const upload = async (batch: Picture[]) => {
+    const presigned = await callTickit($, 'presign_screenshot_upload', { repository, ticket, pictures: batch.map(({ name, type }) => ({ name, type })) })
+    if (!presigned.ok) {
+      for (const { name } of batch) failed(name, `presign_screenshot_upload: ${presigned.why}`)
+      return
+    }
+    const answers = byName(presigned.value)
+    // Two names can be made the same safe name in storage, where the second PUT would replace the first.
+    const taken = new Map<string, string>()
+    const stored: string[] = []
+    for (const { name, content } of batch) {
+      const { url, headers, key, error } = answers.get(name) ?? { error: 'it gave no answer for this picture' }
+      if (typeof error === 'string') {
+        failed(name, `presign_screenshot_upload: ${error}`)
+        continue
+      }
+      if (typeof url !== 'string' || !/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/])/.test(url)) {
+        failed(name, 'presign_screenshot_upload gave no https url')
+        continue
+      }
+      if (typeof key === 'string') {
+        const other = taken.get(key)
+        if (other !== undefined) {
+          failed(name, `it would be stored over ${other}: rename one of them`)
+          continue
+        }
+        taken.set(key, name)
+      }
+      const sent = await $.http.fetch(url, { method: 'PUT', headers: typeof headers === 'object' && headers !== null ? (headers as Record<string, string>) : {}, body: { base64: content } }).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))))
+      if (sent instanceof Error) {
+        failed(name, `the PUT failed: ${sent.message}`)
+        continue
+      }
+      if (!sent.ok) {
+        failed(name, `the PUT answered ${sent.status}`)
+        continue
+      }
+      stored.push(name)
+    }
+    if (stored.length === 0) return
+    const confirmed = await callTickit($, 'confirm_screenshot', { repository, ticket, names: stored })
+    if (!confirmed.ok) {
+      for (const name of stored) failed(name, `confirm_screenshot: ${confirmed.why}`)
+      return
+    }
+    const checked = byName(confirmed.value)
+    for (const name of stored) {
+      const answer = checked.get(name)
+      if (answer?.confirmed !== true) {
+        failed(name, `confirm_screenshot: ${typeof answer?.error === 'string' ? answer.error : 'it did not say this picture was confirmed'}`)
+        continue
+      }
+      done++
+      lines.set(name, `${name}: uploaded and confirmed.`)
+    }
+  }
+
+  let batch: Picture[] = []
   for (const name of names) {
-    const failed = (why: string) => lines.push(`${name}: not uploaded, ${why}.`)
     const type = FILE_TYPES[name.split('.').pop()?.toLowerCase() ?? ''] ?? 'application/octet-stream'
     let content: string
     try {
       content = (await $.fs.read(`${dir.replace(/\/+$/, '')}/${name}`, { as: 'bytes' })).base64
     } catch (error) {
-      failed(error instanceof Error ? error.message : 'it cannot be read')
+      failed(name, error instanceof Error ? error.message : 'it cannot be read')
       continue
     }
     if (content === '') {
-      failed('it is empty')
+      failed(name, 'it is empty')
       continue
     }
     if ((content.length * 3) / 4 > MAX_PICTURE_BYTES) {
-      failed('it is over 4 MB')
+      failed(name, 'it is over 4 MB')
       continue
     }
-    const presigned = await callTickit($, 'presign_screenshot_upload', { repository, ticket, name, type })
-    if (!presigned.ok) {
-      failed(`presign_screenshot_upload: ${presigned.why}`)
-      continue
+    batch.push({ name, type, content })
+    if (batch.length === UPLOAD_BATCH) {
+      await upload(batch)
+      batch = []
     }
-    const { url, headers } = presigned.value as { url?: unknown; headers?: unknown }
-    if (typeof url !== 'string' || !/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/])/.test(url)) {
-      failed('presign_screenshot_upload gave no https url')
-      continue
-    }
-    const sent = await $.http.fetch(url, { method: 'PUT', headers: typeof headers === 'object' && headers !== null ? (headers as Record<string, string>) : {}, body: { base64: content } }).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))))
-    if (sent instanceof Error) {
-      failed(`the PUT failed: ${sent.message}`)
-      continue
-    }
-    if (!sent.ok) {
-      failed(`the PUT answered ${sent.status}`)
-      continue
-    }
-    const confirmed = await callTickit($, 'confirm_screenshot', { repository, ticket, name })
-    if (!confirmed.ok) {
-      failed(`confirm_screenshot: ${confirmed.why}`)
-      continue
-    }
-    done++
-    lines.push(`${name}: uploaded and confirmed.`)
   }
-  return `Uploaded ${done} of ${names.length} pictures to ${ticket}.\n${lines.join('\n')}`
+  if (batch.length > 0) await upload(batch)
+  return `Uploaded ${done} of ${names.length} pictures to ${ticket}.\n${names.map(name => lines.get(name)).join('\n')}`
 }
 
 /** Lines in a text, as wc -l counts them, and a last line with no newline too. */

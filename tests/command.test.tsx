@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { RUN, engine, start, reports } from './helpers'
-import type { Net } from './helpers'
+import type { Net, Seen } from './helpers'
 
 test('/tick-it add creates the ticket on Tick-it', async ($, on) => {
   const seen = engine(on, { lines: 0 })
@@ -72,8 +72,71 @@ test('/tick-it upload presigns, PUTs and confirms each picture in a folder, and 
   expect(text).toContain('gone.png: not uploaded, the PUT answered 403.')
   expect(puts.map(p => p.url)).toEqual(['https://store.example/after.png', 'https://store.example/before.png', 'https://store.example/gone.png'])
   expect(puts[0]).toMatchObject({ method: 'PUT', headers: { 'content-type': 'image/png' }, body: { base64: png } })
-  const calls = seen.ticketCalls.map(c => `${c.tool} ${String(c.args.name)}`)
-  expect(calls.filter(c => /^(presign|confirm)/.test(c))).toEqual(['presign_screenshot_upload after.png', 'confirm_screenshot after.png', 'presign_screenshot_upload bad.png', 'presign_screenshot_upload before.png', 'confirm_screenshot before.png', 'presign_screenshot_upload gone.png'])
+  const calls = seen.ticketCalls.filter(c => /screenshot/.test(c.tool))
+  expect(calls.map(c => c.tool)).toEqual(['presign_screenshot_upload', 'confirm_screenshot'])
+  expect(calls[0]?.args).toEqual({ repository: 'acme/web-app', ticket: 'TCK-143', pictures: ['after.png', 'bad.png', 'before.png', 'gone.png'].map(name => ({ name, type: 'image/png' })) })
+  expect(calls[1]?.args).toEqual({ repository: 'acme/web-app', ticket: 'TCK-143', names: ['after.png', 'before.png'] })
+})
+
+/** `count` pictures shots/p000.png and on, plus those named, and a fetch that accepts every PUT but a gone picture's. */
+const many = (on: Parameters<typeof engine>[0], count: number, net: Net = {}, extra: string[] = []) => {
+  const names = [...Array.from({ length: count }, (_, i) => `p${String(i).padStart(3, '0')}.png`), ...extra].sort()
+  const seen = engine(on, { lines: 0, binary: Object.fromEntries(names.map(n => [`shots/${n}`, btoa('x')])) }, true, {}, net)
+  const puts: string[] = []
+  on('http.fetch', (_$, e) => {
+    puts.push(e.url)
+    const gone = e.url.includes('/gone')
+    return { value: { status: gone ? 403 : 200, ok: !gone, headers: {}, text: '' } }
+  })
+  return { seen, names, puts }
+}
+const sizes = (seen: Seen) => seen.ticketCalls.filter(c => /screenshot/.test(c.tool)).map(c => `${c.tool.split('_')[0]} ${((c.args.pictures ?? c.args.names) as unknown[]).length}`)
+
+test('/tick-it upload calls each screenshot tool once per 100 pictures', async ($, on) => {
+  const { seen, puts } = many(on, 201)
+  await start($)
+  const text = (await $.command.run({ ...RUN, command: 'tick-it', args: 'upload TCK-143 shots' })).text
+  expect(text).toContain('Uploaded 201 of 201 pictures to TCK-143.')
+  expect(sizes(seen)).toEqual(['presign 100', 'confirm 100', 'presign 100', 'confirm 100', 'presign 1', 'confirm 1'])
+  expect(puts.length).toBe(201)
+})
+
+test('/tick-it upload reads a batch answer too long for Claude Code from the file it is saved to', async ($, on) => {
+  const { seen } = many(on, 101, { savedBatches: true })
+  await start($)
+  const text = (await $.command.run({ ...RUN, command: 'tick-it', args: 'upload TCK-143 shots' })).text
+  expect(text).toContain('Uploaded 101 of 101 pictures to TCK-143.')
+  expect(sizes(seen)).toEqual(['presign 100', 'confirm 100', 'presign 1', 'confirm 1'])
+})
+
+test('/tick-it upload names a picture confirm refuses, and one that would be stored over another', async ($, on) => {
+  const { puts } = many(on, 0, {}, ['twin a.png', 'twin-a.png', 'unconfirmed.png'])
+  await start($)
+  const text = (await $.command.run({ ...RUN, command: 'tick-it', args: 'upload TCK-143 shots' })).text
+  expect(text).toContain('Uploaded 1 of 3 pictures to TCK-143.')
+  expect(text).toContain('twin a.png: uploaded and confirmed.')
+  expect(text).toContain('twin-a.png: not uploaded, it would be stored over twin a.png: rename one of them.')
+  expect(text).toContain('unconfirmed.png: not uploaded, confirm_screenshot: unconfirmed.png is not in storage yet.')
+  expect(puts).toEqual(['https://store.example/twin a.png', 'https://store.example/unconfirmed.png'])
+})
+
+for (const tool of ['presign_screenshot_upload', 'confirm_screenshot']) {
+  test(`/tick-it upload names every picture of a batch ${tool} refuses whole, with the reason`, async ($, on) => {
+    const { seen, puts } = many(on, 2, { refuseBatch: tool })
+    await start($)
+    const text = (await $.command.run({ ...RUN, command: 'tick-it', args: 'upload TCK-143 shots' })).text
+    expect(text).toContain('Uploaded 0 of 2 pictures to TCK-143.')
+    for (const name of ['p000.png', 'p001.png']) expect(text).toContain(`${name}: not uploaded, ${tool}: No ticket TCK-143.`)
+    expect(puts.length).toBe(tool === 'confirm_screenshot' ? 2 : 0)
+    expect(seen.ticketCalls.some(c => c.tool === 'confirm_screenshot')).toBe(tool === 'confirm_screenshot')
+  })
+}
+
+test('/tick-it upload with only pictures that stay unsent calls confirm_screenshot for none', async ($, on) => {
+  const { seen } = many(on, 0, {}, ['bad.png', 'gone.png'])
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'upload TCK-143 shots' })
+  expect(sizes(seen)).toEqual(['presign 2'])
 })
 
 test('/tick-it upload refuses a plain http url from a remote host, putting nothing', async ($, on) => {
