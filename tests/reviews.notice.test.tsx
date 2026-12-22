@@ -268,3 +268,23 @@ test('where Tick-it refuses that move, the notice does not say done and asks for
   expect(texts(seen)[0]).toContain('TCK-147 review, before round 1: not reviewed, and not Done.')
   expect(texts(seen)[0]).toContain('What you need to do: review and merge pull request #7.')
 })
+
+test('a clean round whose move to Done Tick-it refuses says why and what to do', async ($, on) => {
+  const seen = await reviewing($, on, { ...COSTED, doneMoveRefusal: 'TCK-143 has an unmet blocker.' })
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  expect(texts(seen)).toHaveLength(1)
+  expect(texts(seen)[0]).toContain('review round 1: clean.')
+  expect(texts(seen)[0]).toContain('What you need to do: see why Tick-it did not take it to Done (TCK-143 has an unmet blocker.), then run /tick-it steward TCK-143.')
+})
+
+test('a stop with no checkout found says to check the repository out', async ($, on) => {
+  const diff: { lines: number; origin?: string } = { lines: 10 }
+  const seen = await reviewing($, on, COSTED, diff)
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: still wrong'))
+  // The shell has moved to another repository by the time the fix turn ends.
+  diff.origin = 'https://github.com/acme/other'
+  await $.turn.complete(finishTurn(undefined, 'Fixed it.'))
+  expect(texts(seen)).toHaveLength(2)
+  expect(texts(seen)[1]).toContain('review round 1: stopped.')
+  expect(texts(seen)[1]).toContain('What you need to do: check out the ticket’s repository in this session; the review starts when a turn ends with it found.')
+})

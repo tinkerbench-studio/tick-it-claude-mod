@@ -141,6 +141,8 @@ export type Net = {
   reportUnreachable?: number
   /** A plugin's $.session.append is refused, as a plugin above or a policy does. */
   refuseNotices?: boolean
+  /** A move to Done is refused with this text while it is set. */
+  doneMoveRefusal?: string
   /** A done report_session is refused with this text while it is set (Tick-it's refusal of a pull request that is behind its base). */
   doneRefusal?: string
   /** Fields merged into each report_session answer in turn (waitingOn, next, resume): one entry per call, the last one kept for every call after. */
@@ -275,6 +277,7 @@ export const engine = (
         const ticket = seen.server.find(t => t.key === a.key)
         if (ticket === undefined) return refuse(`No ticket ${String(a.key)} in acme/web-app.`)
         if (a.status === 'In progress' && (ticket as { refuseHold?: string }).refuseHold !== undefined) return refuse((ticket as { refuseHold: string }).refuseHold)
+        if (a.status === 'Done' && net.doneMoveRefusal !== undefined) return refuse(net.doneMoveRefusal)
         if (a.status === 'Done' && diff.pr !== undefined) return refuse(`${String(a.key)}'s pull request #${diff.pr} is still open: it moves to Done when it merges.`)
         if (a.status === 'Done' && (typeof a.reason !== 'string' || a.reason.trim() === '')) return refuse(`${String(a.key)} has no merged pull request: give a reason to move it to Done.`)
         if (a.status !== undefined) ticket.status = String(a.status)
