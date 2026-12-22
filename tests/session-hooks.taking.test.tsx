@@ -1,7 +1,9 @@
 import { expect, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
 
 import { brief } from '../hooks/register'
-import { MERGE_ONLY, RUN, COMPOSE, SKILLS, engine, finishTurn, start, STARTED, typed, reports, UI_FILES, DESIGN_CONFIG, DESIGN_CHECKLIST } from './helpers'
+import { BAND, MERGE_ONLY, RUN, COMPOSE, SKILLS, engine, finishTurn, start, STARTED, typed, reports, UI_FILES, DESIGN_CONFIG, DESIGN_CHECKLIST } from './helpers'
+import type { Workspace } from './helpers'
 
 test('Claude taking a ticket itself is /tick-it take: the brief, then progress to its session, then the review agents', async ($, on) => {
   const seen = engine(on, { lines: 12 }, true, { '.tick-it/skills/principal/SKILL.md': SKILLS['.tick-it/skills/principal/SKILL.md'] ?? '' })
@@ -133,4 +135,75 @@ test('a merge-only message takes the ticket without moving its status or assigne
   await $.prompt.submit(typed(MERGE_ONLY))
   expect(seen.server.find(t => t.key === 'TCK-151')).toMatchObject({ status: 'In review', assignee: null })
   expect(seen.ticketCalls.filter(c => c.tool === 'update_ticket')).toEqual([])
+})
+
+/** A shell in /work, which is in no repository, above the checkouts given (TCK-160). */
+const above = (on: On, checkouts: string[] = ['web-app', 'other']) => {
+  const shell: Workspace = {
+    cwd: '/work',
+    root: '/work',
+    checkouts: Object.fromEntries(
+      checkouts.map(name => [
+        `/work/${name}`,
+        { origin: `git@github.com:acme/${name}.git\n`, head: 'aa11'.repeat(10), changed: ['app/cards.ts'], skills: { '.tick-it/skills/principal/SKILL.md': SKILLS['.tick-it/skills/principal/SKILL.md'] ?? '' } },
+      ]),
+    ),
+  }
+  return { seen: engine(on, { lines: 12, changed: ['app/cards.ts'], workspace: shell, alsoServes: 'acme/other' }), shell }
+}
+
+const TAKE = { tool: 'mcp__plugin_tick-it_tickit__update_ticket', tool_use_id: 'tu-1', repository: 'acme/web-app', key: 'TCK-147', status: 'In progress', assignee: 'me' } as never
+
+test('from a folder above the checkouts, Claude’s take gives the brief and the band, and In review starts round 1 in the checkout', async ($, on) => {
+  const { seen } = above(on)
+  await start($)
+  const taken = (await $.tool.call(TAKE)) as { context?: string[] }
+  expect(taken.context?.[0]).toBe('tick-it: TCK-147 is yours.')
+  expect(taken.context?.[1]).toContain('Timeouts fall back to unvalidated')
+  const band = await $.ui.mount({ plugin: 'tick-it', surface: 'desktop', ...BAND })
+  expect(await band.find({ key: 'ticket' })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: /12 lines/ })).toBeDefined()
+  await band.unmount()
+  await $.tool.call({ tool: 'mcp__plugin_tick-it_tickit__update_ticket', tool_use_id: 'tu-2', repository: 'acme/web-app', key: 'TCK-147', status: 'In review' } as never)
+  await $.turn.complete(finishTurn(undefined, 'Built it.'))
+  expect(seen.spawned.map(a => a.description)).toEqual(['tick-it review: principal on TCK-147, round 1'])
+  expect(seen.spawned.map(a => a.cwd)).toEqual(['/work/web-app'])
+})
+
+// Two repositories can share a key prefix, and a finished stewarding of the same key would hide the repository the new take names.
+test('after stewarding a ticket, the same key of another checkout below is taken in its own repository', async ($, on) => {
+  const { seen } = above(on)
+  await start($)
+  await $.tool.call({ ...(TAKE as object), repository: 'acme/other' } as never)
+  await $.tool.call({ tool: 'mcp__plugin_tick-it_tickit__update_ticket', tool_use_id: 'tu-2', repository: 'acme/other', key: 'TCK-147', status: 'In review' } as never)
+  await $.turn.complete(finishTurn(undefined, 'Built it.'))
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  const reopened = seen.server.find(t => t.key === 'TCK-147')!
+  expect(reopened.status).toBe('Done')
+  reopened.status = 'Ready'
+  const before = seen.ticketCalls.length
+  const again = (await $.tool.call(TAKE)) as { context?: string[] }
+  expect(again.context?.[0]).toBe('tick-it: TCK-147 is yours.')
+  expect(seen.ticketCalls.slice(before).filter(c => c.tool === 'get_ticket').map(c => c.args.repository)).not.toContain('acme/other')
+})
+
+test('with no checkout of the repository below the folder, Claude’s take is let through and nothing is taken', async ($, on) => {
+  const { seen } = above(on, ['other'])
+  await start($)
+  const calls = seen.ticketCalls.length
+  const ran = (await $.tool.call(TAKE)) as { result?: unknown; context?: string[] }
+  expect(ran.result).toBe('ok')
+  expect(ran.context).toBeUndefined()
+  expect(seen.ticketCalls.length).toBe(calls)
+  expect((await $.prompt.compose(COMPOSE)).sections.some(s => s.id === 'tick-it:brief')).toBe(false)
+})
+
+test('from inside another repository’s checkout, Claude’s take of one beside it is left alone', async ($, on) => {
+  const { seen, shell } = above(on)
+  shell.cwd = '/work/other'
+  await start($)
+  const calls = seen.ticketCalls.length
+  await $.tool.call(TAKE)
+  expect(seen.ticketCalls.length).toBe(calls)
+  expect((await $.prompt.compose(COMPOSE)).sections.some(s => s.id === 'tick-it:brief')).toBe(false)
 })
