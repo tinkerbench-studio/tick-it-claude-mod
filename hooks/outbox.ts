@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { DroppedRun, OutboxRun, TickitRound } from '../types'
 import { OUTBOX_KEY, DROPPED_KEY, KEEP_DROPPED, BATCH_SIZE, RECORD_TOOL, AGENTS_TOOL } from './state'
-import { sendTickit, textOf, repositoryHere, madeHere } from './tickit'
+import { sendTickit, textOf, repositoryHere, madeHere, checkoutDir } from './tickit'
 import { sendWaitingLinks, sendWaitingStops, heardSessionStopped } from './work'
 import { findSkills, saveReviews } from './reviews'
 import { log } from './log'
@@ -74,7 +74,8 @@ export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' :
  */
 export async function reportAgents($: EngineInterface): Promise<void> {
   const repository = await repositoryHere($)
-  if (repository === undefined) return
+  // With no checkout of it the skills are unknown, not none: an empty list would replace the stored one (TCK-148).
+  if (repository === undefined || (await checkoutDir($)) === null) return
   const agents = (await findSkills($)).map(({ skill }) => ({
     skill: skill.name.slice(0, 100),
     description: skill.description.slice(0, 2000),

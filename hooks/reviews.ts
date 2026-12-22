@@ -3,9 +3,9 @@ import type { EngineInterface } from 'claude-code'
 import type { OutboxRun, PullRequestView, ReviewRun, ReviewUsage, Steward, Ticket, TicketSize, TickitRound } from '../types'
 import { SIZES, REVIEWS_KEY, SKILLS_DIR, OLD_SKILLS_DIR, BASES_DIR, KEEP_REVIEWS, MAX_FINDING_TEXT, PRICES, WARN_AT, STOP_CODES } from './state'
 import type { StopCode } from './state'
-import { callTickit, fetchInstructions, fetchModConfig, hasModLimits, madeHere, repositoryHere, reviewBudgetOf, roundLimit, actualSizeOf } from './tickit'
+import { callTickit, fetchInstructions, fetchModConfig, hasModLimits, madeHere, repositoryHere, reviewBudgetOf, roundLimit, actualSizeOf, checkoutDir, noCheckoutText, runThere } from './tickit'
 import { setStatus, showStatus, refreshPullRequest, failingChecksText, servedConfig, RECHECK_LINES } from './board'
-import { report, submitPrompt, changedContent, mergeBaseOfDefault, defaultBase, moveOnFromQuestion } from './work'
+import { report, submitPrompt, changedContent, mergeBaseOfDefault, defaultBase, releaseOtherHold, holdStewarded, moveOnFromQuestion } from './work'
 import type { StopReport } from './work'
 import { queue, flush, plural } from './outbox'
 import { AREA_SKILL_DIR, AREA_NAMES, areaSkill, changesFor, parseChanges, touchedAreas, touchedLine, unknownChanges } from './security-areas'
@@ -388,8 +388,9 @@ export const readVerdicts = (answer: string, earlier: Earlier[]): NonNullable<Re
 export const openVerdictLines = (verdicts: NonNullable<ReviewRun['verdicts']>): string[] => verdicts.filter(v => v.verdict === 'open').map(v => `BLOCKING: ${v.file === undefined ? '' : `${v.file} `}${v.text} (still open: ${v.reason})`)
 
 export async function findSkills($: EngineInterface): Promise<{ folder: string; skill: ReviewSkill }[]> {
-  // At the top of the repository, wherever in it the session was started.
-  const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'])
+  // At the top of the ticket's repository, wherever the shell is. With no checkout of it there is nothing to read.
+  if ((await checkoutDir($)) === null) return []
+  const top = await runThere($, ['git', 'rev-parse', '--show-toplevel'])
   const root = top.exitCode === 0 && top.stdout.trim() !== '' ? `${top.stdout.trim()}/` : ''
   let dir = `${root}${SKILLS_DIR}`
   if (!(await $.fs.exists(dir))) {
@@ -718,11 +719,11 @@ export const globMatches = (glob: string, path: string): boolean => {
 export async function changedSinceBase($: EngineInterface): Promise<string[] | null> {
   const sha = await mergeBaseOfDefault($)
   if (sha === null) return null
-  const diff = await $.process.run(['git', 'diff', '--name-only', '--no-renames', '-z', sha]).catch(() => undefined)
+  const diff = await runThere($, ['git', 'diff', '--name-only', '--no-renames', '-z', sha]).catch(() => undefined)
   if (diff === undefined || diff.exitCode !== 0 || diff.isStdoutTruncated) return null
   // --full-name gives root-relative paths, as git diff does, and the :/ pathspec lists the whole repository, not only the session folder, so a folder below the root matches the same globs.
   // The working tree against the merge base, as the reviewers and the status line see the change: uncommitted edits and untracked files count too.
-  const others = await $.process.run(['git', 'ls-files', '--others', '--exclude-standard', '--full-name', '-z', '--', ':/']).catch(() => undefined)
+  const others = await runThere($, ['git', 'ls-files', '--others', '--exclude-standard', '--full-name', '-z', '--', ':/']).catch(() => undefined)
   // An untracked listing that failed or was cut short is a listing that cannot be had in full.
   if (others === undefined || others.exitCode !== 0 || others.isStdoutTruncated) return null
   return [...diff.stdout.split('\0'), ...others.stdout.split('\0')].filter(f => f !== '')
@@ -733,9 +734,9 @@ export type RoundTrigger = 'done-command' | 'steward-command' | 'moved-by-claude
 
 /** The files changed since a commit (the working tree against it, untracked files included), or null when they cannot be listed. */
 export async function changedSince($: EngineInterface, sha: string): Promise<string[] | null> {
-  const diff = await $.process.run(['git', 'diff', '--name-only', '--no-renames', '-z', sha]).catch(() => undefined)
+  const diff = await runThere($, ['git', 'diff', '--name-only', '--no-renames', '-z', sha]).catch(() => undefined)
   if (diff === undefined || diff.exitCode !== 0 || diff.isStdoutTruncated) return null
-  const others = await $.process.run(['git', 'ls-files', '--others', '--exclude-standard', '--full-name', '-z', '--', ':/']).catch(() => undefined)
+  const others = await runThere($, ['git', 'ls-files', '--others', '--exclude-standard', '--full-name', '-z', '--', ':/']).catch(() => undefined)
   if (others === undefined || others.exitCode !== 0 || others.isStdoutTruncated) return null
   return [...diff.stdout.split('\0'), ...others.stdout.split('\0')].filter(f => f !== '')
 }
@@ -745,7 +746,7 @@ const SAFE_BRANCH = /^(?!-)(?!.*\.\.)(?!.*\/\/)[A-Za-z0-9._/-]{1,200}$/
 
 /** Runs git and answers its stdout when it exits 0, else undefined. */
 async function git($: EngineInterface, argv: string[]): Promise<string | undefined> {
-  const out = await $.process.run(['git', ...argv]).catch(() => undefined)
+  const out = await runThere($, ['git', ...argv]).catch(() => undefined)
   return out === undefined || out.exitCode !== 0 ? undefined : out.stdout
 }
 
@@ -762,7 +763,7 @@ export async function checkOutHead($: EngineInterface, pr: PullRequestView): Pro
   // Unpushed commits on HEAD, or on a local branch the checkout would reset, are someone's work: they stay, and the round stops as before.
   const unpushed = await git($, ['rev-list', 'HEAD', '--not', '--remotes'])
   if (unpushed === undefined || unpushed.trim() !== '') return false
-  const local = await $.process.run(['git', 'rev-list', `refs/heads/${pr.branch}`, '--not', '--remotes']).catch(() => undefined)
+  const local = await runThere($, ['git', 'rev-list', `refs/heads/${pr.branch}`, '--not', '--remotes']).catch(() => undefined)
   if (local === undefined || (local.exitCode === 0 && local.stdout.trim() !== '')) return false
   if ((await git($, ['checkout', '-B', pr.branch, 'FETCH_HEAD'])) === undefined) return false
   return (await git($, ['rev-parse', 'HEAD']))?.trim() === pr.headSha
@@ -795,10 +796,12 @@ export async function checkoutProblem($: EngineInterface, reviewed?: string): Pr
  * A round that follows a fix, or one whose clean reading cannot stand, waits for the fix to be committed and pushed (TCK-152): the steward stays `fixing`, so the
  * next turn's end starts round `s.round + 1`, and Claude is asked once. Still so for the same reason at the next one, the mod stops and a person is asked.
  */
-async function awaitCommit($: EngineInterface, s: Steward, problem: string): Promise<string> {
+async function awaitCommit($: EngineInterface, s: Steward, problem: string, midTurn = false): Promise<string> {
   const note = `Round ${s.round + 1} waits for the fix to be committed and pushed: ${problem}.`
-  const waiting: Steward = { ...s, phase: 'fixing', fixing: false, note }
-  if ((await read($, steward))?.note === note) {
+  // An ask made while another turn runs may only be queued behind it: that turn's end is not an answer to it, so it asks again rather than stop.
+  const waiting: Steward = { ...s, phase: 'fixing', fixing: false, note, askedMidTurn: midTurn ? true : undefined }
+  const stored = await read($, steward)
+  if (stored?.note === note && stored.askedMidTurn !== true) {
     const why = `Round ${s.round + 1} did not start: ${problem}, still so after Claude was asked to commit and push. r tries again.`
     await stopByMod($, waiting, STOP_CODES.other, why)
     $.ui.toast(`tick-it: ${why} Over to you.`)
@@ -831,7 +834,7 @@ async function headGate($: EngineInterface, ticket: string): Promise<RoundGate> 
   // A ticket with no open pull request is reviewed as before.
   if (pr !== null && pr.state === 'open') {
     if (pr.headSha === undefined) return { note: 'The pull request head could not be checked: Tick-it gave no head commit.', changed }
-    const here = (await $.process.run(['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim()
+    const here = (await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim()
     if (here === undefined || here === '') return { note: 'The pull request head could not be checked: git did not say which commit is checked out.', changed }
     if (here !== pr.headSha) {
       // A session started on another commit (a recovery session starts on the default branch) checks out the head itself, when that loses no work, and reviews it.
@@ -862,6 +865,22 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     await fetchInstructions($).catch(() => undefined)
     // Its own rounds and budget, from get_mod_config, when taking the ticket here did not already read them.
     if (!(await hasModLimits($, t.id))) await fetchModConfig($, t.id).catch(() => undefined)
+  }
+  // Stewarding another ticket than the one the held repository belongs to, with none in hand, releases it: a finished ticket's hold never comes back.
+  await releaseOtherHold($, t.id)
+  await holdStewarded($, t.id)
+  // No checkout of the ticket's repository (the shell moved, TCK-148): nothing of another folder is reviewed, and no empty list of skills reads as "no review needed".
+  if ((await checkoutDir($)) === null) {
+    const why = `No review started for ${t.id}: ${await noCheckoutText($)} ${t.id} stays In review; the review starts when a turn ends with the checkout found. If you cannot get one, call set_needs_human with kind no-clean-round and say the checkout is missing.`
+    await decided($, 'warn', 'round-not-started', { ticket: t.id, round: fromRound, why: 'no-checkout' })
+    const prior = await read($, steward)
+    // The review of a fix stays one while it waits: what decides which reviewers run, or none, is kept for the restart.
+    const resume = trigger === 'after-fix' || trigger === 'after-stop' ? trigger : undefined
+    const kept = resume === undefined ? {} : { resume, ...(ticking === true ? { ticking } : {}), ...(prior?.ticket === t.id && prior.pullRequestOnly === true ? { pullRequestOnly: true } : {}), ...(resume === 'after-stop' ? { afterStop: true } : {}) }
+    await setSteward($, { ticket: t.id, round: fromRound - 1, phase: 'stopped', stoppedBy: 'mod', noCheckout: true, ...kept, maxRounds: Math.max(fromRound, prior?.maxRounds ?? fromRound), note: why.slice(0, 450) })
+    // A command cannot submit a prompt: command.ts hands Claude the text with its answer instead.
+    if (trigger !== 'done-command' && trigger !== 'steward-command') await submitPrompt($, `tick-it: ${why}`, { kind: 'no-checkout', allowStopped: true, bounded: true })
+    return why
   }
   const before = (await read($, steward))?.phase
   const all = await findSkills($)
@@ -933,7 +952,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   const fromCommand = trigger === 'done-command' || trigger === 'steward-command'
   // Reviewers read the working tree against HEAD: files added since a review at this head (untracked; uncommitted tracked changes already stopped the round at its gate) have not been reviewed, so the head alone does not say it was.
   const cleanTree = async () => {
-    const status = await $.process.run(['git', 'status', '--porcelain'])
+    const status = await runThere($, ['git', 'status', '--porcelain'])
     return status.exitCode === 0 && status.stdout.trim() === ''
   }
   const settlesClean = async () => {
@@ -1028,7 +1047,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     if (why !== undefined) return `${none} Tick-it did not take ${t.id} to Done: ${why}.`
     return `${none} ${t.id} is Done without review.${all.length === 0 ? ' /tick-it:review-agents sets some up.' : ''}`
   }
-  const head = (await $.process.run(['git', 'rev-parse', 'HEAD'])).stdout.trim() || undefined
+  const head = (await runThere($, ['git', 'rev-parse', 'HEAD'])).stdout.trim() || undefined
   const base = (await defaultBase($).catch(() => null))?.ref
   // Every applicable skill already reviewed this head with nothing blocking: no reviewer starts, and the round settles from the pull request and the acceptance ticks alone.
   // A command cannot submit a prompt, and a settle that finds a check unticked or the pull request failing submits one: from a command the round settles here only when it ends clean, and is reviewed as before otherwise.
@@ -1042,6 +1061,8 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   }
   await decided($, 'debug', 'round-starting', { ticket: t.id, round, why: trigger })
   await setSteward($, { ticket: t.id, round, phase: 'reviewing', maxRounds: Math.max(limit, round), ...(ticking === true ? { ticking } : {}), ...(trigger === 'after-stop' ? { afterStop: true } : {}), ...(gate.note === undefined ? {} : { note: gate.note }) })
+  // Where the reviewers run: the ticket's checkout, when the shell is elsewhere.
+  const checkout = await checkoutDir($)
   const started: ReviewRun[] = []
   const refused: string[] = []
   // A reviewer that applies but could not be started is part of the round: a failed run, with the refusal as its reason.
@@ -1064,7 +1085,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     const prompt = reviewPrompt({ ...t, size }, skill, round, earlier, head, change, base, context, checked)
     const spawn = async (model: string | undefined) => {
       try {
-        return await $.agent.spawn({ prompt, description, subagentType: 'general-purpose', ...(model === undefined ? {} : { model }) })
+        return await $.agent.spawn({ prompt, description, subagentType: 'general-purpose', ...(model === undefined ? {} : { model }), ...(typeof checkout === 'string' ? { cwd: checkout } : {}) })
       } catch (error) {
         return { deny: error instanceof Error ? error.message : String(error) }
       }
@@ -1154,12 +1175,12 @@ export async function reviewAgain($: EngineInterface, byTickit = false): Promise
 /** The stewarding pane's s: no more rounds; the ticket stays In review. */
 export async function stopStewarding($: EngineInterface): Promise<string> {
   const s = await read($, steward)
-  if (s === null || s.phase === 'done' || s.phase === 'stopped') return 'Nothing is being stewarded.'
+  if (s === null || s.phase === 'done' || (s.phase === 'stopped' && s.noCheckout !== true)) return 'Nothing is being stewarded.'
   const note = `Stopped after round ${s.round}; ${s.ticket} stays In review.`
   // Stopped in the middle of a fix turn: that turn is still running, so r has no turn to start.
   // A person's action follows no decision of the mod's.
   await update($, lastDecision, () => null)
-  await setSteward($, { ...withoutStopMarks(s), phase: 'stopped', note, fixing: s.phase === 'fixing' }, { code: STOP_CODES.personStopped, round: s.round, need: { kind: 'session-stopped', note } })
+  await setSteward($, { ...withoutStopMarks(s), noCheckout: undefined, phase: 'stopped', note, fixing: s.phase === 'fixing' }, { code: STOP_CODES.personStopped, round: s.round, need: { kind: 'session-stopped', note } })
 
   return `tick-it: ${note}`
 }
@@ -1224,7 +1245,7 @@ export const pullRequestFindings = (pr: PullRequestView | null, here: string | u
 
 /** The commit checked out here; undefined when git does not say. */
 async function checkedOut($: EngineInterface): Promise<string | undefined> {
-  const here = (await $.process.run(['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim()
+  const here = (await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim()
   return here === undefined || here === '' ? undefined : here
 }
 
@@ -1400,7 +1421,8 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
   if (problem !== undefined) {
     if (!(await stillReviewing())) return
     await decided($, 'warn', 'round-settled', { ticket: t.id, round: s.round, outcome: 'not-clean-checkout' })
-    await awaitCommit($, s, problem)
+    // Settled by a reviewer's end or the timer, a main turn may be running.
+    await awaitCommit($, s, problem, await read($, turnRunning))
     return
   }
   // A reviewer whose newest run of the round failed or gave no verdict (it was already run again once; one that could not be started is blocking by its own reason below) reviewed nothing: the round is not clean, whatever the others found, and a person is asked.
@@ -1473,7 +1495,7 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
     const open = why === undefined ? null : /pull request #(\d+) is still open/.exec(why)
     const waitsForMerge = open !== null
     // A clean round is the cue for people to review: take the pull request out of draft. Best effort, a no-op if it is not one.
-    if (open !== null && (await stillReviewing())) await $.process.run(['gh', 'pr', 'ready', open[1] ?? '']).catch(() => undefined)
+    if (open !== null && (await stillReviewing())) await runThere($, ['gh', 'pr', 'ready', open[1] ?? '']).catch(() => undefined)
     const rounds = `${s.round} round${s.round === 1 ? '' : 's'}`
     // A clean round leaves nothing to fix, only the pull request for a person to review and merge: say so, replacing any earlier need.
     if (waitsForMerge) {
@@ -1554,7 +1576,10 @@ async function rerunReviewers($: EngineInterface, s: Steward, runs: ReviewRun[],
     // Nor is one that ended over a checkout that is not the head: another would read the same one (TCK-152).
     if (last?.prompt === undefined || last.retry === true || last.voided !== undefined) continue
     const description = last.description ?? `tick-it review: ${skill} on ${s.ticket}, round ${s.round}`
-    const spawned = await $.agent.spawn({ prompt: last.prompt, description, subagentType: 'general-purpose', model: last.model }).catch(error => ({ deny: error instanceof Error ? error.message : String(error) }) as { deny?: string; agentId?: string; model?: string })
+    const checkout = await checkoutDir($)
+    // No checkout to run it in: the round is read by the mod's own rules, as when none can start.
+    if (checkout === null) continue
+    const spawned = await $.agent.spawn({ prompt: last.prompt, description, subagentType: 'general-purpose', model: last.model, ...(checkout === undefined ? {} : { cwd: checkout }) }).catch(error => ({ deny: error instanceof Error ? error.message : String(error) }) as { deny?: string; agentId?: string; model?: string })
     const agentId = spawned.deny === undefined ? (spawned.agentId ?? (await $.agent.list()).find(a => a.description === description && a.id !== last.agentId)?.id) : undefined
     if (agentId === undefined) continue
     fresh.push({ ...last, description, agentId, model: spawned.model ?? last.model, startedAt: await $.clock.now(), status: 'running', retry: true, blocking: undefined, optional: undefined, findings: undefined, items: undefined, verdicts: undefined, usage: undefined, costUsd: undefined, durationMs: undefined })

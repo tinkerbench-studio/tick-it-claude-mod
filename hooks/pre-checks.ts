@@ -1,6 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import { COPIES_SCRIPT } from './copies-check'
+import { runThere } from './tickit'
 
 /** What the mod itself ran before the move to review and found clean, per ticket: the command and the head it ran on. A check that failed, could not run or was absent has no entry. */
 type Check = { head: string; command: string }
@@ -14,7 +15,7 @@ export const preReviewLine = (command: string, head: string): string => `Pre-rev
 export const COPIES_COMMAND = `npm run ${COPIES_SCRIPT}`
 
 async function headOf($: EngineInterface): Promise<string | undefined> {
-  return (await $.process.run(['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() || undefined
+  return (await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() || undefined
 }
 
 /** Keeps one check the mod just ran for the ticket, on the current head: `passed` true only when it ran clean (copies:check; the design.requiredPictures command with nothing missing), else the entry is forgotten. Never marks a check the mod did not run. */

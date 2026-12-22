@@ -217,12 +217,18 @@ export type Steward = {
   /** Shown as round x/y; the stop is the round limit of the change's size plus the round past it. */
   maxRounds: number
   note?: string
+  /** The ask to commit and push (TCK-152) was made while a turn was running, so it may still be queued: the next turn's end asks again instead of stopping. */
+  askedMidTurn?: true
   /** Stopped while a fix turn was running: that turn has not ended yet. */
   fixing?: boolean
   /** Claude has been asked, in this round's turn, to tick the acceptance checks it has met: a clean round that still has one unticked asks a person. */
   ticking?: boolean
   /** Stewarding stopped by the mod itself (the round limit or the review budget), not by the stop button: a fix made later is still reviewed once. */
   stoppedBy?: 'mod'
+  /** Stopped because no checkout of the ticket's repository was found: the round starts at the first turn's end that finds one. */
+  noCheckout?: true
+  /** With noCheckout: the waiting round reviews a fix, and starts as that when the checkout is found. */
+  resume?: 'after-fix' | 'after-stop'
   /** This round reviews a fix made after the mod stopped: if it still has blocking findings the mod stops again and starts no further round. */
   afterStop?: boolean
   /** Set when the round started no reviewer because the review of an earlier commit carries over (TCK-52): the pane says so, by that commit's short hash when it is known. It stays while the round settles. */
@@ -253,6 +259,8 @@ export type ResumeState = {
   takenOnDefault: boolean
   steward: Steward | null
   reviewNext: string | null
+  /** The repository with no origin the ticket was taken in. */
+  local?: string
 }
 
 declare module 'claude-code' {
@@ -261,7 +269,11 @@ declare module 'claude-code' {
       tickets: Ticket[]
       /** Why the board could not be read from Tick-it, shown with the cached board; null once it is read. */
       boardError: string | null
+      /** The repository the board's tickets were listed from, which a take from the pane means. */
+      listedIn: string | null
       current: string | null
+      /** The ticket in hand or being stewarded and its repository, which holds wherever the shell goes. */
+      takenIn: { ticket: string; repository: string; local?: string } | null
       /** The ticket the details pane shows; the taken one when null. */
       viewed: string | null
       /** The link to the session last started from the ticket pane. */
