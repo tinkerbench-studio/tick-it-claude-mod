@@ -192,3 +192,14 @@ test('a resumed session keeps that the ticket was taken on the default branch, s
   expect(diffs.length).toBeGreaterThan(0)
   expect(diffs.every(p => p.endsWith(` ${BASE}`))).toBe(true)
 })
+
+test('a steward that was waiting for CI is restored without the wait, and its round runs again when the next turn ends (TCK-157)', async ($, on) => {
+  const steward = { ticket: 'TCK-143', round: 2, phase: 'reviewing', maxRounds: 3, ciWait: { head: 'ab12'.repeat(10), pullRequest: 12, since: 0, held: [] } }
+  const seen = engine(on, { lines: 4, stored: store({ current: null, baseCommit: null, steward }) }, true, PRINCIPAL_ONLY)
+  seen.server.find(t => t.key === 'TCK-143')!.status = 'In review'
+  await start($)
+  await $.turn.complete(finishTurn(undefined, 'Carried on.'))
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  expect(seen.spawned.map(a => a.description)).toEqual(['tick-it review: principal on TCK-143, round 2'])
+  expect(seen.server.find(t => t.key === 'TCK-143')!.status).toBe('Done')
+})
