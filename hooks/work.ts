@@ -280,10 +280,8 @@ export async function countDiff($: EngineInterface): Promise<number | null> {
     if (removed !== undefined && /^\d+$/.test(removed)) total += Number(removed)
   }
   for (const file of untracked) total += lineCount(await readText($, file))
-  // With no merge base off the default branch, commits the branch already held are unseen: nothing since the take is not nothing changed.
-  if (total === 0 && !(await read($, takenOnDefault)) && (await mergeBaseOfDefault($)) === null) return null
-
-  return total
+  // No change here is not a count of the ticket's: a checkout without it (a fresh branch at the default branch) would replace the count measured earlier with 0.
+  return total === 0 ? null : total
 }
 
 /**
