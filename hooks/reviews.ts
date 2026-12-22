@@ -800,7 +800,7 @@ async function awaitCommit($: EngineInterface, s: Steward, problem: string): Pro
   const waiting: Steward = { ...s, phase: 'fixing', fixing: false, note }
   if ((await read($, steward))?.note === note) {
     const why = `Round ${s.round + 1} did not start: ${problem}, still so after Claude was asked to commit and push. r tries again.`
-    await stopByMod($, waiting, 'other', why)
+    await stopByMod($, waiting, STOP_CODES.other, why)
     $.ui.toast(`tick-it: ${why} Over to you.`)
     return why
   }
