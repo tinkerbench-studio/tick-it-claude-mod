@@ -50,6 +50,8 @@ export type Seen = {
   /** Every other file the mod wrote, in order (the plain-text log); `failWrites` makes each write throw. */
   written: { path: string; text: string }[]
   failWrites?: boolean
+  /** Only the writes of reviewers' report files throw. */
+  failReports?: boolean
   /** The Claude Code session id and the origin remote the engine answers, when a test changes them mid-run. */
   claudeSession?: string
   origin?: string
@@ -324,7 +326,7 @@ export const engine = (
     return { value: e.path.includes(AUDIT) ? seen.audit.files.has(e.path) : Object.keys(skills).some(path => path === rel(e.path) || path.startsWith(`${rel(e.path)}/`)) }
   })
   on('fs.write', (_$, e) => {
-    if (seen.failWrites === true) throw new Error('EACCES')
+    if (seen.failWrites === true || (seen.failReports === true && e.path.includes(AUDIT) && e.path.endsWith('.md'))) throw new Error('EACCES')
     if (e.path.includes(AUDIT)) seen.audit.write(e.path, e.text)
     else seen.written.push({ path: e.path, text: e.text })
     return { value: undefined }
@@ -641,8 +643,8 @@ export const auditStore = () => {
   return {
     files,
     write: (path: string, text: string) => void files.set(path, { text, mtimeMs: ++tick }),
-    /** The entries of one session's file, parsed. */
-    entries: (path: string) => (files.get(path)?.text ?? '').split('\n').filter(l => l !== '').map(l => JSON.parse(l) as Record<string, unknown>),
+    /** The entries of one session's file, parsed; a report file holds none. */
+    entries: (path: string) => (path.endsWith('.md') ? '' : (files.get(path)?.text ?? '')).split('\n').filter(l => l !== '').map(l => JSON.parse(l) as Record<string, unknown>),
     paths: () => [...files.keys()].sort(),
     list: (dir: string) => [...files].filter(([p]) => p.startsWith(`${dir}/`)).map(([p, f]) => ({ name: p.slice(dir.length + 1), kind: 'file' as const, size: f.text.length, mtimeMs: f.mtimeMs, isLink: false })),
   }

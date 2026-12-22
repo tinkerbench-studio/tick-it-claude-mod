@@ -88,6 +88,20 @@ test('a session file keeps its newest 2,000 entries: the 2,001st drops the first
   expect(kept.at(-1)).toMatchObject({ seq: KEEP_ENTRIES + 1, event: `e${KEEP_ENTRIES + 1}` })
 })
 
+test('pruning a session file removes its report files, and leaves the kept sessions their own', async (_$, _on) => {
+  const { $, state, audit } = fakeEngine()
+  const dir = `/home/me/${AUDIT_DIR}/acme__web-app`
+  for (let i = 0; i < KEEP_SESSIONS; i++) {
+    state.session = `s${i}`
+    await log($, 'info', 'x')
+  }
+  for (const report of ['s0/TCK-1-r1-principal.md', 's0/TCK-1-r1-principal-2.md', 's1/TCK-1-r1-principal.md']) audit.write(`${dir}/${report}`, 'report')
+  state.session = 's20'
+  await log($, 'info', 'first of the 21st')
+  expect(audit.paths().filter(p => p.endsWith('.md'))).toEqual([`${dir}/s1/TCK-1-r1-principal.md`])
+  expect(audit.paths()).not.toContain(`${dir}/s0.jsonl`)
+})
+
 test('a repository folder keeps the newest 20 session files: the 21st session removes the oldest on its first write', async (_$, _on) => {
   const { $, state, audit } = fakeEngine()
   const dir = `/home/me/${AUDIT_DIR}/acme__web-app`

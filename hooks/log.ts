@@ -26,7 +26,10 @@ export const levelOf = (value: unknown): Level => LEVELS.find(l => l === (typeof
 /** Only ids, states and reasons are logged: a field that is not a short token (a title, comment, path or file's text has spaces or is long) is replaced, never written. */
 const SAFE = /^[A-Za-z0-9_.:#/,-]{1,100}$/
 /** A value shaped like a credential (a GitHub, API or Slack token, an AWS key id, a JWT) is never written, short token or not. */
-const TOKEN = /^(?:gh[pousr]_|github_pat_|sk-|xox[abprs]-|AKIA|eyJ)/
+const SHAPE = 'gh[pousr]_|github_pat_|sk-|xox[abprs]-|AKIA|eyJ'
+const TOKEN = new RegExp(`^(?:${SHAPE})`)
+/** The same shapes anywhere a word starts one (`KEY=ghp_...`), for a saved report: it covers every word `quote` replaces. */
+const TOKEN_IN_WORD = new RegExp(`(?:^|[^A-Za-z0-9])(?:${SHAPE})`)
 export const cleanField = (value: unknown): string | number | boolean =>
   typeof value === 'number' || typeof value === 'boolean' ? value : typeof value === 'string' && SAFE.test(value) && !TOKEN.test(value) ? value : '<omitted>'
 
@@ -54,6 +57,9 @@ export const quote = (text: string): string =>
     .join(' ')
     .slice(-QUOTE_LIMIT)
 
+/** A reviewer's answer as its report file holds it: whole, spacing and lines kept, each word with a credential shape in it replaced. */
+export const redact = (text: string): string => text.replace(/\S+/g, word => (TOKEN_IN_WORD.test(word) ? '<omitted>' : word))
+
 export const parse = (text: string): AuditEntry[] =>
   text.split('\n').flatMap(line => {
     try {
@@ -78,6 +84,37 @@ export async function auditPlace($: EngineInterface): Promise<{ dir: string; fil
   const repository = (await repositoryHere($)) ?? 'no-repository'
   const dir = `${home}/${AUDIT_DIR}/${repository.toLowerCase().replace('/', '__')}`
   return { dir, file: `${dir}/${cleanField(session) === '<omitted>' ? 'session' : session}.jsonl` }
+}
+
+/** Where a session's report files are: the folder beside its audit file, named as the file is without `.jsonl`. */
+const reportsOf = (file: string): string => file.replace(/\.jsonl$/, '')
+
+/**
+ * Saves a reviewer's whole answer (redacted) as `<ticket>-r<round>-<skill>.md` in the session's report folder; a second run of the reviewer in the round gets `-2`, then `-3`.
+ * The audit entry holds the path, relative to the audit folder; the file's full path is answered. Never throws: a report that cannot be written is logged, and answers undefined.
+ */
+export async function saveReport($: EngineInterface, run: { ticket: string; round: number; skill: string }, answer: string): Promise<string | undefined> {
+  const fields = { ticket: run.ticket, round: run.round, skill: run.skill }
+  // In the queue of the audit writes: two reports saved at once would else pick the same name.
+  const turn = writing.then(async () => {
+    const where = await auditPlace($)
+    if (where === undefined) throw new Error('no-home-or-session')
+    const folder = reportsOf(where.file)
+    const name = `${run.ticket}-r${run.round}-${run.skill}`.replace(/[^A-Za-z0-9_.-]/g, '_')
+    let path = `${folder}/${name}.md`
+    for (let n = 2; await $.fs.exists(path); n++) path = `${folder}/${name}-${n}.md`
+    await $.fs.write(path, redact(answer))
+    return { path, within: path.slice(where.dir.length + 1) }
+  })
+  writing = turn.catch(() => undefined)
+  try {
+    const saved = await turn
+    await log($, 'debug', 'report-saved', fields, { quoted: { report: saved.within } })
+    return saved.path
+  } catch (error) {
+    await log($, 'warn', 'report-not-saved', fields, { quoted: { error: error instanceof Error ? error.message : String(error) } })
+    return undefined
+  }
 }
 
 /** Appends one entry to the session's audit file, keeping its newest entries and the repository's newest session files. Answers the entry's seq. */
@@ -112,10 +149,19 @@ async function append($: EngineInterface, at: number, level: Level, event: strin
   return seq
 }
 
-/** A new session's first write: the repository folder keeps its newest session files, so the oldest go. */
+/** A new session's first write: the repository folder keeps its newest session files, so the oldest go, each with its report files. */
 async function prune($: EngineInterface, dir: string): Promise<void> {
   const files = (await $.fs.list(dir).catch(() => [])).filter(f => f.kind === 'file' && f.name.endsWith('.jsonl')).sort((a, b) => a.mtimeMs - b.mtimeMs || a.name.localeCompare(b.name))
-  for (const old of files.slice(0, Math.max(0, files.length - (KEEP_SESSIONS - 1)))) await $.fs.remove(`${dir}/${old.name}`)
+  for (const old of files.slice(0, Math.max(0, files.length - (KEEP_SESSIONS - 1)))) {
+    // Reports go first: one that cannot be removed leaves the audit file, so the next new session tries again.
+    const folder = reportsOf(`${dir}/${old.name}`)
+    const reports = (await $.fs.list(folder).catch(() => [])).filter(f => f.kind === 'file')
+    const gone = await Promise.all(reports.map(f => $.fs.remove(`${folder}/${f.name}`).then(() => true, () => false)))
+    if (gone.includes(false)) continue
+    // The emptied folder too, where the engine removes one.
+    await $.fs.remove(folder).catch(() => undefined)
+    await $.fs.remove(`${dir}/${old.name}`)
+  }
 }
 
 /**
