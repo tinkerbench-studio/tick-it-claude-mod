@@ -22,6 +22,14 @@ const take = async ($: Parameters<typeof start>[0] & { command: { run: (e: never
 const ticketOf = (seen: Seen) => seen.server.find(t => t.key === 'TCK-143') ?? {}
 const net = (timeline: Net['timeline'], extra: Net = {}): Net => ({ timeline, ...extra })
 
+test('session start registers the rerun tool for Claude, with a required skill input', async ($, on) => {
+  timers(on)
+  const seen = engine(on, { lines: 10 }, true, TWO)
+  await start($)
+  expect(seen.tools.map(t => t.name)).toContain('rerun_reviewer')
+  expect(seen.tools.find(t => t.name === 'rerun_reviewer')?.inputSchema).toMatchObject({ properties: { skill: { type: 'string' } }, required: ['skill'] })
+})
+
 test('a held ticket whose latest tests run failed: the rerun tool starts that reviewer alone on the same head and its run is recorded with record_runs as the next round', async ($, on) => {
   timers(on)
   const seen = engine(on, { lines: 10 }, true, TWO, net(round2(agent('principal'), agent('security', { failed: true }))))

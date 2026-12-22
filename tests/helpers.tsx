@@ -54,6 +54,8 @@ export type Seen = {
   claudeSession?: string
   origin?: string
   spawned: { prompt: string; model?: string; agentId: string; description: string; cwd?: string }[]
+  /** The tools the mod registered for Claude. */
+  tools: { name: string; inputSchema?: unknown }[]
   submitted: string[]
   /** The context each submitted prompt entered with, joined, one entry per prompt. */
   contexts: string[]
@@ -169,7 +171,7 @@ export const engine = (
   net: Net = {},
 ): Seen => {
   let lastKey = 'TCK-143'
-  const seen: Seen = { audit: auditStore(), written: [], spawned: [], submitted: [], contexts: [], toasts: [], statuses: [], opened: [], advance: () => undefined, recorded: [], server: SAMPLE(), ticketCalls: [], processes: [] }
+  const seen: Seen = { audit: auditStore(), written: [], spawned: [], tools: [], submitted: [], contexts: [], toasts: [], statuses: [], opened: [], advance: () => undefined, recorded: [], server: SAMPLE(), ticketCalls: [], processes: [] }
   const answer = (value: Record<string, unknown>) => ({
     // As $.mcp.call hands a plugin a reply: the content blocks only, never structuredContent.
     value: { isError: false, content: [{ type: 'text', text: JSON.stringify(value) }] },
@@ -393,7 +395,10 @@ export const engine = (
   })
   on('session.start', () => ({ cwd: '/repo' }))
   on('command.register', (_$, e) => ({ value: { command: e.name } }))
-  on('tool.register', (_$, e) => ({ value: { tool: `mcp__tick-it__${e.name}` } }) as never)
+  on('tool.register', (_$, e) => {
+    seen.tools.push({ name: e.name, inputSchema: (e as { inputSchema?: unknown }).inputSchema })
+    return { value: { tool: `mcp__tick-it__${e.name}` } } as never
+  })
   on('ui.status', (_$, e) => {
     seen.statuses.push(typeof e === 'string' ? e : (e as { text?: string } | undefined)?.text ?? JSON.stringify(e))
     return { value: undefined }
