@@ -1420,6 +1420,22 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
   const problem = reviewed.length === 0 ? (runs.find(r => r.voided !== undefined)?.voided ?? (blocking.length === 0 && !pending ? await checkoutProblem($) : undefined)) : undefined
   if (problem !== undefined) {
     if (!(await stillReviewing())) return
+    // Waiting buys another reviewer round, so the round limit and the review budget come first, or voided rounds would repeat without end. A round with no reviewers buys none.
+    if (!withoutReviewers) {
+      const size = await actualSizeOf($, t)
+      const past = s.round > (await roundLimit($, size, t.id, t.size)) || s.afterStop === true
+      const over = past ? undefined : await budgetStop($, t.id, Math.max(await reviewedRounds($, t.id), 1), size, t.size)
+      // The stop button may have been pressed while Tick-it was read.
+      if (!(await stillReviewing())) return
+      if (past || over !== undefined) {
+        await decided($, 'warn', 'round-settled', { ticket: t.id, round: s.round, outcome: past ? 'stopped-past-limit' : 'stopped-at-budget' })
+        const why = over === undefined ? `no reviewer round is left after round ${s.round}` : `the $${over.budget} review budget ${over.reached ? 'is reached' : 'has no room for another round'}`
+        const note = `Round ${s.round} is not read as clean and ${why}: ${problem}.`
+        await stopByMod($, s, over === undefined ? STOP_CODES.roundsExhausted : STOP_CODES.budget, note, note.slice(0, 200))
+        $.ui.toast(`tick-it: ${t.id} is not read as clean and ${why}. Over to you.`)
+        return
+      }
+    }
     await decided($, 'warn', 'round-settled', { ticket: t.id, round: s.round, outcome: 'not-clean-checkout' })
     // Settled by a reviewer's end or the timer, a main turn may be running.
     await awaitCommit($, s, problem, await read($, turnRunning))

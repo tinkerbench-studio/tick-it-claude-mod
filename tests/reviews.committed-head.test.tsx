@@ -209,3 +209,37 @@ test('an ask made while another turn runs is not counted as ignored when that tu
   await $.turn.complete(finishTurn(undefined, 'Committed and pushed.'))
   expect(seen.spawned).toHaveLength(2)
 })
+
+/** A reviewer answers clean over a dirty tree, then the commit is made and the turn ends. */
+const voidedRound = async ($: $, diff: Diff, round: number) => {
+  diff.dirty = true
+  await $.turn.complete(finishTurn(`agent-${round}`, 'VERDICT: clean'))
+  diff.dirty = false
+  await $.turn.complete(finishTurn(undefined, 'Committed and pushed.'))
+}
+
+test('voided rounds stop at the further round past the limit, with a need for a person', async ($, on) => {
+  const diff: Diff = { lines: 10, changed: ['hooks/a.ts'] }
+  const { seen } = await reviewing($, on, diff, { pullRequests: pr(), reviewRounds: { XS: 2, S: 2, M: 2, L: 2 } })
+  for (const round of [1, 2]) await voidedRound($, diff, round)
+  expect(seen.spawned).toHaveLength(3)
+  expect(needs(seen)).toEqual([])
+  await voidedRound($, diff, 3)
+  expect(seen.spawned).toHaveLength(3)
+  expect(seen.submitted).toHaveLength(2)
+  expect(needs(seen)).toHaveLength(1)
+  expect(String(needs(seen)[0]?.args.note)).toContain('no reviewer round is left after round 3')
+  expect(done(seen)).toBe(false)
+})
+
+test('a voided round with no room in the review budget stops instead of waiting for another one', async ($, on) => {
+  const diff: Diff = { lines: 10, changed: ['hooks/a.ts'] }
+  const modConfig = { sizeBudgets: { XS: 11, S: 22, M: 33, L: 44 }, defaultReviewRounds: { XS: 2, S: 3, M: 5, L: 6 }, maxReviewRounds: 10, briefLines: { memories: 'm', memoryTools: 't', deferredTools: 'd', done: 'x', branch: 'b', addToTicket: ['a'] }, reviewBudget: 3 }
+  const { seen } = await reviewing($, on, diff, { pullRequests: pr(), modConfig, reviewSpend: { costUsd: 3, budget: 3, remaining: 0 } })
+  await voidedRound($, diff, 1)
+  expect(seen.spawned).toHaveLength(1)
+  expect(seen.submitted).toEqual([])
+  expect(needs(seen)).toHaveLength(1)
+  expect(String(needs(seen)[0]?.args.note)).toContain('review budget is reached')
+  expect(done(seen)).toBe(false)
+})
