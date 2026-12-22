@@ -83,7 +83,7 @@ export type ReviewRun = {
   /** The Claude Code session the run was spawned in: a running run of another session has no agent left to answer. */
   claudeSession?: string
   durationMs?: number
-  /** Set on a reviewer skipped because no changed file matches its paths, or (from round 2) because it was clean and no changed file since matches them, so its verdict carries forward: the reason, sent as `notApplicable`. */
+  /** Set on a reviewer skipped because no changed file matches its paths, or (from round 2) because it was clean and no file changed since its last run matches them, so its verdict carries forward: the reason, sent as `notApplicable`. */
   notApplicable?: string
   /** Set on a failed run that answered clean, fixed or gone while the checkout was not the pull request's head or had uncommitted changes: why. Kept locally, never sent to Tick-it. */
   voided?: string
@@ -223,6 +223,10 @@ export type Steward = {
   fixing?: boolean
   /** Claude has been asked, in this round's turn, to tick the acceptance checks it has met: a clean round that still has one unticked asks a person. */
   ticking?: boolean
+  /** Stewarding stopped with the pane's `s`: the rerun tool starts nothing until `r`. */
+  byPerson?: true
+  /** One reviewer was run again (the rerun tool): `others` are the other review skills that apply, each of which must have reviewed the head clean before a round reads clean, It stays on the ticket's steward until a round starts or carries forward every applicable reviewer, or finds each already clean on its head. */
+  rerun?: { skill: string; others: string[]; head?: string }
   /** Stewarding stopped by the mod itself (the round limit or the review budget), not by the stop button: a fix made later is still reviewed once. */
   stoppedBy?: 'mod'
   /** Stopped because no checkout of the ticket's repository was found: the round starts at the first turn's end that finds one. */
