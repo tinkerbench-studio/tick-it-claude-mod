@@ -913,6 +913,17 @@ export async function releaseOtherHold($: EngineInterface, ticket: string): Prom
   }
 }
 
+/** A round that starts with no ticket in hand or held (/tick-it steward of a ticket not taken) holds the repository it starts in, so its later rounds stay there. */
+export async function holdStewarded($: EngineInterface, ticket: string) {
+  if ((await read($, current)) === null && (await read($, takenIn))?.ticket !== ticket) await holdRepository($, ticket)
+}
+
+/** Lets go of the ticket in hand's repository as it is given back or finished. A stewarding of another ticket still under way was using it, so it keeps it. */
+export async function releaseHold($: EngineInterface) {
+  const s = await read($, steward)
+  await update($, takenIn, held => (held !== null && s !== null && s.phase !== 'done' && s.ticket !== held.ticket ? { ...held, ticket: s.ticket } : null))
+}
+
 /**
  * /tick-it drop with no ticket in hand: lets go of the repository a stopped stewarding still holds, with that stewarding.
  * Undefined when nothing is held; a review running or waiting to start keeps its repository.
@@ -996,7 +1007,7 @@ export async function finish($: EngineInterface, status: TicketStatus): Promise<
   await update($, current, () => null)
   await update($, baseCommit, () => null)
   // A ticket given back is no longer in hand: the shell's folder names the repository again.
-  if (status === 'Ready') await update($, takenIn, () => null)
+  if (status === 'Ready') await releaseHold($)
   await saveResume($)
   await showStatus($)
   if ((await read($, startedSession))?.ticket === t.id) {

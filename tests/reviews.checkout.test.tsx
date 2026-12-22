@@ -414,3 +414,35 @@ test('a row of the board cached before a restart is taken from the repository it
   expect(calls.map(c => c.tool)).toContain('get_ticket')
   expect(calls.map(c => c.args.repository).filter(r => r !== 'acme/web-app')).toEqual([])
 })
+
+/** A session with no ticket taken, the board read in web-app and TCK-151 stewarded there. */
+const stewarded = async ($: Engine$, w: ReturnType<typeof world>) => {
+  w.shell.cwd = WEB
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'board' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'steward TCK-151' })
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: app/cards.ts:1 wrong\nVERDICT: changes'))
+}
+
+for (const [where, cwd] of [['another repository’s checkout', OTHER], ['a folder above the checkouts', '/work']] as const) {
+  test(`a ticket stewarded without being taken keeps its repository when the shell moves to ${where}`, async ($, on) => {
+    const w = world(on)
+    await stewarded($, w)
+    w.shell.cwd = cwd
+    await $.turn.complete(finishTurn(undefined, 'Fixed it.'))
+    expect(descriptions(w.seen)).toEqual([...ROUND_ONE, 'tick-it review: principal on TCK-151, round 2'])
+    expect(w.seen.spawned.map(a => a.cwd)).toEqual([undefined, WEB])
+  })
+}
+
+test('giving back the ticket in hand leaves another ticket’s stewarding its repository', async ($, on) => {
+  const w = world(on)
+  await taken($, w, WEB)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'board' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'steward TCK-147' })
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: app/cards.ts:1 wrong\nVERDICT: changes'))
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'drop' })
+  w.shell.cwd = OTHER
+  await $.turn.complete(finishTurn(undefined, 'Fixed it.'))
+  expect(w.seen.spawned.map(a => a.cwd)).toEqual([undefined, WEB])
+})

@@ -5,7 +5,7 @@ import { SIZES, REVIEWS_KEY, SKILLS_DIR, OLD_SKILLS_DIR, BASES_DIR, KEEP_REVIEWS
 import type { StopCode } from './state'
 import { callTickit, fetchInstructions, fetchModConfig, hasModLimits, madeHere, repositoryHere, reviewBudgetOf, roundLimit, actualSizeOf, checkoutDir, noCheckoutText, runThere } from './tickit'
 import { setStatus, showStatus, refreshPullRequest, failingChecksText, servedConfig, RECHECK_LINES } from './board'
-import { report, submitPrompt, changedContent, mergeBaseOfDefault, defaultBase, releaseOtherHold, moveOnFromQuestion } from './work'
+import { report, submitPrompt, changedContent, mergeBaseOfDefault, defaultBase, releaseOtherHold, holdStewarded, moveOnFromQuestion } from './work'
 import type { StopReport } from './work'
 import { queue, flush, plural } from './outbox'
 import { AREA_SKILL_DIR, AREA_NAMES, areaSkill, changesFor, parseChanges, touchedAreas, touchedLine, unknownChanges } from './security-areas'
@@ -808,6 +808,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   }
   // Stewarding another ticket than the one the held repository belongs to, with none in hand, releases it: a finished ticket's hold never comes back.
   await releaseOtherHold($, t.id)
+  await holdStewarded($, t.id)
   // No checkout of the ticket's repository (the shell moved, TCK-148): nothing of another folder is reviewed, and no empty list of skills reads as "no review needed".
   if ((await checkoutDir($)) === null) {
     const why = `No review started for ${t.id}: ${await noCheckoutText($)} ${t.id} stays In review; the review starts when a turn ends with the checkout found. If you cannot get one, call set_needs_human with kind no-clean-round and say the checkout is missing.`

@@ -268,7 +268,7 @@ declare module 'claude-code' {
       /** The repository the board's tickets were listed from, which a take from the pane means. */
       listedIn: string | null
       current: string | null
-      /** The ticket in hand and the repository it was taken in, which holds wherever the shell goes. */
+      /** The ticket in hand or being stewarded and its repository, which holds wherever the shell goes. */
       takenIn: { ticket: string; repository: string; local?: string } | null
       /** The ticket the details pane shows; the taken one when null. */
       viewed: string | null
