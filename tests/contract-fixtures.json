@@ -7,7 +7,7 @@
     { "kind": "untracked", "patterns": ["^[ \\t]*Tick-it session (s_[a-z0-9]{8,40}): (?:break down|analyse suggestions of|check) ([A-Z]{3}-[1-9]\\d*)(?: after deploy)? in ([A-Za-z0-9-]+\\/[A-Za-z0-9._-]+)\\.$"] }
   ],
   "calls": [
-    { "tool": "get_mod_config", "args": { "repository": "acme/web-app", "key": "TCK-143", "modVersion": "0.50.52" } },
+    { "tool": "get_mod_config", "args": { "repository": "acme/web-app", "key": "TCK-143", "modVersion": "0.50.53-pre.3" } },
     { "tool": "get_repository_settings", "args": { "repository": "acme/web-app" } },
     { "tool": "list_tickets", "args": { "repository": "acme/web-app", "slim": true } },
     { "tool": "list_tickets", "args": { "repository": "acme/web-app", "slim": true, "cursor": "50" } },
