@@ -182,6 +182,10 @@ export type PullRequestView = {
   failedChecks?: { name: string; lines: string[] }[]
   /** How many more checks failed than failedChecks holds; absent when none. */
   failedMore?: number
+  /** The ticket it was read for: the band shows it for no other (TCK-159). */
+  ticket?: string
+  /** When it was last read, by the engine's clock: the band says so, as nothing reads it between turns. */
+  readAt?: number
 }
 
 export type StewardPhase = 'reviewing' | 'fixing' | 'done' | 'stopped'
@@ -245,6 +249,10 @@ export type Steward = {
   pullRequestOnly?: boolean
   /** Whose move it is, as Tick-it last said at the check-in before the session went idle (`session`, `reviewers`, `queue`, `person` or `nothing`); the pane shows it. */
   waitingOn?: string
+  /** Done as far as the session goes, with an acceptance check not ticked (or not readable): a person ticks it (TCK-159). */
+  unticked?: true
+  /** Done with no reviewer applying, so the band does not call it reviewed (TCK-159). */
+  unreviewed?: true
   /** Tick-it said (sessionStopped) that its session is stopped: the pane shows it until a report says otherwise. */
   tickitStopped?: string
   /** The round holds `held` reviewers back until CI finishes on `head` (TCK-157), since `since`; the round settles only once they have started. */

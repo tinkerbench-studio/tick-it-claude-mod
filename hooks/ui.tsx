@@ -3,8 +3,11 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import { PANE, TICKET_PANE, groupsOf, COLOR } from './state'
 import { linkTickets, boardStops, heldUntil, nextToTake, pickMilestone, nextMilestone, milestoneLine, milestoneOf, findCurrent, readTicket, itemCounts, waitedFor, pullRequestLine, startSession, fixCi, rerunFailed, openPullRequest } from './board'
+import { progressOf } from './progress'
+import type { Progress } from './progress'
 import { take } from './work'
 import { backstopLine } from './backstops'
+import { madeHere, repositoryHere } from './tickit'
 import { hereRuns, reviewAgain, stopStewarding, summarise, reviewLine, findingRows, keptSpendPart, keptAfterMergeLine } from './reviews'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
@@ -23,6 +26,10 @@ const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
 const showOptional = atom({ plugin: 'tick-it', key: 'showOptional' } as const, false)
 /** The ticket the details pane shows, by key; the taken ticket when it is null or no longer on the board. */
 const sessionLink = atom({ plugin: 'tick-it', key: 'sessionLink' } as const, null as { ticket: string; href: string } | null)
+const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null)
+const takenIn = atom({ plugin: 'tick-it', key: 'takenIn' } as const, null as { ticket: string; repository: string; local?: string } | null)
+const reviewNext = atom({ plugin: 'tick-it', key: 'reviewNext' } as const, null)
+const reviews = atom({ plugin: 'tick-it', key: 'reviews' } as const, [])
 const approvalsTaken = atom({ plugin: 'tick-it', key: 'approvalsTaken' } as const, [] as string[])
 const viewed = atom({ plugin: 'tick-it', key: 'viewed' } as const, null as string | null)
 
@@ -35,47 +42,57 @@ const viewTicket = async ($: EngineInterface, id: string) => {
 
 const STATUS_COLOR: Partial<Record<TicketStatus, string>> = { 'In progress': COLOR.accent, 'In review': COLOR.warn, 'Ready to merge': COLOR.ok }
 
+/** Where the session's ticket stands, from what the mod holds: no call to Tick-it or GitHub. */
+async function progressNow($: EngineInterface, turnRuns: boolean): Promise<Progress | undefined> {
+  const taken = await findCurrent($)
+  const s = await read($, steward)
+  const next = await read($, reviewNext)
+  if (taken === undefined && s === null && next === null) return undefined
+  const about = taken?.id ?? next ?? s?.ticket
+  const known = (await read($, tickets)).find(t => t.id === about)
+  const open = known?.approvals?.find(a => a.state === 'open')
+  const waited = open === undefined ? '' : waitedFor(open.askedAt, await $.clock.now())
+  const spend = s === null ? undefined : await keptSpendPart($, s.ticket)
+  // Claude waiting for an agent it started is still at work, not waiting for the person.
+  const isWorking = turnRuns || (taken !== undefined && (await $.agent.list().catch(() => [])).some(a => a.status === 'running'))
+  // The stewarded ticket's runs from its own repository, wherever the shell is now: another's may hold the same key.
+  const held = await read($, takenIn)
+  const of = s === null ? undefined : held?.ticket === s.ticket ? held.repository : await repositoryHere($)
+  const pr = await read($, pullRequest)
+  return progressOf({
+    taken,
+    stewarded: known,
+    steward: s,
+    reviewNext: next,
+    started: await read($, startedSession),
+    runs: s === null ? [] : (await read($, reviews)).filter(r => r.ticket === s.ticket && madeHere(r, of)),
+    pullRequest: pr !== null && pr.ticket === about ? pr : null,
+    lines: await read($, diffLines),
+    ...(spend === undefined ? {} : { spend: spend.text }),
+    isWorking,
+    ...(waited === '' ? {} : { approvalAsked: waited }),
+  })
+}
+
 export const registerUi: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
-    const t = await findCurrent($)
-    if (t === undefined) {
-      const s = await read($, steward)
-      if (s === null || s.phase === 'done') return next(e)
-      const { Box, Text } = $.ui.resolve(e)
-      const runs = (await hereRuns($)).filter(r => r.ticket === s.ticket)
-      const round = runs.filter(r => r.round === s.round)
-      const answered = round.filter(r => r.status !== 'running').length
-      const spend = await keptSpendPart($, s.ticket)
-      return (
-        <Box flexDirection="row" gap={1} flexWrap="wrap">
-          <Text color={COLOR.accent}>◇</Text>
-          <Text bold>{s.ticket}</Text>
-          <Text color={COLOR.dim}>
-            {`stewarding · round ${s.round}/${s.maxRounds}`}
-            {spend !== undefined && <Text color={COLOR[spend.tone]}>{` · ${spend.text}`}</Text>}
-            {` · ${s.phase}`}
-          </Text>
-          <Text>{`${answered}/${round.length} reviewers`}</Text>
-          {/* With the spend on the line, the summary drops its own trailing cost so the line never shows two figures. */}
-          <Text color={COLOR.dim}>{spend === undefined ? summarise(runs) : summarise(runs).replace(/ · [^·]*$/, '')}</Text>
-          {s.phase === 'fixing' && <Text color={COLOR.dim}>{`round ${s.round + 1} starts when this turn ends`}</Text>}
-        </Box>
-      )
-    }
+    const p = await progressNow($, e.props.isWorking)
+    if (p === undefined) return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
-    const lines = await read($, diffLines)
-
     return (
-      <Box flexDirection="row" gap={1} flexWrap="wrap">
-        <Text color={COLOR.accent}>◆</Text>
-        <Button key="ticket" plain onPress={() => void viewTicket($, t.id)}>
-          <Text bold>{t.id}</Text>
-        </Button>
-        <Text wrap="truncate-end">{t.title}</Text>
-        <Text color={COLOR.dim}>{lines === null ? `· ${t.status} ·` : `· ${t.status} · diff`}</Text>
-        <Text color={COLOR.dim}>{lines === null ? `est. ${t.size}` : `${lines} lines · est. ${t.size}`}</Text>
-        <Button key="board" label="Board" onPress={() => void $.ui.open({ id: PANE, title: 'Tick-it' })} />
+      <Box flexDirection="row" gap={1}>
+        <Box flexDirection="row" gap={1} flexWrap="wrap" flexGrow={1} flexShrink={1}>
+          <Text color={COLOR[p.tone]}>{p.mark}</Text>
+          <Button key="ticket" plain onPress={() => void viewTicket($, p.ticket)}>
+            <Text bold>{p.ticket}</Text>
+          </Button>
+          <Text bold color={COLOR[p.tone]}>{p.step}</Text>
+          <Text color={COLOR.dim}>{p.detail}</Text>
+        </Box>
+        {p.button === 'board' && <Button key="board" label="Board" onPress={() => void $.ui.open({ id: PANE, title: 'Tick-it' })} />}
+        {p.button === 'ticket' && <Button key="open-ticket" label="Open ticket" onPress={() => void viewTicket($, p.ticket)} />}
+        {p.button === 'review' && <Button key="review-again" label="Review again" onPress={async () => void $.ui.toast(await reviewAgain($))} />}
       </Box>
     )
   })

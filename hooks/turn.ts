@@ -20,6 +20,7 @@ const baseCommit = atom({ plugin: 'tick-it', key: 'baseCommit' } as const, null)
 const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null)
 const pullRequestError = atom({ plugin: 'tick-it', key: 'pullRequestError' } as const, null)
 const pullRequest = atom({ plugin: 'tick-it', key: 'pullRequest' } as const, null)
+const takenIn = atom({ plugin: 'tick-it', key: 'takenIn' } as const, null as { ticket: string; repository: string; local?: string } | null)
 const reviews = atom({ plugin: 'tick-it', key: 'reviews' } as const, [])
 const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
 /** The last UI-evidence refusal told to Claude at a turn end: the same one is not sent again, so a session that cannot fix it is not woken every turn. */
@@ -85,6 +86,11 @@ export const registerTurn: Register = on => {
       const taken = await findCurrent($)
       if (taken !== undefined) {
         await refreshPullRequest($, taken.id).catch(error => update($, pullRequestError, () => (error instanceof Error ? error.message : String(error)).slice(0, 200)))
+      } else if (s?.phase === 'done') {
+        // Reviewed, and its pull request is not known to have merged: read at the turn's end, so the band says when it is queued or merged (TCK-159). Its repository is the one it was taken in, wherever the shell is now.
+        const held = await read($, takenIn)
+        const known = await read($, pullRequest)
+        if (known?.ticket !== s.ticket || known.state !== 'merged') await refreshPullRequest($, s.ticket, held?.ticket === s.ticket ? held.repository : undefined).catch(() => undefined)
       }
       // A main-loop turn spent on a ticket: building it, or fixing a review round's findings.
       const building = await findCurrent($)

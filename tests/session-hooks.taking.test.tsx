@@ -160,7 +160,8 @@ test('from a folder above the checkouts, Claude’s take gives the brief and the
   const taken = (await $.tool.call(TAKE)) as { context?: string[] }
   expect(taken.context?.[0]).toBe('tick-it: TCK-147 is yours.')
   expect(taken.context?.[1]).toContain('Timeouts fall back to unvalidated')
-  const band = await $.ui.mount({ plugin: 'tick-it', surface: 'desktop', ...BAND })
+  // The changed lines are in the line the band says while a turn runs (TCK-159).
+  const band = await $.ui.mount({ plugin: 'tick-it', surface: 'desktop', ...BAND, props: { ...BAND.props, isWorking: true } })
   expect(await band.find({ key: 'ticket' })).toBeDefined()
   expect(await band.find({ type: 'Text', text: /12 lines/ })).toBeDefined()
   await band.unmount()
