@@ -7,6 +7,7 @@ import { progressOf } from './progress'
 import type { Progress } from './progress'
 import { take } from './work'
 import { backstopLine } from './backstops'
+import { madeHere, repositoryHere } from './tickit'
 import { hereRuns, reviewAgain, stopStewarding, summarise, reviewLine, findingRows, keptSpendPart, keptAfterMergeLine } from './reviews'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
@@ -26,6 +27,7 @@ const showOptional = atom({ plugin: 'tick-it', key: 'showOptional' } as const, f
 /** The ticket the details pane shows, by key; the taken ticket when it is null or no longer on the board. */
 const sessionLink = atom({ plugin: 'tick-it', key: 'sessionLink' } as const, null as { ticket: string; href: string } | null)
 const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null)
+const takenIn = atom({ plugin: 'tick-it', key: 'takenIn' } as const, null as { ticket: string; repository: string; local?: string } | null)
 const reviewNext = atom({ plugin: 'tick-it', key: 'reviewNext' } as const, null)
 const reviews = atom({ plugin: 'tick-it', key: 'reviews' } as const, [])
 const approvalsTaken = atom({ plugin: 'tick-it', key: 'approvalsTaken' } as const, [] as string[])
@@ -53,14 +55,18 @@ async function progressNow($: EngineInterface, turnRuns: boolean): Promise<Progr
   const spend = s === null ? undefined : await keptSpendPart($, s.ticket)
   // Claude waiting for an agent it started is still at work, not waiting for the person.
   const isWorking = turnRuns || (taken !== undefined && (await $.agent.list().catch(() => [])).some(a => a.status === 'running'))
+  // The stewarded ticket's runs from its own repository, wherever the shell is now: another's may hold the same key.
+  const held = await read($, takenIn)
+  const of = s === null ? undefined : held?.ticket === s.ticket ? held.repository : await repositoryHere($)
+  const pr = await read($, pullRequest)
   return progressOf({
     taken,
     stewarded: known,
     steward: s,
     reviewNext: next,
     started: await read($, startedSession),
-    runs: s === null ? [] : (await read($, reviews)).filter(r => r.ticket === s.ticket),
-    pullRequest: await read($, pullRequest),
+    runs: s === null ? [] : (await read($, reviews)).filter(r => r.ticket === s.ticket && madeHere(r, of)),
+    pullRequest: pr !== null && pr.ticket === about ? pr : null,
     lines: await read($, diffLines),
     ...(spend === undefined ? {} : { spend: spend.text }),
     isWorking,

@@ -368,7 +368,7 @@ export async function refreshPullRequest($: EngineInterface, id: string, of?: st
     view.queueOn = settings?.ok === true && typeof settings.value.mergeQueue === 'boolean' ? settings.value.mergeQueue : null
   }
   const readAt = await $.clock.now()
-  await update($, pullRequest, () => (view === null ? null : { ...view, readAt }))
+  await update($, pullRequest, () => (view === null ? null : { ...view, ticket: id, readAt }))
   await update($, pullRequestError, () => null)
   // CI turning failing is said once, with the pane opened; it speaks again only after CI has left failing.
   if (view === null || view.ci !== 'failure') {

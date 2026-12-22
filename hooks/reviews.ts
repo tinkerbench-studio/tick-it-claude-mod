@@ -824,7 +824,7 @@ async function decided($: EngineInterface, level: 'debug' | 'warn', event: strin
 
 /** The steward as a person's action leaves it: what marks a stop the mod made, or the review of a fix after it, belongs to that stop only. */
 export const withoutStopMarks = (s: Steward): Steward => {
-  const { stoppedBy: _by, byPerson: _person, afterStop: _after, tickitStopped: _said, waitingOn: _waiting, unticked: _unticked, ciWait: _ci, unfixed: _unfixed, ...rest } = s
+  const { stoppedBy: _by, byPerson: _person, afterStop: _after, tickitStopped: _said, waitingOn: _waiting, unticked: _unticked, unreviewed: _unreviewed, ciWait: _ci, unfixed: _unfixed, ...rest } = s
   return rest
 }
 
@@ -1237,7 +1237,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
       await stopHeld($, { ticket: t.id, round, phase: 'reviewing', maxRounds: limit }, hold)
       return `${none} Not clean: Tick-it holds ${t.id} back: ${hold}`
     }
-    await setSteward($, { ticket: t.id, round, phase: 'done', maxRounds: limit, note: none })
+    await setSteward($, { ticket: t.id, round, phase: 'done', maxRounds: limit, note: none, unreviewed: true })
     const why = await setStatus($, t.id, 'Done', sized.length === 0 ? 'Done without review: no review skill applies to this ticket.' : 'Done without review: no changed file matches the paths of any review skill that applies to this ticket.')
     if (why !== undefined) return `${none} Tick-it did not take ${t.id} to Done: ${why}.`
     return `${none} ${t.id} is Done without review.${all.length === 0 ? ' /tick-it:review-agents sets some up.' : ''}`

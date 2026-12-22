@@ -89,7 +89,8 @@ export const registerTurn: Register = on => {
       } else if (s?.phase === 'done') {
         // Reviewed, and its pull request is not known to have merged: read at the turn's end, so the band says when it is queued or merged (TCK-159). Its repository is the one it was taken in, wherever the shell is now.
         const held = await read($, takenIn)
-        if ((await read($, pullRequest))?.state !== 'merged') await refreshPullRequest($, s.ticket, held?.ticket === s.ticket ? held.repository : undefined).catch(() => undefined)
+        const known = await read($, pullRequest)
+        if (known?.ticket !== s.ticket || known.state !== 'merged') await refreshPullRequest($, s.ticket, held?.ticket === s.ticket ? held.repository : undefined).catch(() => undefined)
       }
       // A main-loop turn spent on a ticket: building it, or fixing a review round's findings.
       const building = await findCurrent($)

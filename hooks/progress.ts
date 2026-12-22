@@ -34,7 +34,7 @@ const join = (...parts: (string | undefined)[]) => parts.filter(p => p !== undef
 const MAX_NOTE = 160
 /** A note or summary as one short line, without its full stop. */
 const short = (note: string) => {
-  const flat = note.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim().replace(/\.$/, '')
+  const flat = note.replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]+/g, ' ').trim().replace(/\.$/, '')
   return flat.length > MAX_NOTE ? `${flat.slice(0, MAX_NOTE - 1).trimEnd()}…` : flat
 }
 
@@ -52,8 +52,10 @@ const latestRuns = (runs: ReviewRun[], round: number): ReviewRun[] => [...new Ma
 /** What the person is asked for: the answer to an approval request or to a question, or undefined. */
 function askedOf({ started, isWorking, approvalAsked }: ProgressFacts, ticket: string): string | undefined {
   if (started?.ticket !== ticket) return undefined
-  if (started.status === 'waiting') return approvalAsked === undefined ? 'an approval is open' : `approval asked ${approvalAsked} ago`
-  return typeof started.asked === 'object' && !isWorking ? 'Claude asked you a question' : undefined
+  // A question Tick-it would not take `done` beside goes as `waiting` too (report in hooks/work.ts), so the question is looked for first.
+  if (typeof started.asked === 'object' && (started.status === 'waiting' || !isWorking)) return 'Claude asked you a question'
+  if (started.status !== 'waiting') return undefined
+  return approvalAsked === undefined ? 'an approval is open' : `approval asked ${approvalAsked} ago`
 }
 
 function building(facts: ProgressFacts, t: Ticket): Progress {
@@ -61,7 +63,7 @@ function building(facts: ProgressFacts, t: Ticket): Progress {
   if (!isWorking && started?.ticket === t.id && started.status === 'stopped') return { ticket: t.id, mark: '▲', tone: 'over', step: 'Stopped', detail: short(started.summary ?? 'the session was stopped'), button: 'ticket' }
   const step = t.status === 'In progress' ? 'Building' : 'Working'
   if (!isWorking) return { ticket: t.id, mark: '◆', tone: 'warn', step: 'Your turn', detail: `${step.toLowerCase()} is paused until you send a message`, button: 'board' }
-  return { ticket: t.id, mark: '◆', tone: 'accent', step, detail: join(t.title, lines === null ? undefined : plural(lines, 'line'), `est. ${t.size}`), button: 'board' }
+  return { ticket: t.id, mark: '◆', tone: 'accent', step, detail: join(short(t.title), lines === null ? undefined : plural(lines, 'line'), `est. ${t.size}`), button: 'board' }
 }
 
 function reviewing({ runs, spend }: ProgressFacts, s: Steward): Progress {
@@ -94,16 +96,17 @@ function stopped(s: Steward): Progress {
 
 const CI_WORDS = { success: 'CI passing', pending: 'CI running', failure: 'CI failing' } as const
 
-function settled({ runs, pullRequest: pr, stewarded }: ProgressFacts, s: Steward): Progress {
+function settled({ pullRequest: pr, stewarded }: ProgressFacts, s: Steward): Progress {
   const base = { ticket: s.ticket, mark: '✓', tone: 'ok', button: 'ticket' } as const
   const number = pr === null ? undefined : `PR #${pr.number}`
   const read = asOf(pr?.readAt)
   if (pr?.state === 'merged') return { ...base, step: 'Merged', detail: join(number, read) }
-  if (s.unticked === true) return { ...base, mark: '▲', tone: 'warn', step: 'Waiting on you', detail: short(s.note ?? 'an acceptance check is not ticked') }
   if (pr?.queued === true) return { ...base, step: 'In the merge queue', detail: join(number, read) }
+  if (s.unticked === true) return { ...base, mark: '▲', tone: 'warn', step: 'Waiting on you', detail: short(s.note ?? 'an acceptance check is not ticked') }
   if (pr?.state === 'closed') return { ...base, mark: '▲', tone: 'warn', step: 'Pull request closed', detail: join(number, 'not merged', read) }
-  const reviewed = runs.length > 0
-  const clean = reviewed ? `clean after ${plural(s.round, 'round')}` : 'no reviewer applied'
+  // Not by this session's runs: a review carried over, or recorded by another session, settles clean with none here.
+  const reviewed = s.unreviewed !== true
+  const clean = !reviewed ? 'no reviewer applied' : s.round === 0 ? 'clean' : `clean after ${plural(s.round, 'round')}`
   if (pr === null || pr.state !== 'open') return { ...base, step: stewarded?.status === 'Done' ? 'Done' : reviewed ? 'Reviewed' : 'Not reviewed', detail: clean }
   if (pr.ci === 'failure' || pr.conflicting) return { ...base, mark: '▲', tone: 'warn', step: pr.conflicting ? 'Cannot merge yet' : 'CI is failing', detail: join(clean, number, pr.conflicting ? 'conflicts with its base' : undefined, read) }
   if (s.waitingOn === 'person') return { ...base, mark: '▲', tone: 'warn', step: 'Waiting on you', detail: join(clean, `${number} needs your review`) }

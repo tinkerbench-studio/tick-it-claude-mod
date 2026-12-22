@@ -157,7 +157,10 @@ test('after a clean review: what still holds the pull request back', () => {
   expect(done({ pullRequest: pr() }, { waitingOn: 'person' })).toBe('Waiting on you | clean after 2 rounds · PR #7 needs your review | ticket')
   expect(done({ pullRequest: pr() }, { unticked: true, note: 'Clean after 2 rounds, but 1 acceptance check is not ticked.' })).toBe('Waiting on you | Clean after 2 rounds, but 1 acceptance check is not ticked | ticket')
   expect(done({ stewarded: ticket('Done') })).toBe('Done | clean after 2 rounds | ticket')
-  expect(done({ runs: [] })).toBe('Not reviewed | no reviewer applied | ticket')
+  expect(done({}, { unreviewed: true })).toBe('Not reviewed | no reviewer applied | ticket')
+  // A review carried over, or recorded by another session, has no run here and is still a review.
+  expect(done({ runs: [] })).toBe('Reviewed | clean after 2 rounds | ticket')
+  expect(done({ runs: [], pullRequest: pr() }, { round: 0 })).toBe('Reviewed, waiting to merge | clean · PR #7 · CI passing | ticket')
 })
 
 test('waiting on you says how long ago the approval was asked, and goes once Claude is at work on the answer', () => {
@@ -171,4 +174,50 @@ test('the time a pull request was read names UTC on a machine set to it', () => 
   const at = new Date(2026, 11, 22, 14, 2)
   expect(asOf(at.getTime())).toBe(`as of 14:02${at.getTimezoneOffset() === 0 ? ' UTC' : ''}`)
   expect(asOf(undefined)).toBeUndefined()
+})
+
+test('waiting on you: a clean round that leaves an acceptance check unticked', async ($, on) => {
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL_ONLY, { pullRequests: [PR12()] })
+  Object.assign(seen.server.find(t => t.key === 'TCK-143') ?? {}, { acceptanceItems: [{ id: 'c1', text: 'It saves', checked: false }] })
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  await $.turn.complete(main('It saves is not met.'))
+  await $.turn.complete(finishTurn('agent-2', 'VERDICT: clean'))
+  await shows($, seen, 'Waiting on you', 'Clean after 2 rounds, but 1 acceptance check is not ticked', 'open-ticket')
+})
+
+test('a question Tick-it would not take done beside is still a question, not an approval', () => {
+  expect(line({ taken: ticket('In progress'), started: session({ status: 'waiting', asked: { head: '', lines: 0 } }) })).toBe('Waiting on you | Claude asked you a question | ticket')
+})
+
+test('another ticket’s pull request is not shown for the one reviewed', async ($, on) => {
+  const net: Net = { pullRequests: [PR12()] }
+  const seen = await toReview($, on, PRINCIPAL_ONLY, net)
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  net.pullRequests = [PR12({ number: 99, state: 'merged' })]
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-151' })
+  await $.turn.complete(main('Looked at the other one.'))
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'drop' })
+  const band = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...BAND })
+  expect(await band.find({ type: 'Text', text: /PR #99|Merged/ })).toBeUndefined()
+  await band.unmount()
+  net.pullRequests = [PR12()]
+  await $.turn.complete(main('Back.'))
+  await shows($, seen, 'Reviewed, waiting to merge', /PR #12/, 'open-ticket')
+})
+
+test('a kept review run from another repository under the same key is not counted', async ($, on) => {
+  const other = run('elsewhere', { ticket: 'TCK-143', round: 1, repository: 'acme/other', blocking: 4 })
+  const seen = engine(on, { lines: 10, stored: { reviews: [other] } }, true, PRINCIPAL_ONLY, { pullRequests: [PR12()] })
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  await shows($, seen, 'Review round 1 of 2', /^0 of 1 reviewer done/, 'board')
+})
+
+test('queued says so though a check was left unticked, and a title is drawn without characters that reorder the line', () => {
+  expect(done({ pullRequest: pr({ queued: true }) }, { unticked: true })).toBe('In the merge queue | PR #7 | ticket')
+  expect(line({ taken: { ...ticket('In progress'), title: 'A\u202eB\u2028C' }, isWorking: true })).toBe('Building | A B C · est. S | board')
 })
