@@ -832,7 +832,7 @@ async function decided($: EngineInterface, level: 'debug' | 'warn', event: strin
 
 /** The steward as a person's action leaves it: what marks a stop the mod made, or the review of a fix after it, belongs to that stop only. */
 export const withoutStopMarks = (s: Steward): Steward => {
-  const { stoppedBy: _by, byPerson: _person, afterStop: _after, tickitStopped: _said, waitingOn: _waiting, unticked: _unticked, unreviewed: _unreviewed, ciWait: _ci, unfixed: _unfixed, ...rest } = s
+  const { stoppedBy: _by, byPerson: _person, afterStop: _after, tickitStopped: _said, waitingOn: _waiting, unticked: _unticked, unreviewed: _unreviewed, noVerdict: _noVerdict, ciWait: _ci, unfixed: _unfixed, ...rest } = s
   return rest
 }
 
@@ -1685,15 +1685,15 @@ export async function recordedReviews($: EngineInterface, ticket: string): Promi
 /** The ticket's latest recorded round (TCK-75): Tick-it refuses a duplicate round number, so a round is numbered after the highest one recorded, whichever session recorded it. */
 export const lastRecordedRound = (rounds: RecordedRound[]): number => rounds.reduce((most, r) => Math.max(most, r.round), 0)
 
-/** The id of another session of this ticket that is reviewing it now (list_sessions: a live build session whose status is reviewing), or undefined when none is or the sessions cannot be read (the round then starts as before). */
-export async function otherReviewingSession($: EngineInterface, ticket: string): Promise<string | undefined> {
+/** The id of another session of this ticket that is reviewing it now (list_sessions: a live build session whose status is reviewing), or with `anyStatus` of another live build session whatever it does, or undefined when none is or the sessions cannot be read. */
+export async function otherReviewingSession($: EngineInterface, ticket: string, anyStatus = false): Promise<string | undefined> {
   const repository = await repositoryHere($)
   if (repository === undefined) return undefined
   const got = await callTickit($, 'list_sessions', { repository, key: ticket, kind: 'build' }).catch(() => undefined)
   const sessions = got?.ok === true ? got.value.sessions : undefined
   if (!Array.isArray(sessions)) return undefined
   const mine = (await read($, startedSession))?.id
-  return (sessions as { id?: unknown; status?: unknown; live?: unknown }[]).find(s => typeof s.id === 'string' && s.id !== mine && s.status === 'reviewing' && s.live === true)?.id as string | undefined
+  return (sessions as { id?: unknown; status?: unknown; live?: unknown }[]).find(s => typeof s.id === 'string' && s.id !== mine && (anyStatus || s.status === 'reviewing') && s.live === true)?.id as string | undefined
 }
 
 /** Whether the skill's newest recorded run (the last in the timeline, which is oldest first) saw this head commit with no blocking finding but those `accepted` counts for its round; a run recorded as not applicable counts when it names this head too, and a failed one never does (its 0 blocking is no verdict). */
@@ -1730,7 +1730,7 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
   const given = !unsent && held !== null && held.ticket === s.ticket && held.round === s.round ? held : undefined
   // A verdict is used once: a later settle of the same round (a failed send, a carried-over round) reads the runs itself instead of a stale answer.
   if (held !== null) await update($, tickitRound, () => null)
-  // running is not followed here: nothing in this session is still to answer (the returns above), and a run that was time-boxed or lost is never sent, so nothing would settle the round again (TCK-173). incomplete: the reviewers it names run again, and nothing stops.
+  // running is not followed here: nothing in this session is still to answer (the returns above), and a time-boxed or lost run is not sent (a time-boxed one only if its verdict comes late, TCK-175), so nothing else may settle the round (TCK-173). incomplete: the reviewers it names run again, and nothing stops.
   if (given?.verdict === 'incomplete' && (await rerunReviewers($, s, runs, given))) return
   // A reviewer that could not be started reviewed nothing: the round is not clean while its failed run stands.
   const own = runs.flatMap(r => [...(r.reason === undefined ? [] : [`[${r.skill}] BLOCKING: reviewer could not be started: ${r.reason}`]), ...(r.status === 'failed' && r.reason === undefined ? [] : r.findings ?? []).map(line => `[${r.skill}] ${line}`)])
@@ -1797,7 +1797,7 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
     const note = `${unreviewed.join(', ')} failed or gave no VERDICT${again ? ', twice' : ''} in round ${s.round}: not a clean review, so the round is not read as clean.`
     const cause = ` Cause: ${how}${failed.some(r => r.timeBox === true) ? ', time-box' : ''}.`
     const needNote = tail === undefined ? `${note}${cause}` : `${note}${cause} Last lines: ${tail.slice(-Math.max(20, 200 - note.length - cause.length - 13))}`
-    await stopByMod($, s, STOP_CODES.reviewerNoVerdict, note, needNote, unreviewed, {}, how)
+    await stopByMod($, s, STOP_CODES.reviewerNoVerdict, note, needNote, unreviewed, { noVerdict: unreviewed }, how)
     $.ui.toast(`tick-it: ${unreviewed.join(', ')} gave no review of ${t.id} in round ${s.round}, so it is not read as clean. Over to you.`)
     return
   }
