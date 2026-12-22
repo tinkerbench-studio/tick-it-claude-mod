@@ -163,6 +163,7 @@ test('a round that cannot start adds a notice saying why', async ($, on) => {
   expect(texts(seen)).toHaveLength(1)
   expect(texts(seen)[0]).toContain('TCK-143 review, before round 1: stopped. Blocking findings: 0.')
   expect(texts(seen)[0]).toContain('uncommitted changes')
+  expect(texts(seen)[0]).toContain('What you need to do: put right what is said above, then run /tick-it steward TCK-143.')
 })
 
 test('a recommendation to accept a finding stops with the decision to make', async ($, on) => {
@@ -184,6 +185,7 @@ test('a stop for a hold Tick-it names says so', async ($, on) => {
   expect(texts(seen)).toHaveLength(1)
   expect(texts(seen)[0]).toContain('review round 1: stopped. Blocking findings: 0.')
   expect(texts(seen)[0]).toContain('No review has been recorded')
+  expect(texts(seen)[0]).toContain('What you need to do: put right what is said above, then run /tick-it steward TCK-143.')
 })
 
 test('the stop button adds one notice, and pressed again adds none', async ($, on) => {
