@@ -223,6 +223,8 @@ export type Steward = {
   note?: string
   /** A fix, ticking or commit prompt was sent and its own turn has not started (TCK-152): `behind` is the id of the turn that runs ahead of it, whose end starts no round (null while none has), `line` the prompt's first line, by which its own turn is known. */
   queued?: { behind: string | null; line: string }
+  /** A fix, ticking or commit prompt not sent because a question was open (TCK-169): the first turn's end that finds the session no longer waiting on it sends it, and so does `r` with no turn running. */
+  heldAsk?: { text: string; kind: 'fix-round' | 'ticking' }
   /** Stopped while a fix turn was running: that turn has not ended yet. */
   fixing?: boolean
   /** Claude has been asked, in this round's turn, to tick the acceptance checks it has met: a clean round that still has one unticked asks a person. */

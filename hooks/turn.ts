@@ -4,7 +4,7 @@ import type { ReviewRun, ReviewUsage, WorkRun } from '../types'
 import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS, RERUN_TOOL, STOP_CODES } from './state'
 import { findCurrent, refreshPullRequest, statusOnTickit, showStatus } from './board'
 import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish, stopHeartbeat, parkOnQuestion, handOverQuestionAnswer, releaseHold } from './work'
-import { gaveVerdict, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, checkoutProblem, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere } from './reviews'
+import { gaveVerdict, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, checkoutProblem, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere, askForTurn } from './reviews'
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
 import { checkoutDir, runThere } from './tickit'
@@ -271,6 +271,10 @@ export const registerTurn: Register = on => {
       } else if (fixingNow?.phase === 'fixing' && fixingNow.queued?.behind === e.turnId) {
         // The steward's prompt is still queued behind the turn that ended: no round starts before its own turn has run (TCK-152).
         await log($, 'debug', 'round-not-started', { ticket: fixingNow.ticket, round: fixingNow.round + 1, why: 'fix-prompt-queued' })
+      } else if (fixingNow?.phase === 'fixing' && fixingNow.heldAsk !== undefined) {
+        // The question the prompt was held for is no longer waited on (parkOnQuestion returned above while it was): it goes now, and no round starts before its turn (TCK-169).
+        const { heldAsk, ...rest } = fixingNow
+        await askForTurn($, rest, heldAsk.text, heldAsk.kind)
       } else if (fixingNow?.phase === 'fixing' && suggested.length > 0) {
         // Tick-it suggests breaking the ticket down: no further fix round starts. Claude offers the breakdown to the person, and r starts the next round if they decline.
         const note = `Breakdown suggested for ${fixingNow.ticket} after ${fixingNow.round} rounds; it stays In review until you decide (r starts round ${fixingNow.round + 1}).`
