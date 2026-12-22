@@ -157,19 +157,28 @@ test('untracked files that cannot be listed leave changedLines out', async ($, o
   expect(moved(seen)).not.toHaveProperty('changedLines')
 })
 
-test('with no merge base off the default branch, nothing since the take is not sent as 0', async ($, on) => {
-  const seen = engine(on, { lines: 0 })
-  await take($)
-  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
-  expect(moved(seen)).toBeDefined()
-  expect(moved(seen)).not.toHaveProperty('changedLines')
-})
+// No change to count: the checkout may not be the one that holds the ticket's change, such as a fresh session branch at the default branch.
+for (const [where, diff] of [
+  ['a fresh branch at the default branch', { lines: 0, changed: [] }],
+  ['the default branch', { lines: 0, changed: [], branch: 'main' }],
+  ['a branch with no merge base', { lines: 0 }],
+] as const) {
+  test(`${where} with no change leaves changedLines out of the move to In review`, async ($, on) => {
+    const seen = engine(on, { ...diff })
+    await take($)
+    await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+    expect(moved(seen)).toBeDefined()
+    expect(moved(seen)).not.toHaveProperty('changedLines')
+  })
+}
 
-test('with no merge base on the default branch, nothing since the take is 0', async ($, on) => {
-  const seen = engine(on, { lines: 0, branch: 'main' })
-  await take($)
-  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
-  expect(moved(seen)).toMatchObject({ changedLines: 0 })
+test('a fresh branch at the default branch with no change leaves changedLines out of the session’s reports', async ($, on) => {
+  const seen = engine(on, { lines: 0, changed: [] })
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+  await finishReview($ as never)
+  expect(reports(seen).length).toBeGreaterThan(0)
+  for (const sent of reports(seen)) expect(sent).not.toHaveProperty('changedLines')
 })
 
 test('a repository with no commit still counts against the empty tree', async ($, on) => {
