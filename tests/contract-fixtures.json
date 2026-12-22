@@ -7,7 +7,7 @@
     { "kind": "untracked", "patterns": ["^[ \\t]*Tick-it session (s_[a-z0-9]{8,40}): (?:break down|analyse suggestions of|check) ([A-Z]{3}-[1-9]\\d*)(?: after deploy)? in ([A-Za-z0-9-]+\\/[A-Za-z0-9._-]+)\\.$"] }
   ],
   "calls": [
-    { "tool": "get_mod_config", "args": { "repository": "acme/web-app", "key": "TCK-143", "modVersion": "0.50.57" } },
+    { "tool": "get_mod_config", "args": { "repository": "acme/web-app", "key": "TCK-143", "modVersion": "0.50.59" } },
     { "tool": "get_repository_settings", "args": { "repository": "acme/web-app" } },
     { "tool": "list_tickets", "args": { "repository": "acme/web-app", "slim": true } },
     { "tool": "list_tickets", "args": { "repository": "acme/web-app", "slim": true, "cursor": "50" } },
@@ -44,8 +44,11 @@
     { "tool": "report_session", "args": { "repository": "acme/web-app", "session": "s_abc12345", "status": "stopped", "changedLines": 42, "summary": "Claude recommends accepting a finding after round 3; no further round until a person decides.", "stop": { "code": "other", "round": 3, "head": "0123abc4567" }, "needsHuman": { "kind": "decide-finding", "note": "Recommend accepted: the finding is about code the ticket does not change." } } },
     { "tool": "record_runs", "args": { "repository": "acme/web-app", "session": "s_abc12345", "tickitSession": "s_abc12345", "runs": [{ "agentId": "s_abc12345-TCK-143-principal-r1", "ticket": "TCK-143", "kind": "review", "skill": "principal", "round": 1, "headSha": "ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12", "model": "claude-opus-5-5", "durationMs": 95000 }, { "agentId": "s_abc12345-TCK-143-docs-r1", "ticket": "TCK-143", "kind": "review", "skill": "docs", "round": 1, "model": "none", "durationMs": 0, "notApplicable": "No changed file matches its paths (docs/**)." }] } },
     { "tool": "report_review_agents", "args": { "repository": "acme/web-app", "agents": [{ "skill": "principal", "model": "claude-opus-5-5", "sizes": ["S"], "paths": ["docs/**"] }] } },
+    { "tool": "report_review_agents", "args": { "repository": "acme/web-app", "agents": [], "clear": true } },
     { "tool": "add_attachment", "args": { "repository": "acme/web-app", "ticket": "TCK-143", "name": "board.png", "type": "image/png", "content": "iVBORw0KGgo=" } },
-    { "tool": "link_pull_request", "args": { "repository": "acme/web-app", "key": "TCK-143", "branch": "tck-143-persist-checkout-step", "number": 12 } }
+    { "tool": "link_pull_request", "args": { "repository": "acme/web-app", "key": "TCK-143", "branch": "tck-143-persist-checkout-step", "number": 12 } },
+    { "tool": "list_attachments", "args": { "repository": "acme/web-app", "ticket": "TCK-143" } },
+    { "tool": "remove_attachment", "args": { "repository": "acme/web-app", "id": "att1" } }
   ],
   "answers": [
     { "tool": "get_mod_config", "answer": { "sizeBudgets": { "S": 100 }, "defaultReviewRounds": { "S": 3 }, "maxReviewRounds": 6, "reviewRounds": 3, "reviewBudget": 3, "minModVersion": "0.1.0", "notice": null, "briefLines": { "memories": "m", "memoryTools": "t", "deferredTools": "d", "done": "x", "branch": "b", "addToTicket": ["a"] } } },
@@ -62,6 +65,7 @@
     { "tool": "create_ticket", "answer": { "ticket": { "key": "TCK-200", "title": "A new ticket", "size": "S", "status": "Ready" } } },
     { "tool": "update_ticket", "answer": { "ticket": { "key": "TCK-143", "status": "In progress", "acceptance": ["Step stored"], "assignee": "maddiecs84" }, "session": "s_taken12345" } },
     { "tool": "add_attachment", "answer": { "attachment": { "id": "att1", "name": "board.png", "type": "image/png" } } },
+    { "tool": "list_attachments", "answer": { "attachments": [{ "id": "att1", "name": "session-1.jsonl", "size": 512 }] } },
     { "tool": "report_session", "answer": { "session": { "id": "s_abc12345", "status": "working" }, "instructions": [] } },
     { "tool": "record_runs", "answer": { "accepted": ["s_abc12345-TCK-143-principal-r1"], "rejected": [] } }
   ]

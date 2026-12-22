@@ -29,11 +29,10 @@ const fakeTools = (storeUrl, { failConfirm = [] } = {}) => {
   const calls = []
   return {
     calls,
-    presign_screenshot_upload: async args => (calls.push(['presign', args]), { url: `${storeUrl}/${args.name}`, headers: { 'content-type': args.type, 'x-fake': 'yes' } }),
+    presign_screenshot_upload: async args => (calls.push(['presign', args]), { pictures: args.pictures.map(({ name, type }) => ({ name, url: `${storeUrl}/${name}`, headers: { 'content-type': type, 'x-fake': 'yes' } })) }),
     confirm_screenshot: async args => {
       calls.push(['confirm', args])
-      if (failConfirm.includes(args.name)) throw new Error('not uploaded')
-      return { ok: true }
+      return { pictures: args.names.map(name => (failConfirm.includes(name) ? { name, confirmed: false, error: 'not uploaded' } : { name, confirmed: true })) }
     },
   }
 }
@@ -64,18 +63,16 @@ const run = (script, args) => new Promise(resolve => {
   child.on('close', status => resolve({ status, out, err }))
 })
 
-// The skill's own sequence, driven against the fake of the two tools: plan, presign each, put, confirm what was printed.
+// The skill's own sequence, driven against the fake of the two tools: plan, presign the batch, put, confirm what was printed.
 const followSkill = async ({ dir, tools }) => {
   const planned = JSON.parse((await run(UPLOAD, ['plan', dir])).out)
-  const presigned = []
-  for (const { name, type } of planned) {
-    const answer = await tools.presign_screenshot_upload({ repository: 'o/r', ticket: 'TCK-1', name, type })
-    presigned.push({ name, url: answer.url, headers: answer.headers })
-  }
+  const answer = await tools.presign_screenshot_upload({ repository: 'o/r', ticket: 'TCK-1', pictures: planned })
+  const presigned = answer.pictures.filter(p => p.url)
   const file = join(mkdtempSync(join(tmpdir(), 'presigned-')), 'presigned.json')
   writeFileSync(file, JSON.stringify(presigned))
   const sent = await run(UPLOAD, ['put', dir, file])
-  for (const { name } of JSON.parse(sent.out).confirm) await tools.confirm_screenshot({ repository: 'o/r', ticket: 'TCK-1', name })
+  const names = JSON.parse(sent.out).confirm.map(c => c.name)
+  await tools.confirm_screenshot({ repository: 'o/r', ticket: 'TCK-1', names })
   return sent
 }
 
@@ -103,11 +100,10 @@ test('the upload sequence stores each picture through the two tools: presign, PU
     { name: 'after.png', method: 'PUT', type: 'image/png', fake: 'yes', body: 'a' },
     { name: 'before.PNG', method: 'PUT', type: 'image/png', fake: 'yes', body: 'b' },
   ])
-  assert.deepEqual(tools.calls.filter(c => c[0] === 'confirm').map(c => c[1]), [
-    { repository: 'o/r', ticket: 'TCK-1', name: 'after.png' },
-    { repository: 'o/r', ticket: 'TCK-1', name: 'before.PNG' },
+  assert.deepEqual(tools.calls, [
+    ['presign', { repository: 'o/r', ticket: 'TCK-1', pictures: [{ name: 'after.png', type: 'image/png' }, { name: 'before.PNG', type: 'image/png' }] }],
+    ['confirm', { repository: 'o/r', ticket: 'TCK-1', names: ['after.png', 'before.PNG'] }],
   ])
-  assert.deepEqual(tools.calls[0], ['presign', { repository: 'o/r', ticket: 'TCK-1', name: 'after.png', type: 'image/png' }])
 })
 
 test('put PUTs to an http://127.0.0.1 upload URL as it does to an https one', async () => {
@@ -132,7 +128,7 @@ test('a picture whose PUT was refused exits 1, is named, and is never confirmed'
   fake.close()
   assert.equal(sent.status, 1)
   assert.match(sent.err, /after\.png: PUT answered 403/)
-  assert.deepEqual(tools.calls.filter(c => c[0] === 'confirm').map(c => c[1].name), ['before.PNG'])
+  assert.deepEqual(tools.calls.filter(c => c[0] === 'confirm').map(c => c[1].names), [['before.PNG']])
 })
 
 test('put refuses what it cannot send: a name with a path, no url, a non-picture, a missing file, a bad presigned file', async () => {

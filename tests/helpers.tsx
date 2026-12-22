@@ -70,6 +70,8 @@ export type Seen = {
   statuses: (string | undefined)[]
   /** Each pane the mod opened. */
   opened: string[]
+  /** The files on the fake Tick-it's tickets (not on a note), as add_attachment and remove_attachment left them. */
+  attachments: { id: string; ticket: string; name: string; size: number; text: string }[]
   /** Each record_runs call the mod made, with the server name it used. */
   recorded: { server: string; args: { session: string; repository: string | null; runs: Record<string, unknown>[] } }[]
   /** The fake Tick-it's tickets, as its ticket tools left them. */
@@ -92,6 +94,9 @@ export type Seen = {
  */
 export type Net = {
   connected?: boolean
+  /** add_attachment is refused with this text, and list_attachments fails. */
+  attachRefusal?: string
+  listAttachmentsFails?: boolean
   /** list_tickets fails (the board cannot be read) while the other tools answer. */
   listFails?: boolean
   /** The named tool's reply is too large for Claude Code, which passes on its note in place of the answer. */
@@ -166,6 +171,10 @@ export type Net = {
   /** list_tickets answers this many tickets a page with a nextCursor (the page's offset); `failAt` refuses the page with that cursor. */
   pageSize?: number
   failAt?: string
+  /** The screenshot tools' answers arrive as Claude Code's saved-reply note, the answer in the file it names. */
+  savedBatches?: boolean
+  /** The screenshot tool that refuses the whole call. */
+  refuseBatch?: string
   /** Every page names the cursor '2' as the next one. */
   loop?: boolean
   /** Milliseconds each clock read jumps by on top of its second, to get past a throttle. */
@@ -175,13 +184,14 @@ export type Net = {
 /** The engine beneath the mod: a store, a repo whose diff is `diff.lines` lines, and quiet UI calls. */
 export const engine = (
   on: On,
-  diff: { lines: number; merged?: boolean; byCommit?: Record<string, { lines?: number; numstatZ?: string; patch?: string }>; failDiff?: boolean; branch?: string; /** HEAD no longer holds the taken commit: another branch was checked out. */ leftTaken?: boolean; defaultBranch?: string; branchThrows?: boolean; siblings?: Record<string, string> | 'unlistable'; pr?: number; origin?: string | null; noCommit?: boolean; numstatZ?: string; failFiles?: boolean; changed?: string[] | null; since?: string[] | null; failUntracked?: boolean; truncateNames?: boolean; bases?: string[]; failNames?: 'exit' | 'throw'; subdir?: string; stored?: Record<string, unknown>; kept?: Map<string, unknown>; refuse?: (model: string | undefined, description: string) => string | undefined; patch?: string; dirty?: boolean; /** `git status` lists an untracked file (not under --untracked-files=no). */ untrackedOnly?: boolean; untracked?: Record<string, string>; binary?: Record<string, string>; gh?: (argv: string[]) => { exitCode: number; stdout: string; stderr: string } | undefined; pictures?: { key: string; name: string }[] | 'unreachable' | 'throws' | 'odd'; copies?: { exitCode: number; stdout: string; stderr: string } | 'hang' | 'throw'; required?: { exitCode: number; stdout: string; stderr: string } | 'hang'; ran?: { argv: string[]; stdin: unknown; timeoutMs?: unknown }[]; files?: Record<string, string>; base?: Record<string, string>; ignored?: string[]; throwShow?: boolean; remoteHead?: string; failFetch?: boolean; unpushed?: boolean; localAhead?: boolean; headNow?: string; workspace?: Workspace; /** Another repository the fake Tick-it serves the same tickets for. */ alsoServes?: string },
+  diff: { lines: number; merged?: boolean; byCommit?: Record<string, { lines?: number; numstatZ?: string; patch?: string }>; failDiff?: boolean; branch?: string; /** HEAD no longer holds the taken commit: another branch was checked out. */ leftTaken?: boolean; defaultBranch?: string; branchThrows?: boolean; siblings?: Record<string, string> | 'unlistable'; pr?: number; origin?: string | null; noCommit?: boolean; numstatZ?: string; failFiles?: boolean; changed?: string[] | null; since?: string[] | null; failUntracked?: boolean; truncateNames?: boolean; bases?: string[]; failNames?: 'exit' | 'throw'; subdir?: string; stored?: Record<string, unknown>; kept?: Map<string, unknown>; refuse?: (model: string | undefined, description: string) => string | undefined; patch?: string; dirty?: boolean; /** `git status` lists an untracked file (not under --untracked-files=no). */ untrackedOnly?: boolean; untracked?: Record<string, string>; binary?: Record<string, string>; gh?: (argv: string[]) => { exitCode: number; stdout: string; stderr: string } | undefined; pictures?: { key: string; name: string }[] | 'unreachable' | 'throws' | 'odd' | /** The text Claude Code passes on in place of a long answer. */ { note: string }; copies?: { exitCode: number; stdout: string; stderr: string } | 'hang' | 'throw'; required?: { exitCode: number; stdout: string; stderr: string } | 'hang'; ran?: { argv: string[]; stdin: unknown; timeoutMs?: unknown }[]; files?: Record<string, string>; base?: Record<string, string>; ignored?: string[]; throwShow?: boolean; remoteHead?: string; /** What `git ls-tree` lists of the review skills per ref of the remote's default branch; a ref left out does not exist. Left out: origin/HEAD with none. */ defaultTree?: Record<string, string>; failFetch?: boolean; unpushed?: boolean; localAhead?: boolean; headNow?: string; workspace?: Workspace; /** Another repository the fake Tick-it serves the same tickets for. */ alsoServes?: string },
   isPlaced = true,
   skills: Record<string, string> = {},
   net: Net = {},
 ): Seen => {
   let lastKey = 'TCK-143'
-  const seen: Seen = { audit: auditStore(), written: [], spawned: [], tools: [], submitted: [], contexts: [], toasts: [], notices: [], statuses: [], opened: [], advance: () => undefined, recorded: [], server: SAMPLE(), ticketCalls: [], processes: [] }
+  let attached = 0
+  const seen: Seen = { attachments: [], audit: auditStore(), written: [], spawned: [], tools: [], submitted: [], contexts: [], toasts: [], notices: [], statuses: [], opened: [], advance: () => undefined, recorded: [], server: SAMPLE(), ticketCalls: [], processes: [] }
   const answer = (value: Record<string, unknown>) => ({
     // As $.mcp.call hands a plugin a reply: the content blocks only, never structuredContent.
     value: { isError: false, content: [{ type: 'text', text: JSON.stringify(value) }] },
@@ -228,11 +238,21 @@ export const engine = (
         // The last page leaves nextCursor out; the pages before it name the next.
         return answer({ tickets: seen.server.slice(from, to).map(row), ...(net.loop === true ? { nextCursor: '2' } : to < seen.server.length ? { nextCursor: String(to) } : {}) })
       }
-      if (e.tool === 'presign_screenshot_upload') return String(a.name).startsWith('bad') ? refuse('No such picture type') : answer({ url: `${String(a.name).startsWith('plain') ? 'http' : 'https'}://store.example/${String(a.name)}`, headers: { 'content-type': String(a.type) } })
-      if (e.tool === 'confirm_screenshot') return answer({ ok: true })
+      // The batch form of the two tools. A name says how its picture is answered: bad (presign refuses it), plain (an http url), twin (every twin is one object) and unconfirmed (confirm refuses it).
+      if (e.tool === 'presign_screenshot_upload' || e.tool === 'confirm_screenshot') {
+        if (net.refuseBatch === e.tool) return refuse('No ticket TCK-143.')
+        const reply = e.tool === 'presign_screenshot_upload'
+          ? { pictures: (a.pictures as { name: string; type: string }[]).map(({ name, type }) => (name.startsWith('bad') ? { name, error: 'No such picture type.' } : { name, key: `r/TCK-143/${name.startsWith('twin') ? 'twin' : name}`, url: `${name.startsWith('plain') ? 'http' : 'https'}://store.example/${name}`, headers: { 'content-type': type } })) }
+          : { pictures: (a.names as string[]).map(name => (name.startsWith('unconfirmed') ? { name, confirmed: false, error: `${name} is not in storage yet.` } : { name, confirmed: true })) }
+        if (net.savedBatches !== true) return answer(reply)
+        const path = `/home/u/.claude/tool-results/${e.tool}-${seen.ticketCalls.length}.txt`
+        diff.files = { ...diff.files, [path]: JSON.stringify(reply) }
+        return { value: { isError: false, content: [{ type: 'text', text: `<persisted-output>\nOutput too large (51.4KB). Full output saved to: ${path}\n</persisted-output>` }] } }
+      }
       if (e.tool === 'list_screenshots') {
         if (diff.pictures === 'unreachable') return refuse('Tick-it is down')
         if (diff.pictures === 'throws') throw new Error('connection refused')
+        if (typeof diff.pictures === 'object' && 'note' in diff.pictures) return { value: { isError: false, content: [{ type: 'text', text: diff.pictures.note }] } }
         return diff.pictures === 'odd' ? answer({ note: 'no list' }) : answer({ screenshots: diff.pictures ?? [] })
       }
       if (e.tool === 'list_milestones') return answer({ milestones: net.milestones ?? [], withoutMilestone: [] })
@@ -267,7 +287,18 @@ export const engine = (
       }
       if (e.tool === 'start_session') return answer({ session: { id: 's_new1234567' }, local: { link: `claude-cli://open?q=work+on+${String(a.key)}` } })
       if (e.tool === 'add_attachment' && a.ticket === 'TCK-404') return refuse('No ticket TCK-404 in acme/web-app.')
-      if (e.tool === 'add_attachment') return answer({ attachment: { id: 'att1', name: a.name, type: a.type } })
+      if (e.tool === 'list_attachments') return net.listAttachmentsFails === true ? refuse('Tick-it is down') : answer({ attachments: seen.attachments.filter(f => f.ticket === a.ticket) })
+      if (e.tool === 'remove_attachment') {
+        seen.attachments = seen.attachments.filter(f => f.id !== a.id)
+        return answer({ removed: a.id })
+      }
+      if (e.tool === 'add_attachment') {
+        if (net.attachRefusal !== undefined) return refuse(net.attachRefusal)
+        const id = `att${++attached}`
+        const bytes = atob(String(a.content ?? ''))
+        if (a.note === undefined) seen.attachments.push({ id, ticket: String(a.ticket), name: String(a.name), size: bytes.length, text: bytes })
+        return answer({ attachment: { id, name: a.name, type: a.type } })
+      }
       if (e.tool === 'create_ticket') {
         const ticket: Remote = { key: `TCK-${200 + seen.server.length}`, title: String(a.title), epic: null, size: a.size as Remote['size'], status: 'Ready', acceptance: [], assignee: null }
         seen.server.push(ticket)
@@ -454,6 +485,10 @@ export const engine = (
       if (sub === 'rev-parse' && e.argv.at(-1) === 'HEAD') return ok(`${repo.head}\n`)
       if (sub === 'merge-base') return ok(`${'cd34'.repeat(10)}\n`)
       if (sub === 'diff' && e.argv.includes('--name-only')) return ok((e.argv.includes('ab12'.repeat(10)) ? (diff.since ?? repo.changed) : repo.changed).map(f => `${f}\0`).join(''))
+    }
+    if (cmd === 'git' && sub === 'ls-tree' && diff.defaultTree !== undefined) {
+      const tree = diff.defaultTree[e.argv[4] ?? '']
+      return ok(tree ?? '', tree === undefined ? 128 : 0)
     }
     if (cmd === 'git' && sub === 'fetch') return ok('', diff.failFetch === true ? 1 : 0)
     if (cmd === 'git' && sub === 'rev-parse' && e.argv.at(-1) === 'FETCH_HEAD') return ok(`${diff.remoteHead ?? 'ab12'.repeat(10)}\n`)

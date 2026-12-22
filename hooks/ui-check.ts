@@ -18,7 +18,7 @@ const fileName = (p: Picture): string => p.name || p.key.split('/').pop() || ''
  * repository's design workflow doc, never the mod's. The pictures are the ticket's confirmed ones in Tick-it; the
  * repository and the pull request description are never read.
  */
-export function uiEvidenceProblems(input: { ticket: string; changed: readonly string[]; pictures: readonly Picture[]; design?: Design | null; requiredLines?: readonly string[]; allUnchanged?: boolean }): string[] {
+export function uiEvidenceProblems(input: { ticket: string; changed: readonly string[]; pictures: readonly Picture[]; design?: Design | null; requiredLines?: readonly string[]; requiredMissing?: boolean; allUnchanged?: boolean }): string[] {
   const design = input.design ?? null
   if (design === null || !touchesUi(input.changed.join('\n'), design)) return []
   const how = `${design.workflow ? `This repository's design workflow (${design.workflow}) says how to make them` : "This repository's ux-evidence review skill says what they show"}. If a step cannot run, report the command and its error on the ticket rather than writing a screenshot script of your own`
@@ -35,7 +35,12 @@ export function uiEvidenceProblems(input: { ticket: string; changed: readonly st
     problems.push(`This branch changes ${touched.slice(0, 3).join(', ')}${touched.length > 3 ? ` and ${touched.length - 3} more` : ''}, so this repository asks for a picture named ${rule.name}, and list_screenshots shows none.${rule.why === undefined ? '' : ` ${rule.why}`} ${how}.`)
   }
   // Each required picture the repository's design command lists with no confirmed picture, or why the command could not say.
-  problems.push(...(input.requiredLines ?? []))
+  const required = input.requiredLines ?? []
+  problems.push(...required)
+  // When pictures are missing (not when the command could not say), how to make them follows the list, once however many there are.
+  const why = design.requiredPictures?.why
+  if (input.requiredMissing === true && required.length > 0)
+    problems[problems.length - 1] += `\nFor the required pictures:${why === undefined ? '' : ` ${why}`} ${how}.`
   return problems
 }
 
@@ -56,7 +61,7 @@ export function picturesOf(value: Record<string, unknown>): Picture[] | null {
  * answer in 60 seconds, output that is not the contract) is a line saying so: it never lets the move through silently. So is one
  * that lists more than is read (MAX_ENTRIES, MAX_OUTPUT_BYTES), in words of its own.
  */
-export async function requiredLines($: EngineInterface, command: readonly string[], changed: readonly string[], pictures: readonly Picture[]): Promise<{ lines: string[]; allUnchanged: boolean }> {
+export async function requiredLines($: EngineInterface, command: readonly string[], changed: readonly string[], pictures: readonly Picture[]): Promise<{ lines: string[]; missing?: boolean; allUnchanged: boolean }> {
   const named = commandText(command)
   const unable = (why: string) => ({ lines: [`The repository's design.requiredPictures command (${named}) could not say which pictures are required: ${why}. Fix the command, or ask its owner, then move the ticket to In review again.`], allUnchanged: false })
   const over = (why: string) => ({ lines: [`The repository's design.requiredPictures command (${named}) lists more than the gate reads: ${why}. Split the change into smaller ones, or ask a person, then move the ticket to In review again.`], allUnchanged: false })
@@ -86,7 +91,7 @@ export async function requiredLines($: EngineInterface, command: readonly string
       // Its own fixed wording: it names no value the command printed, only how many entries it listed.
       return error instanceof OverLimit ? over(error.message) : unable((error as Error).message)
     }
-    return { lines: uncoveredLines(uncovered(found.required, pictures.map(fileName)), found.touched), allUnchanged: found.required.length > 0 && found.required.every(r => r.unchanged === true) }
+    return { lines: uncoveredLines(uncovered(found.required, pictures.map(fileName)), found.touched), missing: true, allUnchanged: found.required.length > 0 && found.required.every(r => r.unchanged === true) }
   } catch (error) {
     return unable(plain(error instanceof Error ? error.message : String(error)))
   }
@@ -125,8 +130,8 @@ export async function uiEvidenceRefusal($: EngineInterface, ticket: string, allC
     return stop('the check itself failed', error instanceof Error ? error.message : String(error))
   }
   const required = design?.requiredPictures?.command
-  const listed = required === undefined ? { lines: [], allUnchanged: false } : await requiredLines($, required, changed, pictures)
-  const problems = uiEvidenceProblems({ ticket, changed, pictures, design, requiredLines: listed.lines, allUnchanged: listed.allUnchanged })
+  const listed: Awaited<ReturnType<typeof requiredLines>> = required === undefined ? { lines: [], allUnchanged: false } : await requiredLines($, required, changed, pictures)
+  const problems = uiEvidenceProblems({ ticket, changed, pictures, design, requiredLines: listed.lines, requiredMissing: listed.missing, allUnchanged: listed.allUnchanged })
   // Only a design.requiredPictures command that ran and listed nothing missing counts as passed (reviewers need not run it again).
   if (problems.length === 0) {
     if (ran !== undefined && required !== undefined && listed.lines.length === 0) ran.required = commandText(required)

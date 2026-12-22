@@ -136,6 +136,22 @@ test('a stop for CI still pending says to wait for it', async ($, on) => {
   expect(texts(seen)[1]).toContain('What you need to do: wait for CI on the pull request to finish, then run /tick-it steward TCK-143.')
 })
 
+test('a stop with the pull request closed asks for a pull request, not for CI', async ($, on) => {
+  const { seen, net, pr } = await failingPullRequest($, on)
+  net.pullRequests = pr('success').map(p => ({ ...p, state: 'closed' }))
+  await $.turn.complete(finishTurn(undefined, 'Pushed the fix.'))
+  expect(texts(seen)).toHaveLength(2)
+  expect(texts(seen)[1]).toContain('What you need to do: open a pull request for this branch, or reopen it, then run /tick-it steward TCK-143.')
+})
+
+test('a stop with the branch not confirmed asks to check it, not to wait', async ($, on) => {
+  const { seen, net, pr } = await failingPullRequest($, on)
+  net.pullRequests = pr('success').map(p => ({ ...p, behind: null }))
+  await $.turn.complete(finishTurn(undefined, 'Pushed the fix.'))
+  expect(texts(seen)).toHaveLength(2)
+  expect(texts(seen)[1]).toContain('What you need to do: check CI on pull request #12 and whether its branch is behind its base, then run /tick-it steward TCK-143.')
+})
+
 test('a stop for a pull request still blocking after the fix says to fix the pull request', async ($, on) => {
   const { seen } = await failingPullRequest($, on)
   await $.turn.complete(finishTurn(undefined, 'Tried.'))
@@ -272,11 +288,14 @@ test('where Tick-it refuses that move, the notice does not say done and asks for
 })
 
 test('a clean round whose move to Done Tick-it refuses says why and what to do', async ($, on) => {
-  const seen = await reviewing($, on, { ...COSTED, doneMoveRefusal: 'TCK-143 has an unmet blocker.' })
+  const why = `TCK-143 has an unmet blocker. ${'It waits on other work. '.repeat(10)}`.trim()
+  const seen = await reviewing($, on, { ...COSTED, doneMoveRefusal: why })
   await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
   expect(texts(seen)).toHaveLength(1)
   expect(texts(seen)[0]).toContain('review round 1: clean.')
-  expect(texts(seen)[0]).toContain('What you need to do: see why Tick-it did not take it to Done (TCK-143 has an unmet blocker.), then run /tick-it steward TCK-143.')
+  // However long the refusal, it is in the detail and the command to run is not cut off.
+  expect(texts(seen)[0]).toContain(`Tick-it did not take TCK-143 to Done: ${why}`)
+  expect(texts(seen)[0]).toContain('What you need to do: see why Tick-it did not take it to Done, then run /tick-it steward TCK-143.')
 })
 
 test('a stop with no checkout found says to check the repository out', async ($, on) => {

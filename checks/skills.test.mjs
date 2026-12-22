@@ -141,8 +141,8 @@ test('the plugin ships a base review skill for each role, with nothing left to f
     assert.match(frontMatter(base), /^model: claude-/m, `${role} base has no model`)
     assert.ok(!/^base:/m.test(frontMatter(base)), `${role} base names a base of its own`)
     assert.ok(base.includes('BLOCKING:'), `${role} base has no blocking rule`)
-    // A bracketed placeholder is a rule for a repository to fill in: that belongs in the sample. ![](…) is the one bracket a base may hold.
-    assert.deepEqual(base.replaceAll('![](…)', '').match(/\[[^\]]*\]/g) ?? [], [], `${role} base has a placeholder`)
+    // A bracketed placeholder is a rule for a repository to fill in: that belongs in the sample. ![](…) and the two impact markers are the brackets a base may hold.
+    assert.deepEqual(base.replaceAll('![](…)', '').replaceAll('[low impact]', '').replaceAll('[impacting]', '').match(/\[[^\]]*\]/g) ?? [], [], `${role} base has a placeholder`)
     // What only one repository has: its folders, its commands, its tools.
     for (const own of ['hooks/', 'apps/', 'tests/', 'checks/', 'README.md', 'npm ', 'pytest', 'Storybook', 'origin/main', '/tick-it', 'tinkerbench', 'nookivia']) assert.ok(!base.includes(own), `${role} base names "${own}", which is particular to a repository`)
   }
@@ -331,4 +331,9 @@ test('draft-ticket and plan-epic aim for S, name the reason for an M or L and re
     for (const words of ['Aim for S', 'M or L', 'one line', '`splitHint`', 'do not restate it']) expect(skill).toContain(words, `${name} no longer says "${words}"`)
   }
   expect(read('README.md')).toContain('reports the `splitHint`')
+})
+
+test('upload-screenshots skill describes the batch form of both tools, up to 100 a call, with each failure named', () => {
+  const skill = read('skills/upload-screenshots/SKILL.md')
+  for (const words of ['(repository, ticket, `pictures`) once per 100 pictures', '(repository, ticket, `names`) once per 100 names', 'name each refused picture with its `error`', '`confirmed` for each']) expect(skill).toContain(words)
 })

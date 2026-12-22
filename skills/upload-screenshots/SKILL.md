@@ -6,11 +6,11 @@ argument-hint: <ticket key> <picture folder>
 
 Upload the picture files in a folder for a ticket (`$ARGUMENTS`: the ticket key, then the folder; the repository is the `origin` remote's owner/name).
 
-In one step: `/tick-it upload <ticket key> <dir>` presigns, PUTs and confirms each picture in the folder, and names any that failed (a mod command; it needs the mod). Without the mod, or to see each step, do these four:
+In one step: `/tick-it upload <ticket key> <dir>` presigns, PUTs and confirms the pictures in the folder, 100 to a call, and names any that failed with why (a mod command; it needs the mod). Without the mod, or to see each step, do these four:
 
 1. `node ${CLAUDE_PLUGIN_ROOT}/scripts/upload-screenshots.mjs plan <dir>` prints the `{ name, type }` of each picture.
-2. Call `presign_screenshot_upload` (repository, ticket, name, type) for each. Save the answers as a JSON array in a scratch file: each answer's `url` and `headers`, plus the `name` you passed.
+2. Call `presign_screenshot_upload` (repository, ticket, `pictures`) once per 100 pictures, `pictures` being up to 100 of those `{ name, type }`. The answer's `pictures` has an entry for each, in the same order, with `url` and `headers`, or `error`: name each refused picture with its `error`. Save the entries that have a `url` as a JSON array in a scratch file (an answer too long to show is saved to a file: take them from it, such as with `jq '[.pictures[] | select(.url)]'`).
 3. `node ${CLAUDE_PLUGIN_ROOT}/scripts/upload-screenshots.mjs put <dir> <presigned.json>` PUTs each file and prints `{ "confirm": [{ "name" }] }` for those accepted.
-4. Call `confirm_screenshot` (repository, ticket, name) for each name printed. Only then is a picture confirmed. Never commit the pictures.
+4. Call `confirm_screenshot` (repository, ticket, `names`) once per 100 names printed. The answer's `pictures` has `confirmed` for each, with `error` when it is false: name each of those, and each the PUT refused, with its reason. Only then is a picture confirmed. Never commit the pictures.
 
 Before review, run `node ${CLAUDE_PLUGIN_ROOT}/scripts/ui-evidence-check.mjs <ticket key>`: it fails a UI change (`design.uiPaths` in `.tick-it/config.json`) that commits pictures, and a `<name>-before`/`<name>-after` pair in the pictures folder with identical bytes (the sample does not show the change). It does not ask Tick-it whether pictures were uploaded; `/tick-it done` does.

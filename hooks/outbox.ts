@@ -1,8 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { DroppedRun, OutboxRun, TickitRound } from '../types'
-import { OUTBOX_KEY, DROPPED_KEY, KEEP_DROPPED, BATCH_SIZE, RECORD_TOOL, AGENTS_TOOL } from './state'
-import { sendTickit, textOf, repositoryHere, madeHere, checkoutDir } from './tickit'
+import { OUTBOX_KEY, DROPPED_KEY, KEEP_DROPPED, BATCH_SIZE, RECORD_TOOL, AGENTS_TOOL, SKILLS_DIR, OLD_SKILLS_DIR } from './state'
+import { sendTickit, textOf, repositoryHere, madeHere, checkoutDir, runThere } from './tickit'
 import { sendWaitingLinks, sendWaitingStops, heardSessionStopped } from './work'
 import { findSkills, saveReviews } from './reviews'
 import { log } from './log'
@@ -68,9 +68,23 @@ export async function queue($: EngineInterface, runs: OutboxRun[]) {
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 /**
+ * Whether the remote's default branch, as this checkout last fetched it, has no review skills: no SKILL.md in a
+ * skill folder, and no link that could stand for one. False when it cannot be read.
+ */
+async function noSkillsOnDefault($: EngineInterface): Promise<boolean> {
+  for (const ref of ['origin/HEAD', 'origin/main', 'origin/master']) {
+    const tree = await runThere($, ['git', 'ls-tree', '-r', '--full-tree', ref, '--', SKILLS_DIR, OLD_SKILLS_DIR]).catch(() => undefined)
+    if (tree?.exitCode !== 0 || tree.isStdoutTruncated) continue
+    return !tree.stdout.split('\n').some(line => line.startsWith('120000 ') || /\/skills\/[^/]+\/SKILL\.md$/.test(line))
+  }
+  return false
+}
+
+/**
  * Tells Tick-it which review agents the repository defines: each skill in .tick-it/skills with its
  * name, description, model, sizes and path globs. Tick-it replaces what it held, so a skill removed from the
- * repository is gone at the next report. Failing to reach it is not an error: the next session sends them again.
+ * repository is gone at the next report. An empty list replaces it only with `clear`, sent when the default
+ * branch has no skills either, so a checkout of a branch older than them clears nothing. Failing to reach it is not an error: the next session sends them again.
  */
 export async function reportAgents($: EngineInterface): Promise<void> {
   const repository = await repositoryHere($)
@@ -83,7 +97,8 @@ export async function reportAgents($: EngineInterface): Promise<void> {
     sizes: skill.sizes ?? [],
     paths: (skill.paths ?? []).slice(0, 20).map(glob => glob.slice(0, 200)),
   }))
-  await sendTickit($, AGENTS_TOOL, { repository, agents: agents.slice(0, 50) })
+  const clear = agents.length === 0 && (await noSkillsOnDefault($))
+  await sendTickit($, AGENTS_TOOL, { repository, agents: agents.slice(0, 50), ...(clear ? { clear: true } : {}) })
 }
 
 /** A run as Tick-it takes it: its findings are its items, without an earlier blocker verified open (Tick-it adds those to the blocking count itself, from the run's verdicts). */

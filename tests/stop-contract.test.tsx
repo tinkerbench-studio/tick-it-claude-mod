@@ -151,13 +151,13 @@ test('roundVerdict incomplete: the named reviewers run again and the session doe
   expect(status(seen)).toBe('Done')
 })
 
-test('roundVerdict running: the round waits: nothing is asked, no reviewer starts and nothing stops', async ($, on) => {
+test('roundVerdict running with every reviewer answered is not waited on: the mod reads the round itself', async ($, on) => {
   const seen = await begin($, on, { recordExtra: { roundVerdict: 'running' } })
   await $.turn.complete(finishTurn('agent-1', 'BLOCKING: still wrong'))
   expect(seen.spawned).toHaveLength(1)
-  expect(sent(seen)).toEqual([])
+  expect(sent(seen)).toHaveLength(1)
+  expect(sent(seen)[0]).toContain('still wrong')
   expect(stops(seen)).toEqual([])
-  expect(status(seen)).toBe('In review')
 })
 
 test('roundVerdict clean is not followed while a run of the round has not reached Tick-it: the mod reads the round itself', async ($, on) => {

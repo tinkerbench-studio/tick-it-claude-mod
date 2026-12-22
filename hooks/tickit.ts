@@ -102,15 +102,37 @@ function decisionOf(value: Record<string, unknown>): Record<string, unknown> {
 }
 
 /** Calls one of Tick-it's tools over the session's MCP connection: its structured answer, or why not. Each call is logged (TCK-112): the tool, `ok` (true, `refused` or `unreached`), the milliseconds and the answer's decision fields; never the arguments or the answer's text. */
-export async function callTickit($: EngineInterface, tool: string, args: Record<string, unknown>): Promise<Called> {
+export async function callTickit($: EngineInterface, tool: string, args: Record<string, unknown>, opts: { aside?: boolean } = {}): Promise<Called> {
   const began = await $.clock.now()
   const called = await callRaw($, tool, args)
   const seq = await log($, called.ok ? 'info' : 'warn', 'tickit-call', { tool, ok: called.ok ? true : called.refused === true ? 'refused' : 'unreached', ms: Math.max(0, (await $.clock.now()) - began), ...(called.ok ? decisionOf(called.value) : {}) }, { auditOnly: true })
-  if (seq > 0) await noteTurn($, { answer: seq })
+  // An aside (an upload) is not an answer the turn acts on, so it is not the cause the turn's end names.
+  if (seq > 0 && opts.aside !== true) await noteTurn($, { answer: seq })
   // Any answer that carries `halt` stops the session (TCK-99).
   // (A report_session answer is judged where report() finishes, not inside its own call.)
   if (called.ok && tool !== REPORT_TOOL) await heardHalt($, called.value)
   return called
+}
+
+/**
+ * The two notes Claude Code puts in place of a long reply, each naming the file it saved the reply to whole. The path has
+ * to be an absolute .txt or .json file directly in a tool-results folder, so no other file is read on a reply's say-so.
+ */
+const SAVED_REPLY = /^(?:<persisted-output>\s*Output too large \([^)\n]*\)\. Full output saved to: |Error: result \([^)\n]*\) exceeds maximum allowed tokens\. Output has been saved to )((?:\/|[A-Za-z]:\\)[^\n]*[\\/]tool-results[\\/][\w-]+\.(?:txt|json))\.?(?:\r?\n|$)/
+
+/** The tools whose too-long answer is read from that file. */
+const SAVED_READ = new Set(['list_screenshots', 'presign_screenshot_upload', 'confirm_screenshot'])
+
+/** The answer in the file a saved-reply note names; undefined with no such note, or a file that does not read as an answer. */
+async function savedAnswer($: EngineInterface, note: string): Promise<Record<string, unknown> | undefined> {
+  const path = SAVED_REPLY.exec(note)?.[1]
+  if (path === undefined) return undefined
+  try {
+    const parsed: unknown = JSON.parse(await $.fs.read(path))
+    return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : undefined
+  } catch {
+    return undefined
+  }
 }
 
 async function callRaw($: EngineInterface, tool: string, args: Record<string, unknown>): Promise<Called> {
@@ -131,7 +153,13 @@ async function callRaw($: EngineInterface, tool: string, args: Record<string, un
     }
   }
   // Claude Code replaces a tool reply over 50,000 characters with a note (and may truncate one): the reply was never Tick-it's answer, so say so.
-  if (/persisted-output|truncated-output|Output too large/i.test(result.content.map(b => (b.type === 'text' ? (b.text ?? '') : '')).join(' '))) {
+  const said = result.content.map(b => (b.type === 'text' ? (b.text ?? '') : '')).join(' ')
+  // These answer for many pictures at once (a presigned URL or a result each) and have no shorter form, so such an answer is read from the saved file.
+  if (SAVED_READ.has(tool)) {
+    const saved = await savedAnswer($, said)
+    if (saved !== undefined) return { ok: true, value: saved }
+  }
+  if (/persisted-output|truncated-output|Output too large|exceeds maximum allowed tokens/i.test(said)) {
     return { ok: false, why: `Tick-it's answer to ${tool} was too large for Claude Code to pass on whole` }
   }
   return { ok: false, why: `Tick-it's answer to ${tool} had no result in it (${result.content.length} content blocks: ${result.content.map(b => `${b.type} ${b.type === 'text' ? (b.text ?? '').length : 0} chars`).join(', ') || 'none'}; the text starts: ${textOf(result).slice(0, 80) || 'empty'})` }
