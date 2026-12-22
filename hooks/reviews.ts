@@ -347,20 +347,32 @@ export const repeatedLines = (stuck: { id?: string; skill: string; file?: string
         `Two courses: fix ${stuck.length === 1 ? 'it' : 'each'} again, or, when you judge ${stuck.length === 1 ? 'it' : 'one'} should not be fixed, call set_needs_human with kind decide-finding and a note beginning "Recommend accepted:" that says why. Only that call stops the round for a person.`,
       ]
 
-/** The ticket's open required findings Tick-it holds, per skill: raised by any session, so a fresh container sees them. Undefined when Tick-it cannot say. */
-export async function tickitBlockers($: EngineInterface, ticket: string): Promise<Map<string, Earlier[]> | undefined> {
+type TickitFinding = { id?: unknown; skill?: unknown; round?: unknown; file?: unknown; line?: unknown; text?: unknown; required?: unknown; fixed?: unknown; decision?: unknown }
+
+/** The findings Tick-it holds on the ticket, from any session; undefined when Tick-it cannot say. */
+async function ticketFindings($: EngineInterface, ticket: string): Promise<TickitFinding[] | undefined> {
   const repository = await repositoryHere($)
   if (repository === undefined) return undefined
   const got = await callTickit($, 'get_ticket', { repository, key: ticket, include: ['findings'] }).catch(() => undefined)
   const list = got?.ok === true ? (got.value.ticket as { findings?: unknown } | undefined)?.findings : undefined
-  if (!Array.isArray(list)) return undefined
+  return Array.isArray(list) ? (list as TickitFinding[]) : undefined
+}
+
+/** The open ones per skill: required and not fixed, leaving out those a person accepted (Tick-it keeps them required and unfixed, and no longer counts them). */
+const openBySkill = (list: TickitFinding[]): Map<string, Earlier[]> => {
   const bySkill = new Map<string, Earlier[]>()
-  for (const f of list as { id?: unknown; skill?: unknown; file?: unknown; line?: unknown; text?: unknown; required?: unknown; fixed?: unknown }[]) {
-    if (f.required !== true || f.fixed !== false || typeof f.id !== 'string' || typeof f.skill !== 'string' || typeof f.text !== 'string') continue
+  for (const f of list) {
+    if (f.required !== true || f.fixed !== false || f.decision === 'accepted' || typeof f.id !== 'string' || typeof f.skill !== 'string' || typeof f.text !== 'string') continue
     const one: Earlier = { id: f.id, ...(typeof f.file === 'string' ? { file: f.file } : {}), ...(typeof f.line === 'number' ? { line: f.line } : {}), text: f.text.slice(0, MAX_FINDING_TEXT) }
     bySkill.set(f.skill, [...(bySkill.get(f.skill) ?? []), one])
   }
   return bySkill
+}
+
+/** The ticket's open required findings Tick-it holds, per skill: raised by any session, so a fresh container sees them. Undefined when Tick-it cannot say. */
+export async function tickitBlockers($: EngineInterface, ticket: string): Promise<Map<string, Earlier[]> | undefined> {
+  const list = await ticketFindings($, ticket)
+  return list === undefined ? undefined : openBySkill(list)
 }
 
 /** The local earlier blockers plus Tick-it's open ones for the skill: one the local state already has (same file and text) is not given twice, and takes the Tick-it id so its verdict closes it. */
@@ -1124,10 +1136,13 @@ export async function ticketHere($: EngineInterface): Promise<string | undefined
 /** The other review skills with no clean run of the checked-out head on record, or with a blocking finding still open; every one of them when Tick-it cannot say. */
 async function unmetReviewers($: EngineInterface, ticket: string, rerun: { skill: string; others: string[]; head?: string }): Promise<string[]> {
   const recorded = await recordedReviews($, ticket)
-  const open = await tickitBlockers($, ticket)
+  const findings = await ticketFindings($, ticket)
   const head = rerun.head ?? (await checkedOut($))
-  if (recorded === undefined || open === undefined || head === undefined) return rerun.others
-  return [...new Set([...rerun.others.filter(f => !reviewedClean(recorded, f, head)), ...[...open.keys()].filter(f => f !== rerun.skill)])]
+  if (recorded === undefined || findings === undefined || head === undefined) return rerun.others
+  const open = openBySkill(findings)
+  // The blockers a person accepted that a round raised for the skill: its run of that round still counts them.
+  const accepted = (skill: string, round: number) => findings.filter(f => f.skill === skill && f.round === round && f.required === true && f.decision === 'accepted').length
+  return [...new Set([...rerun.others.filter(f => !reviewedClean(recorded, f, head, accepted)), ...[...open.keys()].filter(f => f !== rerun.skill)])]
 }
 
 /** Whether the rounds recorded, with one on `head`, would pass the round ceiling and its one further round: rounds on the same head as the one before count once, as Tick-it counts them. */
@@ -1446,10 +1461,10 @@ export async function otherReviewingSession($: EngineInterface, ticket: string):
   return (sessions as { id?: unknown; status?: unknown; live?: unknown }[]).find(s => typeof s.id === 'string' && s.id !== mine && s.status === 'reviewing' && s.live === true)?.id as string | undefined
 }
 
-/** Whether the skill's newest recorded run (the last in the timeline, which is oldest first) saw this head commit with no blocking finding; a run recorded as not applicable counts when it names this head too, and a failed one never does (its 0 blocking is no verdict). */
-export const reviewedClean = (rounds: RecordedRound[], skill: string, head: string): boolean => {
-  const newest = rounds.flatMap(r => r.agents.filter(a => a.skill === skill)).at(-1)
-  return newest !== undefined && newest.failed !== true && newest.blocking === 0 && newest.headSha === head
+/** Whether the skill's newest recorded run (the last in the timeline, which is oldest first) saw this head commit with no blocking finding but those `accepted` counts for its round; a run recorded as not applicable counts when it names this head too, and a failed one never does (its 0 blocking is no verdict). */
+export const reviewedClean = (rounds: RecordedRound[], skill: string, head: string, accepted: (skill: string, round: number) => number = () => 0): boolean => {
+  const newest = rounds.flatMap(r => r.agents.filter(a => a.skill === skill).map(a => ({ ...a, round: r.round }))).at(-1)
+  return newest !== undefined && newest.failed !== true && newest.headSha === head && newest.blocking <= accepted(skill, newest.round)
 }
 
 /** The rounds of a ticket that ran reviewers: a round settled on the pull request alone costs nothing, so it is not part of the average cost of a round. */

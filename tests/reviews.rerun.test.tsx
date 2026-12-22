@@ -157,6 +157,22 @@ test('a rerun is not read as clean while another reviewer has a blocking finding
   expect(reports(seen).at(-1)?.summary).toContain('from: principal.')
 })
 
+for (const [why, blocking, done] of [
+  ['a person accepted its only blocking finding', 1, true],
+  ['it counted more blocking findings than a person accepted', 2, false],
+] as const) {
+  test(`after a clean rerun, another reviewer ${why}: the ticket is ${done ? '' : 'not '}read as clean`, async ($, on) => {
+    timers(on)
+    const findings = [{ id: 'f1', skill: 'principal', round: 2, file: 'hooks/a.ts', text: 'a race', required: true, fixed: false, decision: 'accepted' }]
+    const seen = engine(on, { lines: 10 }, true, TWO, net(round2(agent('principal', { blocking }), agent('security', { failed: true })), { findings }))
+    await take($, seen)
+    await rerun($, 'security')
+    await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+    expect(movedDone(seen)).toBe(done)
+    if (!done) expect(reports(seen).at(-1)?.summary).toContain('from: principal.')
+  })
+}
+
 test('the rerun tool reads the pull request head, not the commit checked out before it', async ($, on) => {
   timers(on)
   const pullRequests = [{ number: 12, state: 'open', draft: false, ci: 'success', headSha: OTHER_HEAD, branch: 'tck-143' }]
