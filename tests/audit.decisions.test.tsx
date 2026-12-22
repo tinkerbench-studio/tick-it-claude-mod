@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import { LIMITS } from '../hooks/limits'
-import { PANE, PRINCIPAL_ONLY, RUN, SKILLS, STARTED, engine, finishTurn, start, typed } from './helpers'
+import { MERGE_ONLY, PANE, PRINCIPAL_ONLY, RUN, SKILLS, STARTED, engine, finishTurn, start, typed } from './helpers'
 import type { Net } from './helpers'
 
 // TCK-111: the audit trail records the steward's changes, each backstop check and the guards' decisions.
@@ -159,7 +159,7 @@ for (const [decision, name, event, rule] of GUARDS) {
     if (ticket !== undefined) ticket.status = 'In review'
     if (decision === 'allowed-untaken') seen.server.length = 0
     await start($)
-    await $.prompt.submit(typed(decision === 'denied' ? STARTED : 'Tick-it session s_abc12345: merge-only TCK-151 in acme/web-app.'))
+    await $.prompt.submit(typed(decision === 'denied' ? STARTED : MERGE_ONLY))
     const session = decision === 'denied' ? 's_other1234' : 's_abc12345'
     await $.tool.check({ tool: REPORT, input: { session, status: 'done' } })
     const logged = entries(seen, event).at(-1)

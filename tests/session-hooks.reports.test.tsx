@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { MOD_VERSION } from '../hooks/state'
 import type { Net } from './helpers'
-import { SKILLS, engine, start, STARTED, typed, reports, finishTurn } from './helpers'
+import { MERGE_ONLY, SKILLS, engine, start, STARTED, typed, reports, finishTurn } from './helpers'
 
 test("a breakdown session reports for itself, once armed by its first line; every other report_session call stays the mod's", async ($, on) => {
   engine(on, { lines: 10 }, true, SKILLS)
@@ -120,7 +120,6 @@ test("every report_session call the mod makes carries modVersion, the mod's pack
   for (const r of sent) expect(r.modVersion).toBe(MOD_VERSION)
 })
 
-const MERGE_ONLY = 'Tick-it session s_abc12345: merge-only TCK-151 in acme/web-app.'
 const mergeOnlyTurn = async ($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], pr: Net['pullRequests']) => {
   const seen = engine(on, { lines: 0 }, true, {}, { pullRequests: pr })
   const ticket = seen.server.find(t => t.key === 'TCK-151')
@@ -137,15 +136,20 @@ test('a merge-only session reports done when its pull request is reviewCarriedOv
   expect(seen.spawned).toEqual([])
 })
 
-for (const [name, pr] of [['is not carried over', [{ number: 12, state: 'open', draft: false, ci: 'success', reviewCarriedOver: false }]], ['cannot be read', 'unreachable']] as const) {
-  test(`a merge-only session whose review ${name} reports stopped with a session-stopped need, never working (TCK-97)`, async ($, on) => {
-    const seen = await mergeOnlyTurn($, on, pr)
-    const last = reports(seen).at(-1)
-    expect(reports(seen).map(r => r.status)).toEqual(['working', 'stopped'])
-    expect(last).toMatchObject({ status: 'stopped', needsHuman: { kind: 'session-stopped' } })
-    expect(seen.spawned).toEqual([])
-  })
-}
+test('a merge-only session whose review is not carried over reports stopped with review-needed, the head and no need (TCK-97, TCK-150)', async ($, on) => {
+  const seen = await mergeOnlyTurn($, on, [{ number: 12, state: 'open', draft: false, ci: 'success', reviewCarriedOver: false, headSha: 'feedc0de'.repeat(5) }])
+  expect(reports(seen).map(r => r.status)).toEqual(['working', 'stopped'])
+  expect(reports(seen).at(-1)).toMatchObject({ stop: { code: 'review-needed', head: 'feedc0de'.repeat(5) } })
+  expect(reports(seen).at(-1)).not.toHaveProperty('needsHuman')
+  expect(seen.spawned).toEqual([])
+})
+
+test('a merge-only session whose review cannot be read reports stopped with a session-stopped need, never working (TCK-97)', async ($, on) => {
+  const seen = await mergeOnlyTurn($, on, 'unreachable')
+  expect(reports(seen).map(r => r.status)).toEqual(['working', 'stopped'])
+  expect(reports(seen).at(-1)).toMatchObject({ stop: { code: 'other' }, needsHuman: { kind: 'session-stopped' } })
+  expect(seen.spawned).toEqual([])
+})
 
 test('a merge-only session whose later read of the pull request fails reports stopped, not the stale carried-over done (TCK-97)', async ($, on) => {
   const net: Net = { pullRequests: [{ number: 12, state: 'open', draft: false, ci: 'success', reviewCarriedOver: true }] }

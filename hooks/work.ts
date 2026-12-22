@@ -342,7 +342,7 @@ export async function refreshDiff($: EngineInterface) {
 export const instructionsOf = (sent: Called): string[] => (sent.ok && Array.isArray(sent.value.instructions) ? sent.value.instructions.filter((i): i is string => typeof i === 'string') : [])
 
 /** Why the mod stopped (the typed stop of report_session) and the need that goes with it, in the same call. */
-export type StopReport = { code: string; skills?: string[]; round?: number; head?: string; failure?: 'run-failed' | 'no-verdict-line'; need: { kind: 'no-clean-round' | 'session-stopped' | 'decide-finding'; note: string } }
+export type StopReport = { code: string; skills?: string[]; round?: number; head?: string; failure?: 'run-failed' | 'no-verdict-line'; need?: { kind: 'no-clean-round' | 'session-stopped' | 'decide-finding'; note: string } }
 
 async function saveStops($: EngineInterface, list: PendingStop[]) {
   await update($, unsentStops, () => list)
@@ -411,7 +411,9 @@ export async function sendWaitingStops($: EngineInterface): Promise<void> {
     const mine = started?.id === stop.session
     // The done report of a question still open is not one: it stands whatever the steward says.
     const asking = (stop.args.status === 'done' || stop.args.status === 'waiting') && started?.asked !== undefined
-    if (mine && !asking && (await read($, steward))?.phase !== 'stopped' && (await stoppedBy($)) === null) {
+    // A merge-only session has no steward: it stays stopped until a later report says otherwise.
+    const stillStopped = started?.mergeOnly === true && started.status === 'stopped'
+    if (mine && !asking && !stillStopped && (await read($, steward))?.phase !== 'stopped' && (await stoppedBy($)) === null) {
       await saveStops($, (await read($, unsentStops)).filter(w => w.session !== stop.session))
       continue
     }
@@ -536,7 +538,7 @@ export async function report($: EngineInterface, status: StartedSession['status'
     status,
     ...changedLinesOf(await read($, diffLines)),
     ...(summary === undefined ? {} : { summary: summary.slice(0, 500) }),
-    ...(stop === undefined ? {} : { stop: { code: stop.code, ...(stop.skills === undefined ? {} : { skills: stop.skills }), ...(stop.round === undefined ? {} : { round: stop.round }), ...(stop.head === undefined ? {} : { head: stop.head }), ...(stop.failure === undefined ? {} : { failure: stop.failure }) }, needsHuman: { kind: stop.need.kind, note: stop.need.note.slice(0, 200) } }),
+    ...(stop === undefined ? {} : { stop: { code: stop.code, ...(stop.skills === undefined ? {} : { skills: stop.skills }), ...(stop.round === undefined ? {} : { round: stop.round }), ...(stop.head === undefined ? {} : { head: stop.head }), ...(stop.failure === undefined ? {} : { failure: stop.failure }) }, ...(stop.need === undefined ? {} : { needsHuman: { kind: stop.need.kind, note: stop.need.note.slice(0, 200) } }) }),
   }
   const send = (body: Record<string, unknown>) => callTickit($, REPORT_TOOL, body).catch(() => ({ ok: false as const, why: 'unreachable' }))
   let sent: Called = await send(args)
