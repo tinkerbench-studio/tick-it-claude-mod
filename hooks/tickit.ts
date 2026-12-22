@@ -67,6 +67,10 @@ export async function sendTickit($: EngineInterface, tool: string, args: Record<
 export const repositoryOf = (remote: string): string | undefined => /github\.com[:/]([A-Za-z0-9-]+\/[A-Za-z0-9._-]+?)(?:\.git)?\/?$/.exec(remote.trim())?.[1]
 
 /** `refused`: Tick-it answered with an error (a refusal), as against a call that did not get an answer. */
+/** A tool call's result as a tool.call hook sees it, as text: a plain string, content blocks, or anything else as JSON. */
+export const resultText = (result: unknown): string =>
+  typeof result === 'string' ? result : Array.isArray(result) ? result.map(b => (typeof b === 'object' && b !== null && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : '')).join(' ') : JSON.stringify(result)
+
 export type Called = { ok: true; value: Record<string, unknown> } | { ok: false; why: string; refused?: true }
 
 export const textOf = (result: { content: readonly { type: string; text?: string }[] }) =>
