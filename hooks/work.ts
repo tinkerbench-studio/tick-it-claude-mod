@@ -617,9 +617,15 @@ async function setAsked($: EngineInterface, asked: StartedSession['asked']): Pro
   await $.store.set(STARTED_KEY, next)
 }
 
-/** ask_question succeeded: when the question is this started session's, the end of the turn parks it (parkOnQuestion). */
-export async function noteQuestion($: EngineInterface, session: unknown): Promise<void> {
-  if ((await read($, startedSession))?.id === session) await setAsked($, 'now')
+/**
+ * ask_question succeeded for this started session. With no answer yet, the end of the turn parks on it (parkOnQuestion). Answered in the call (its form), the
+ * session carries on: nothing is parked, and a question an earlier turn left open is no longer waited on. One this turn asked and has no answer to still is.
+ */
+export async function noteQuestion($: EngineInterface, session: unknown, answered: boolean): Promise<void> {
+  const s = await read($, startedSession)
+  if (s === null || s.id !== session) return
+  if (!answered) await setAsked($, 'now')
+  else if (typeof s.asked === 'object') await moveOnFromQuestion($)
 }
 
 /**
@@ -651,7 +657,7 @@ export async function parkOnQuestion($: EngineInterface, wrote: boolean): Promis
 }
 
 /**
- * The stewarding pane's r while a question is open: the person goes on without the answer, so the next turn end starts the round instead of waiting again.
+ * The stewarding pane's r while a question is open (and noteQuestion, for one left open when a later one is answered): the session goes on without the answer, so the next turn end starts the round instead of waiting again.
  * True when the asking turn is over and no turn is running, so there is none to end and r has to start one. The question stays open until then.
  */
 export async function moveOnFromQuestion($: EngineInterface): Promise<boolean> {
