@@ -1,7 +1,7 @@
 import type { EngineInterface } from 'claude-code'
 import { touchesUi } from './ui-evidence'
 import { globToRegExp, isTestOnlyChange } from '../scripts/ui-paths.mjs'
-import { REQUIRED_TIMEOUT_MAX_MS, REQUIRED_TIMEOUT_MS, commandText, parseRequired, plain, uncovered, uncoveredLines } from '../scripts/required-pictures.mjs'
+import { MAX_OUTPUT_BYTES, OverLimit, REQUIRED_TIMEOUT_MAX_MS, REQUIRED_TIMEOUT_MS, commandText, parseRequired, plain, uncovered, uncoveredLines } from '../scripts/required-pictures.mjs'
 import { callTickit, designHere, repositoryHere, runThere } from './tickit'
 import type { Design } from './ui-evidence'
 
@@ -53,11 +53,13 @@ export function picturesOf(value: Record<string, unknown>): Picture[] | null {
 /**
  * The lines for the pictures the repository's design.requiredPictures command lists with no confirmed picture. The command runs
  * as an argument list with no shell, the changed paths one per line on stdin. A command that cannot run (non-zero exit, no
- * answer in 60 seconds, output that is not the contract) is a line saying so: it never lets the move through silently.
+ * answer in 60 seconds, output that is not the contract) is a line saying so: it never lets the move through silently. So is one
+ * that lists more than is read (MAX_ENTRIES, MAX_OUTPUT_BYTES), in words of its own.
  */
 export async function requiredLines($: EngineInterface, command: readonly string[], changed: readonly string[], pictures: readonly Picture[]): Promise<{ lines: string[]; allUnchanged: boolean }> {
   const named = commandText(command)
   const unable = (why: string) => ({ lines: [`The repository's design.requiredPictures command (${named}) could not say which pictures are required: ${why}. Fix the command, or ask its owner, then move the ticket to In review again.`], allUnchanged: false })
+  const over = (why: string) => ({ lines: [`The repository's design.requiredPictures command (${named}) lists more than the gate reads: ${why}. Split the change into smaller ones, or ask a person, then move the ticket to In review again.`], allUnchanged: false })
   try {
     let set = NaN
     try {
@@ -75,14 +77,14 @@ export async function requiredLines($: EngineInterface, command: readonly string
       if (Date.now() - started >= ms * 0.9) return unable(`it did not finish in ${ms >= 1000 ? `${Math.round(ms / 1000)} seconds` : `${ms} ms`}`)
       throw error
     }
-    if (ran.isStdoutTruncated) return unable('its output was longer than the engine keeps')
+    if (ran.isStdoutTruncated) return over(`its output is over the limit of ${MAX_OUTPUT_BYTES} bytes`)
     if (ran.exitCode !== 0) return unable(`it exited with ${ran.exitCode}${plain(ran.stderr) === '' ? '' : `: ${plain(ran.stderr)}`}`)
     let found: ReturnType<typeof parseRequired>
     try {
       found = parseRequired(ran.stdout)
     } catch (error) {
-      // Its own fixed wording: it names no value the command printed.
-      return unable((error as Error).message)
+      // Its own fixed wording: it names no value the command printed, only how many entries it listed.
+      return error instanceof OverLimit ? over(error.message) : unable((error as Error).message)
     }
     return { lines: uncoveredLines(uncovered(found.required, pictures.map(fileName)), found.touched), allUnchanged: found.required.length > 0 && found.required.every(r => r.unchanged === true) }
   } catch (error) {

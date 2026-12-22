@@ -9,12 +9,13 @@
 // A <name>-before / <name>-after picture pair under --pictures-under whose bytes are identical fails too, naming the pair:
 // the sample does not show the change (tinkerbench-studio/tick-it#TCK-1615 refuses the same pair at upload).
 // --required-pictures runs the config's design.requiredPictures command (scripts/required-pictures.mjs), prints the stories and pages it says the
-// change touches and names each required picture that --pictures or --pictures-dir do not cover; a command that cannot run fails the check.
+// change touches and names the required pictures that --pictures or --pictures-dir do not cover (the first few, with a count, when there are
+// many); a command that cannot run, or lists more than is read (MAX_ENTRIES, MAX_OUTPUT_BYTES), fails the check.
 // Exit 0 when it passes, 1 when pictures are committed, a pair is identical or a required picture is missing, 2 on a wrong call.
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { REQUIRED_TIMEOUT_MS, commandText, parseRequired, plain, uncovered, uncoveredLines } from './required-pictures.mjs'
+import { MAX_OUTPUT_BYTES, OverLimit, REQUIRED_TIMEOUT_MS, commandText, parseRequired, plain, uncovered, uncoveredLines } from './required-pictures.mjs'
 import { globToRegExp, isTestOnlyChange, isUiPath, patchLines } from './ui-paths.mjs'
 
 const DEFAULT_PICTURES = 'docs/change-screenshots/'
@@ -57,10 +58,12 @@ export function requiredCommand(text) {
   return Array.isArray(command) && command.length > 0 && command.every(s => typeof s === 'string' && s !== '') ? command : null
 }
 
-/** Runs the command (no shell) with the changed paths on stdin; answers the problems: required pictures none given covers, or why it could not say. */
+/** Runs the command (no shell) with the changed paths on stdin; answers the problems: required pictures none given covers, that it lists too much, or why it could not say. */
 export function requiredProblems(command, changed, given, timeout = REQUIRED_TIMEOUT_MS) {
-  const ran = spawnSync(command[0], command.slice(1), { input: `${changed.join('\n')}\n`, encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 1 << 22, shell: false })
+  const ran = spawnSync(command[0], command.slice(1), { input: `${changed.join('\n')}\n`, encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: MAX_OUTPUT_BYTES, shell: false })
   const unable = why => [`the design.requiredPictures command (${commandText(command)}) could not say which pictures are required: ${why}`]
+  const over = why => [`the design.requiredPictures command (${commandText(command)}) lists more than is read: ${why}`]
+  if (ran.error?.code === 'ENOBUFS') return over(`its output is over the limit of ${MAX_OUTPUT_BYTES} bytes`)
   if (ran.error) return unable(ran.error.code === 'ETIMEDOUT' ? 'it did not finish in time' : plain(ran.error.message))
   if (ran.status !== 0) return unable(`it exited with ${ran.status}${plain(ran.stderr) === '' ? '' : `: ${plain(ran.stderr)}`}`)
   try {
@@ -68,7 +71,7 @@ export function requiredProblems(command, changed, given, timeout = REQUIRED_TIM
     console.log(`touches ${found.touched.filter(t => t.kind === 'story').length} stories and ${found.touched.filter(t => t.kind === 'page').length} pages${found.touched.map(t => `\n  ${t.kind} ${t.id}`).join('')}`)
     return uncoveredLines(uncovered(found.required, given), found.touched)
   } catch (error) {
-    return unable(error.message)
+    return error instanceof OverLimit ? over(error.message) : unable(error.message)
   }
 }
 
