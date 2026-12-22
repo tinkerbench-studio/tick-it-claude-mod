@@ -630,6 +630,12 @@ export async function noteQuestion($: EngineInterface, session: unknown, answere
   else if (typeof s.asked === 'object') await moveOnFromQuestion($)
 }
 
+/** Whether the session is waiting on an open question of its ticket, so no prompt of the mod's own goes to it (TCK-169); not one `r` moved on from. */
+export async function questionOpen($: EngineInterface, ticket: string): Promise<boolean> {
+  const s = await read($, startedSession)
+  return s?.ticket === ticket && s.asked !== undefined && s.askedMovedOn !== true
+}
+
 /**
  * The end of a main-loop turn of a session with a question open. True when the session is at rest on it: the turn asked it, or changed nothing since, so it is
  * reported done (never stopped, which would withdraw the question; waiting when Tick-it refuses done) and the turn's end does nothing else. A later turn that did
