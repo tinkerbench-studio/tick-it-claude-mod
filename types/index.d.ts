@@ -94,6 +94,8 @@ export type ReviewRun = {
   costUsd?: number
   blocking?: number
   optional?: number
+  /** The file holding the reviewer's whole answer, beside the session's audit file; the fix prompt names it. Kept locally, never sent to Tick-it. */
+  report?: string
   /** The BLOCKING lines, handed to the fix round. */
   findings?: string[]
   /** Every BLOCKING and OPTIONAL line as a finding, sent to Tick-it as the run's findings. */

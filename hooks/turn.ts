@@ -8,7 +8,7 @@ import { gaveVerdict, optionalOnly, correction, failure, failureOf, missingVerdi
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
 import { checkoutDir, runThere } from './tickit'
-import { log, noteTurn, takeTurn } from './log'
+import { log, noteTurn, saveReport, takeTurn } from './log'
 import { addSpend, stoppedBy } from './backstops'
 import { saveResume } from './resume'
 
@@ -342,9 +342,12 @@ export const registerTurn: Register = on => {
     }
     // A run already ended (its time box, a lost agent, or an answer taken before) takes no other answer.
     if (run.status !== 'running') {
+      if (e.answer.trim() !== '') await saveReport($, run, e.answer)
       if (e.reason === 'answer' && readVerdict(e.answer) !== undefined) await unrecorded($, e.agentId, run.ticket, `by a ${run.skill} run that had already ended`, [run.skill])
       return done
     }
+    // The whole answer is kept in a file, whatever it says (TCK-163): the findings below are only part of it.
+    const reportFile = e.answer.trim() === '' ? undefined : await saveReport($, run, e.answer)
     const usage: ReviewUsage | undefined =
       e.usage === undefined
         ? undefined
@@ -405,7 +408,7 @@ export const registerTurn: Register = on => {
         const known = new Set((await read($, reviews)).map(r => r.agentId))
         const agentId = spawned.deny === undefined ? (spawned.agentId ?? (await $.agent.list()).find(a => a.description === description && !known.has(a.id))?.id) : undefined
         if (agentId !== undefined) {
-          retry = { ...run, description, agentId, model: spawned.model ?? run.model, startedAt: started, status: 'running', ...(ask ? { asked: true as const, retry: undefined } : { retry: true as const, asked: undefined }), failure: undefined, tail: undefined, blocking: undefined, optional: undefined, findings: undefined, items: undefined, verdicts: undefined, usage: undefined, costUsd: undefined, durationMs: undefined }
+          retry = { ...run, description, agentId, model: spawned.model ?? run.model, startedAt: started, status: 'running', ...(ask ? { asked: true as const, retry: undefined } : { retry: true as const, asked: undefined }), failure: undefined, tail: undefined, blocking: undefined, optional: undefined, findings: undefined, items: undefined, verdicts: undefined, report: ask ? reportFile : undefined, usage: undefined, costUsd: undefined, durationMs: undefined }
         } else notRetried = { why: 'spawn-refused', error: (spawned.deny ?? 'no agent id').replace(/[^A-Za-z0-9_.:#/,-]+/g, '_').slice(0, 100) }
       }
       if (notRetried !== undefined) await log($, 'debug', 'run-not-run-again', { ticket: run.ticket, round: run.round, skill: run.skill, ...notRetried })
@@ -418,6 +421,8 @@ export const registerTurn: Register = on => {
               model,
               status,
               ...(voided === undefined ? {} : { voided }),
+              // A run asked only for its verdict line keeps the first answer's file, the full report; its own answer is saved beside it.
+              ...(reportFile === undefined || r.report !== undefined ? {} : { report: reportFile }),
               ...(status === 'failed' ? { failure: failureOf(e.answer, e.reason), tail: tailOf(e.answer) } : {}),
               durationMs: e.durationMs,
               usage,
