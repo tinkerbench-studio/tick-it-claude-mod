@@ -358,3 +358,14 @@ for (const status of ['Ready', 'Done']) {
     expect(w.seen.ticketCalls.slice(before).find(c => c.tool === 'create_ticket')?.args.repository).toBe('acme/other')
   })
 }
+
+test('a question stays open when the shell moves to another checkout between turns', async ($, on) => {
+  const w = world(on)
+  await taken($, w, WEB)
+  await $.tool.call({ tool: 'mcp__plugin_tick-it_tickit__ask_question', tool_use_id: 'tu-q', repository: 'acme/web-app', key: 'TCK-151', session: 's_abc12345', text: 'Which store?', choices: ['D1', 'KV'] } as never)
+  await $.turn.complete(finishTurn(undefined, 'Asked.'))
+  w.shell.cwd = OTHER
+  w.seen.advance(60_000)
+  await $.turn.complete(finishTurn(undefined, 'Looked around.'))
+  expect(reports(w.seen).map(r => r.status)).toEqual(['working', 'done'])
+})
