@@ -12,6 +12,7 @@ import { queue, flush, plural } from './outbox'
 import { AREA_SKILL_DIR, AREA_NAMES, areaSkill, changesFor, parseChanges, touchedAreas, touchedLine, unknownChanges } from './security-areas'
 import type { Changes, Touched } from './security-areas'
 import { log, quote } from './log'
+import { uploadReports } from './upload-reports'
 import { saveResume } from './resume'
 import { preReviewLines } from './pre-checks'
 
@@ -859,6 +860,8 @@ export async function setSteward($: EngineInterface, next: Steward | null, stop?
     const repository = await repositoryHere($)
     if (repository !== undefined) await callTickit($, 'set_needs_human', { repository, key: next.ticket, kind: stop.need.kind, note: stop.need.note.slice(0, 200) }).catch(() => undefined)
   }
+  // Stewarding ended with no Tick-it session whose report would upload (TCK-167).
+  if ((next?.phase === 'done' || next?.phase === 'stopped') && (await read($, startedSession))?.ticket !== next.ticket) await uploadReports($, next.ticket)
 }
 
 /** The mod stops stewarding: one report_session call with status stopped, the stop reason and the need, never a report followed by set_needs_human. */

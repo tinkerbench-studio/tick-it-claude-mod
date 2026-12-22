@@ -86,17 +86,26 @@ let writing: Promise<unknown> = Promise.resolve()
 let written: { file: string; text: string; lines: string[]; seq: number } | undefined
 
 /** This session's audit folder (the repository's) and file; undefined with no home folder or no session id. */
-export async function auditPlace($: EngineInterface): Promise<{ dir: string; file: string } | undefined> {
+export async function auditPlace($: EngineInterface, of?: string): Promise<{ dir: string; file: string } | undefined> {
   const home = await $.env.get('HOME')
   const session = await $.session.id()
   if (!home || !session) return undefined
-  const repository = (await repositoryHere($)) ?? 'no-repository'
+  const repository = of ?? (await repositoryHere($)) ?? 'no-repository'
   const dir = `${home}/${AUDIT_DIR}/${repository.toLowerCase().replace('/', '__')}`
   return { dir, file: `${dir}/${cleanField(session) === '<omitted>' ? 'session' : session}.jsonl` }
 }
 
 /** Where a session's report files are: the folder beside its audit file, named as the file is without `.jsonl`. */
 const reportsOf = (file: string): string => file.replace(/\.jsonl$/, '')
+
+/** The paths of this session's audit file in the repository's folder and of the reports saved for the ticket beside it; only those that exist. */
+export async function sessionFiles($: EngineInterface, repository: string, ticket: string): Promise<string[]> {
+  const where = await auditPlace($, repository)
+  if (where === undefined) return []
+  const folder = reportsOf(where.file)
+  const reports = (await $.fs.list(folder).catch(() => [])).filter(f => f.kind === 'file' && f.name.startsWith(`${ticket}-r`) && f.name.endsWith('.md'))
+  return [...((await $.fs.exists(where.file)) ? [where.file] : []), ...reports.map(f => `${folder}/${f.name}`).sort()]
+}
 
 /**
  * Saves a reviewer's whole answer (redacted) as `<ticket>-r<round>-<skill>.md` in the session's report folder; a second run of the reviewer in the round gets `-2`, then `-3`.

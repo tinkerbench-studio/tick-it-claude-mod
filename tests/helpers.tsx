@@ -68,6 +68,8 @@ export type Seen = {
   statuses: (string | undefined)[]
   /** Each pane the mod opened. */
   opened: string[]
+  /** The files on the fake Tick-it's tickets (not on a note), as add_attachment and remove_attachment left them. */
+  attachments: { id: string; ticket: string; name: string; size: number; text: string }[]
   /** Each record_runs call the mod made, with the server name it used. */
   recorded: { server: string; args: { session: string; repository: string | null; runs: Record<string, unknown>[] } }[]
   /** The fake Tick-it's tickets, as its ticket tools left them. */
@@ -90,6 +92,9 @@ export type Seen = {
  */
 export type Net = {
   connected?: boolean
+  /** add_attachment is refused with this text, and list_attachments fails. */
+  attachRefusal?: string
+  listAttachmentsFails?: boolean
   /** list_tickets fails (the board cannot be read) while the other tools answer. */
   listFails?: boolean
   /** The named tool's reply is too large for Claude Code, which passes on its note in place of the answer. */
@@ -175,7 +180,8 @@ export const engine = (
   net: Net = {},
 ): Seen => {
   let lastKey = 'TCK-143'
-  const seen: Seen = { audit: auditStore(), written: [], spawned: [], tools: [], submitted: [], contexts: [], toasts: [], statuses: [], opened: [], advance: () => undefined, recorded: [], server: SAMPLE(), ticketCalls: [], processes: [] }
+  let attached = 0
+  const seen: Seen = { attachments: [], audit: auditStore(), written: [], spawned: [], tools: [], submitted: [], contexts: [], toasts: [], statuses: [], opened: [], advance: () => undefined, recorded: [], server: SAMPLE(), ticketCalls: [], processes: [] }
   const answer = (value: Record<string, unknown>) => ({
     // As $.mcp.call hands a plugin a reply: the content blocks only, never structuredContent.
     value: { isError: false, content: [{ type: 'text', text: JSON.stringify(value) }] },
@@ -261,7 +267,18 @@ export const engine = (
       }
       if (e.tool === 'start_session') return answer({ session: { id: 's_new1234567' }, local: { link: `claude-cli://open?q=work+on+${String(a.key)}` } })
       if (e.tool === 'add_attachment' && a.ticket === 'TCK-404') return refuse('No ticket TCK-404 in acme/web-app.')
-      if (e.tool === 'add_attachment') return answer({ attachment: { id: 'att1', name: a.name, type: a.type } })
+      if (e.tool === 'list_attachments') return net.listAttachmentsFails === true ? refuse('Tick-it is down') : answer({ attachments: seen.attachments.filter(f => f.ticket === a.ticket) })
+      if (e.tool === 'remove_attachment') {
+        seen.attachments = seen.attachments.filter(f => f.id !== a.id)
+        return answer({ removed: a.id })
+      }
+      if (e.tool === 'add_attachment') {
+        if (net.attachRefusal !== undefined) return refuse(net.attachRefusal)
+        const id = `att${++attached}`
+        const bytes = atob(String(a.content ?? ''))
+        if (a.note === undefined) seen.attachments.push({ id, ticket: String(a.ticket), name: String(a.name), size: bytes.length, text: bytes })
+        return answer({ attachment: { id, name: a.name, type: a.type } })
+      }
       if (e.tool === 'create_ticket') {
         const ticket: Remote = { key: `TCK-${200 + seen.server.length}`, title: String(a.title), epic: null, size: a.size as Remote['size'], status: 'Ready', acceptance: [], assignee: null }
         seen.server.push(ticket)
