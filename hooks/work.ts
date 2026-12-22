@@ -36,6 +36,8 @@ const pullRequest = atom({ plugin: 'tick-it', key: 'pullRequest' } as const, nul
 const pullRequestError = atom({ plugin: 'tick-it', key: 'pullRequestError' } as const, null)
 const pendingInstructions = atom({ plugin: 'tick-it', key: 'pendingInstructions' } as const, [] as string[])
 /** Stop reports Tick-it has not taken yet, sent again with the outbox. */
+// ask_question calls still running (their form is showing): Tick-it has the question by then (TCK-169).
+const askingCalls = atom({ plugin: 'tick-it', key: 'askingCalls' } as const, 0)
 const unsentStops = atom({ plugin: 'tick-it', key: 'unsentStops' } as const, [] as PendingStop[])
 /** A report_session answer carried a resume instruction: the next check-in acts on it. */
 const resumeAsked = atom({ plugin: 'tick-it', key: 'resumeAsked' } as const, false)
@@ -620,7 +622,7 @@ async function setAsked($: EngineInterface, asked: StartedSession['asked']): Pro
 }
 
 /**
- * ask_question succeeded for this started session. With no answer yet, the end of the turn parks on it (parkOnQuestion). Answered in the call (its form), the
+ * ask_question stored a question for this started session. With no answer yet, the end of the turn parks on it (parkOnQuestion). Answered in the call (its form), the
  * session carries on: nothing is parked, and a question an earlier turn left open is no longer waited on. One this turn asked and has no answer to still is.
  */
 export async function noteQuestion($: EngineInterface, session: unknown, answered: boolean): Promise<void> {
@@ -630,10 +632,33 @@ export async function noteQuestion($: EngineInterface, session: unknown, answere
   else if (typeof s.asked === 'object') await moveOnFromQuestion($)
 }
 
-/** Whether the session is waiting on an open question of its ticket, so no prompt of the mod's own goes to it (TCK-169); not one `r` moved on from. */
+/** Whether the session is waiting on an open question of its ticket, or an ask_question call is still running, so no prompt of the mod's own goes to it (TCK-169); not one `r` moved on from. */
 export async function questionOpen($: EngineInterface, ticket: string): Promise<boolean> {
   const s = await read($, startedSession)
-  return s?.ticket === ticket && s.asked !== undefined && s.askedMovedOn !== true
+  return s?.ticket === ticket && ((await read($, askingCalls)) > 0 || (s.asked !== undefined && s.askedMovedOn !== true))
+}
+
+/** What Claude Code says of a call whose form nobody filled in time. Tick-it saves the question before it shows the form, so these words mean it is stored. */
+const FORM_TIMED_OUT = /asked the user a question, and no answer came before the time limit/
+
+/**
+ * ask_question ended as an error. A form nobody filled in time does that though Tick-it has the question, and a refused call stored nothing, so Tick-it is asked
+ * which: this session's questions (list_sessions). An open one with this text is noted as any unanswered one. One already answered (on the ticket, while the form
+ * showed) is not waited on: a report brings its answer. When Tick-it cannot say, the timeout's own words decide.
+ */
+export async function noteFailedQuestion($: EngineInterface, call: { repository?: unknown; key?: unknown; session?: unknown; text?: unknown }, error: string): Promise<void> {
+  const s = await read($, startedSession)
+  if (s === null || s.id !== call.session) return
+  const got = await callTickit($, 'list_sessions', { repository: call.repository, key: call.key, limit: 5 }).catch(() => undefined)
+  const sessions = got?.ok === true && Array.isArray(got.value.sessions) ? (got.value.sessions as { id?: unknown; questions?: { text?: unknown; state?: unknown }[] }[]) : []
+  const questions = sessions.find(one => one.id === s.id)?.questions
+  if (questions === undefined) {
+    if (FORM_TIMED_OUT.test(error)) await noteQuestion($, s.id, false)
+    return
+  }
+  const states = questions.filter(q => q.text === call.text).map(q => q.state)
+  if (states.includes('open')) await noteQuestion($, s.id, false)
+  else if (states.includes('answered')) await report($, 'working', 'Continuing; the question was answered.', true)
 }
 
 /**

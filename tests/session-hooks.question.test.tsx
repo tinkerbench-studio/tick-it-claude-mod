@@ -376,6 +376,121 @@ test('an answer in a result of content blocks is read the same', async ($, on) =
   expect(statuses(seen)).toEqual(['working', 'working'])
 })
 
+// TCK-162: a form nobody fills in time ends ask_question as an error, though Tick-it has stored the question.
+const TIMEOUT = 'tool "ask_question" timed out after 60s. The server asked the user a question, and no answer came before the time limit.'
+const REFUSAL = 'TCK-151 has no session s_abc12345.'
+/** Tick-it's list_sessions answer: this session and the question it asked, in the given state. */
+const stored = (state: 'open' | 'answered') => [{ id: 's_abc12345', questions: [{ id: 'q_1', text: 'Which store?', state }] }]
+/** ask_question ends as this error; every other tool is the engine's. */
+const failing = (on: Parameters<typeof engine>[0], error: string) => on('tool.call', { tool: ASK }, () => ({ result: error, isError: true }) as never)
+
+test('a fix turn whose ask_question timed out with the question stored is parked on it: done, no fix prompt and no next round', async ($, on) => {
+  failing(on, TIMEOUT)
+  const seen = await askedFixing($, on, { sessions: stored('open') })
+  const before = seen.submitted.length
+  await end($, 'Which way should the fix go?')
+  expect(statuses(seen).at(-1)).toBe('done')
+  expect(reports(seen).at(-1)).toMatchObject({ summary: 'Asked a question on TCK-151; waiting for the answer.' })
+  expect(seen.submitted).toHaveLength(before)
+  expect(seen.spawned).toHaveLength(1)
+  expect(closing(seen)).toEqual([])
+})
+
+test('the answer to a question whose form timed out goes to Claude, and the next round then starts', async ($, on) => {
+  failing(on, TIMEOUT)
+  const instructions: string[] = []
+  const seen = await askedFixing($, on, { sessions: stored('open'), reportInstructions: instructions })
+  await end($, 'Which way should the fix go?')
+  instructions.push(ANSWER)
+  const next = await $.prompt.submit(typed('Is it answered?'))
+  expect(contextOf(next)).toContain(ANSWER)
+  expect(seen.spawned).toHaveLength(1)
+  await end($, 'Read the answer; nothing to change.')
+  expect(seen.spawned).toHaveLength(2)
+})
+
+test('an ask_question Tick-it refused stored nothing, so the fix turn is not parked and the next round starts', async ($, on) => {
+  failing(on, REFUSAL)
+  const seen = await askedFixing($, on, { sessions: [{ id: 's_abc12345', questions: [] }] })
+  await end($, 'Carried on.')
+  expect(statuses(seen)).not.toContain('done')
+  expect(seen.spawned).toHaveLength(2)
+})
+
+test('a question asked while the reviewers run, its form timed out: no fix prompt is sent and no next round starts', async ($, on) => {
+  failing(on, TIMEOUT)
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL_ONLY, { sessions: stored('open') })
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+  await finishReview($)
+  await end($, 'Built it.')
+  await ask($)
+  await end($, 'I asked who should finish it.')
+  expect(statuses(seen).at(-1)).toBe('done')
+  const before = seen.submitted.length
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: wrong\nVERDICT: changes'))
+  expect(seen.submitted).toHaveLength(before)
+  await $.prompt.submit(typed('Anything yet?'))
+  await end($, 'Waiting for the answer.')
+  expect(seen.spawned).toHaveLength(1)
+  expect(statuses(seen).at(-1)).toBe('done')
+})
+
+test('a timed-out question already answered on the ticket is not waited on: a report brings the answer before the next round', async ($, on) => {
+  failing(on, TIMEOUT)
+  const instructions: string[] = []
+  const net: Net = { sessions: stored('answered'), reportInstructions: instructions }
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL_ONLY, net)
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+  await finishReview($)
+  await end($, 'Built it.')
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: wrong\nVERDICT: changes'))
+  instructions.push(ANSWER)
+  await ask($)
+  await end($, 'The form timed out.')
+  expect(statuses(seen)).not.toContain('done')
+  expect(seen.submitted.filter(t => t.includes(ANSWER))).toHaveLength(1)
+  expect(seen.spawned).toHaveLength(1)
+})
+
+test('with Tick-it’s sessions unreadable, the time-out’s own message still parks the session', async ($, on) => {
+  failing(on, TIMEOUT)
+  const seen = await askedFixing($, on)
+  await end($, 'Which way should the fix go?')
+  expect(statuses(seen).at(-1)).toBe('done')
+  expect(seen.spawned).toHaveLength(1)
+})
+
+test('with Tick-it’s sessions unreadable, another error parks nothing', async ($, on) => {
+  failing(on, REFUSAL)
+  const seen = await askedFixing($, on)
+  await end($, 'Carried on.')
+  expect(statuses(seen)).not.toContain('done')
+  expect(seen.spawned).toHaveLength(2)
+})
+
+test('a refused ask_question leaves an earlier question with other words out of it: nothing is parked or collected', async ($, on) => {
+  failing(on, REFUSAL)
+  const questions = [{ id: 'q_1', text: 'Which queue?', state: 'open' }, { id: 'q_2', text: 'Which region?', state: 'answered' }]
+  const seen = await askedFixing($, on, { sessions: [{ id: 's_abc12345', questions }] })
+  await end($, 'Carried on.')
+  expect(statuses(seen)).not.toContain('done')
+  expect(reports(seen).filter(r => r.summary === 'Continuing; the question was answered.')).toEqual([])
+  expect(seen.spawned).toHaveLength(2)
+})
+
+test('an ask_question of another session that timed out parks nothing', async ($, on) => {
+  failing(on, TIMEOUT)
+  const seen = engine(on, { lines: 0 }, true, SKILLS)
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+  await ask($, 's_other123')
+  seen.advance(60_000)
+  await end($, 'Carried on.')
+  expect(statuses(seen)).toEqual(['working', 'working'])
+})
+
 // TCK-169: reviewers still running when the asking turn ends must not send their fix prompt to a session waiting on a person.
 const FIX = 'Round 1 review of TCK-151 found 1 blocking finding.'
 const fixPrompts = (seen: Seen) => seen.submitted.filter(t => t.includes(FIX))
@@ -443,3 +558,27 @@ test('r sends the findings held for an open question, after an s stop too', asyn
   await ui.press({ key: 'review-again' })
   expect(fixPrompts(seen)).toHaveLength(1)
 })
+
+for (const form of ['timed out', 'answered'] as const)
+  test(`a round that settles while the ask_question form is showing holds its fix prompt (form ${form})`, async ($, on) => {
+    const whileShowing: number[] = []
+    let submitted = () => 0
+    on('tool.call', { tool: ASK }, async () => {
+      await $.turn.complete(finishTurn('agent-1', 'BLOCKING: wrong\nVERDICT: changes'))
+      whileShowing.push(submitted())
+      return (form === 'answered' ? { result: result('answered') } : { result: TIMEOUT, isError: true }) as never
+    })
+    const seen = engine(on, { lines: 10 }, true, PRINCIPAL_ONLY, { sessions: stored('open') })
+    submitted = () => fixPrompts(seen).length
+    await start($)
+    await $.prompt.submit(typed(STARTED))
+    await finishReview($)
+    await end($, 'Built it.')
+    await $.prompt.submit(typed('Anything to decide?'))
+    await ask($)
+    await end($, 'Asked.')
+    expect(whileShowing).toEqual([0])
+    // Answered in the form, the turn's end sends it; timed out, it stays held.
+    expect(fixPrompts(seen)).toHaveLength(form === 'answered' ? 1 : 0)
+    expect(seen.spawned).toHaveLength(1)
+  })
