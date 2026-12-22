@@ -353,6 +353,10 @@ A pull request the steward cannot read counts as a blocking finding too: the rou
 
 The cloud steward (the brief of a session Tick-it starts on claude.ai) follows the same rules, step 5 of its procedure.
 
+## Spike: stopping a passing CI result from waking the session (TCK-165)
+
+Nothing here is behaviour of the mod: it is what an investigation found. By the types of Claude Code 2.1.355, a delivery raises `session.receive` before it is queued (with a parsed `event` for a wake the server rendered, and a `{ consumed }` answer that takes it), and a prompt that enters the session raises `prompt.submit` (with `text` and `origin`, and a `{ drop }` answer). What a real CI result and comment raise is not yet recorded here.
+
 ## Time and cost
 
 For each reviewer run, tick-it records the following from its `turn.complete`:
