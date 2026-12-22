@@ -721,6 +721,8 @@ async function checkCiWait($: EngineInterface): Promise<void> {
   if (!(await waiting())) return
   const runs = (await hereRuns($)).filter(r => r.ticket === s.ticket && r.round === s.round && r.notApplicable === undefined)
   const running = runs.some(r => r.status === 'running')
+  // Each reviewer's newest run speaks for it: a failed run whose retry came back says nothing any more.
+  const newest = [...new Map(runs.map(r => [r.skill, r])).values()]
   const open = readable && pr !== null && pr.state === 'open'
   const moved = open && pr.headSha !== undefined && pr.headSha !== head
   // A pull request no longer open has no CI to wait for: the reviewer starts, as for a ticket with none.
@@ -736,7 +738,7 @@ async function checkCiWait($: EngineInterface): Promise<void> {
     await setSteward($, rest)
     await log($, 'info', 'ci-wait-head-moved', { ticket: s.ticket, round: s.round })
     // What the others found goes to the fix as usual; with nothing to fix the new head gets its own round (the same number when no reviewer ran).
-    if (runs.some(r => r.status === 'failed' || (r.blocking ?? 0) > 0)) return settleRound($, rest)
+    if (newest.some(r => r.status === 'failed' || (r.blocking ?? 0) > 0)) return settleRound($, rest)
     const t = (await read($, tickets)).find(one => one.id === s.ticket)
     if (t !== undefined) await startRound($, t, runs.length > 0 ? s.round + 1 : s.round, s.ticking, s.afterStop === true ? 'after-stop' : 'after-fix')
     return
@@ -744,7 +746,7 @@ async function checkCiWait($: EngineInterface): Promise<void> {
 
   if (!finished) {
     if ((await $.clock.now()) - since < CI_WAIT_MS) return
-    const unfixed = runs.flatMap(r => (r.findings ?? []).map(line => `[${r.skill}] ${line}`))
+    const unfixed = newest.flatMap(r => (r.findings ?? []).map(line => `[${r.skill}] ${line}`))
     const next = unfixed.length === 0 ? 'r reviews again.' : `r sends the ${unfixed.length} blocking finding${unfixed.length === 1 ? '' : 's'} to fix.`
     const note = `CI on head ${head.slice(0, 12)} of pull request #${number} did not finish within ${CI_WAIT_MS / 60_000} minutes, so ${names} did not review it (round ${s.round}). ${next}`
     await decided($, 'warn', 'round-settled', { ticket: s.ticket, round: s.round, outcome: 'stopped-ci-pending' })

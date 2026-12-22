@@ -253,3 +253,15 @@ test('the stop button during a wait in which no reviewer had started costs no ro
   await pass()
   expect(started(seen)).toEqual([ROUND1('tests')])
 })
+
+test('a head that moves after a failed run whose retry came back clean gets the next round, where the tests reviewer reads it', async ($, on) => {
+  const { seen, pr, pass, diff } = await done($, on)
+  await $.turn.complete(finishTurn('agent-1', 'No verdict here.'))
+  await $.turn.complete(finishTurn('agent-2', 'VERDICT: clean'))
+  pr.headSha = MOVED
+  diff.headNow = MOVED
+  pr.ci = 'success'
+  await pass()
+  expect(status(seen)).toBe('In review')
+  expect(started(seen)).toContain('tick-it review: tests on TCK-143, round 2')
+})
