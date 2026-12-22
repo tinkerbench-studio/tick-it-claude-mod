@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 import type { ReviewRun, ReviewUsage, WorkRun } from '../types'
-import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS } from './state'
+import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS, STOP_CODES } from './state'
 import { findCurrent, refreshPullRequest, statusOnTickit, showStatus } from './board'
 import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish, stopHeartbeat, parkOnQuestion, handOverQuestionAnswer } from './work'
 import { gaveVerdict, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn } from './reviews'
@@ -149,7 +149,7 @@ export const registerTurn: Register = on => {
               await update($, pendingInstructions, pending => pending.filter(i => !i.startsWith('tick-it: Tick-it refused the done report')))
               const reason = sent === undefined || sent.ok ? 'Tick-it could not be reached' : sent.why.replace(/[^\x20-\x7e]+/g, ' ').trim().slice(0, 120)
               const note = `The merge-only session for ${session.ticket} could not report done: ${reason}.`
-              await report($, 'stopped', note, true, { code: 'other', ...(pr.headSha === undefined ? {} : { head: pr.headSha }), need: { kind: 'session-stopped', note } })
+              await report($, 'stopped', note, true, { code: STOP_CODES.other, ...(pr.headSha === undefined ? {} : { head: pr.headSha }), need: { kind: 'session-stopped', note } })
             }
           } else {
             // Only an open pull request that was read, now, can say the review does not carry over (reviewCarriedOver is absent when false). One still conflicting was not merged (a conflict that is not trivial): a person decides.
@@ -158,7 +158,7 @@ export const registerTurn: Register = on => {
             const why = notCarried ? 'the pushed head is not one whose review carries over (reviewCarriedOver is not true)' : openNow ? 'the pull request still conflicts with its base' : 'Tick-it could not say whether the review carries over'
             const note = `The merge-only session for ${session.ticket} ended: ${why}.`
             const head = pr?.headSha === undefined ? {} : { head: pr.headSha }
-            await report($, 'stopped', note, true, notCarried ? { code: 'review-needed', ...head } : { code: 'other', ...head, need: { kind: 'session-stopped', note } })
+            await report($, 'stopped', note, true, notCarried ? { code: STOP_CODES.reviewNeeded, ...head } : { code: STOP_CODES.other, ...head, need: { kind: 'session-stopped', note } })
           }
           return done
         }
@@ -277,7 +277,7 @@ export const registerTurn: Register = on => {
         if (loop.count >= LOOP_AT && !loop.stopped) {
           await update($, promptLoop, v => ({ ...v, stopped: true }))
           const note = `The mod submitted the same kind of prompt ${loop.count} turns in a row and nothing changed (${(began?.text ?? '').split('\n')[0]?.slice(0, 100)}), so it submits no more until a person types a prompt or Tick-it asks to resume.`
-          await report($, 'stopped', note, true, { code: 'prompt-loop', ...(headNow === '' ? {} : { head: headNow }), need: { kind: 'session-stopped', note } })
+          await report($, 'stopped', note, true, { code: STOP_CODES.promptLoop, ...(headNow === '' ? {} : { head: headNow }), need: { kind: 'session-stopped', note } })
         }
         let pending = (await read($, steward))?.phase === 'reviewing' ? [] : await read($, pendingInstructions)
         // An answer handed over this way ends the waiting: the session is working on it.

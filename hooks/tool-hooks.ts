@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import type { TicketSize } from '../types'
-import { SIZES, REQUEST_REVIEW_TOOL, ASK_TOOL } from './state'
+import { SIZES, REQUEST_REVIEW_TOOL, ASK_TOOL, STOP_CODES } from './state'
 import { areaNudge, touchedAreas } from './security-areas'
 import { ruleFor } from './rules'
 import { log } from './log'
@@ -118,7 +118,7 @@ export const registerTools: Register = on => {
     await log($, 'debug', 'round-settled', { ticket: s.ticket, round: s.round, outcome: 'stopped-recommend-accepted' })
     const rev = await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined)
     const head = rev !== undefined && rev.exitCode === 0 ? rev.stdout.trim() : ''
-    await setSteward($, { ...s, phase: 'stopped', stoppedBy: 'mod', note: `Claude recommends accepting a finding after round ${s.round}; no further round until a person decides.` }, { code: 'other', round: s.round, ...(head === '' ? {} : { head }), need: { kind: 'decide-finding', note: input.note } })
+    await setSteward($, { ...s, phase: 'stopped', stoppedBy: 'mod', note: `Claude recommends accepting a finding after round ${s.round}; no further round until a person decides.` }, { code: STOP_CODES.other, round: s.round, ...(head === '' ? {} : { head }), need: { kind: 'decide-finding', note: input.note } })
     return ran
   })
 

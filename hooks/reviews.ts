@@ -1,7 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { OutboxRun, PullRequestView, ReviewRun, ReviewUsage, Steward, Ticket, TicketSize, TickitRound } from '../types'
-import { SIZES, REVIEWS_KEY, SKILLS_DIR, OLD_SKILLS_DIR, BASES_DIR, KEEP_REVIEWS, MAX_FINDING_TEXT, PRICES, WARN_AT } from './state'
+import { SIZES, REVIEWS_KEY, SKILLS_DIR, OLD_SKILLS_DIR, BASES_DIR, KEEP_REVIEWS, MAX_FINDING_TEXT, PRICES, WARN_AT, STOP_CODES } from './state'
+import type { StopCode } from './state'
 import { callTickit, fetchInstructions, fetchModConfig, hasModLimits, madeHere, repositoryHere, reviewBudgetOf, roundLimit, actualSizeOf, checkoutDir, noCheckoutText, runThere } from './tickit'
 import { setStatus, showStatus, refreshPullRequest, failingChecksText, servedConfig, RECHECK_LINES } from './board'
 import { report, submitPrompt, changedContent, mergeBaseOfDefault, defaultBase, releaseOtherHold, moveOnFromQuestion } from './work'
@@ -677,14 +678,14 @@ export async function setSteward($: EngineInterface, next: Steward | null, stop?
   if (next !== null && (await read($, startedSession))?.ticket === next.ticket) {
     const said = next.note ?? (next.phase === 'reviewing' ? `Review round ${next.round}.` : next.phase === 'fixing' ? `Fixing round ${next.round}'s findings.` : undefined)
     await report($, next.phase, said, true, stop)
-  } else if (next !== null && stop?.need !== undefined && stop.code !== 'person-stopped') {
+  } else if (next !== null && stop?.need !== undefined && stop.code !== STOP_CODES.personStopped) {
     const repository = await repositoryHere($)
     if (repository !== undefined) await callTickit($, 'set_needs_human', { repository, key: next.ticket, kind: stop.need.kind, note: stop.need.note.slice(0, 200) }).catch(() => undefined)
   }
 }
 
 /** The mod stops stewarding: one report_session call with status stopped, the stop reason and the need, never a report followed by set_needs_human. */
-async function stopByMod($: EngineInterface, s: Steward, code: string, note: string, needNote = note, skills?: string[], extra: Partial<Steward> = {}, failure?: 'run-failed' | 'no-verdict-line') {
+async function stopByMod($: EngineInterface, s: Steward, code: StopCode, note: string, needNote = note, skills?: string[], extra: Partial<Steward> = {}, failure?: 'run-failed' | 'no-verdict-line') {
   const head = await checkedOut($)
   await setSteward($, { ...s, ...extra, phase: 'stopped', stoppedBy: 'mod', note }, { code, round: s.round, ...(skills === undefined ? {} : { skills }), ...(head === undefined ? {} : { head }), ...(failure === undefined ? {} : { failure }), need: { kind: 'no-clean-round', note: needNote } })
 }
@@ -1113,7 +1114,7 @@ export async function stopStewarding($: EngineInterface): Promise<string> {
   // Stopped in the middle of a fix turn: that turn is still running, so r has no turn to start.
   // A person's action follows no decision of the mod's.
   await update($, lastDecision, () => null)
-  await setSteward($, { ...withoutStopMarks(s), noCheckout: undefined, phase: 'stopped', note, fixing: s.phase === 'fixing' }, { code: 'person-stopped', round: s.round, need: { kind: 'session-stopped', note } })
+  await setSteward($, { ...withoutStopMarks(s), noCheckout: undefined, phase: 'stopped', note, fixing: s.phase === 'fixing' }, { code: STOP_CODES.personStopped, round: s.round, need: { kind: 'session-stopped', note } })
 
   return `tick-it: ${note}`
 }
@@ -1366,7 +1367,7 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
     const note = `${unreviewed.join(', ')} failed or gave no VERDICT${again ? ', twice' : ''} in round ${s.round}: not a clean review, so the round is not read as clean.`
     const cause = ` Cause: ${how}${failed.some(r => r.timeBox === true) ? ', time-box' : ''}.`
     const needNote = tail === undefined ? `${note}${cause}` : `${note}${cause} Last lines: ${tail.slice(-Math.max(20, 200 - note.length - cause.length - 13))}`
-    await stopByMod($, s, 'reviewer-no-verdict', note, needNote, unreviewed, {}, how)
+    await stopByMod($, s, STOP_CODES.reviewerNoVerdict, note, needNote, unreviewed, {}, how)
     $.ui.toast(`tick-it: ${unreviewed.join(', ')} gave no review of ${t.id} in round ${s.round}, so it is not read as clean. Over to you.`)
     return
   }
@@ -1375,7 +1376,7 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
     await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'stopped-ci-pending' })
     const what = unconfirmedCi && pr !== null ? `CI of pull request #${pr.number} is not confirmed for the checked-out commit (Tick-it reports it failing for ${pr.headSha === undefined ? 'no head commit' : pr.headSha.slice(0, 7)})` : pr === null || pr.state !== 'open' ? 'no open pull request is found' : pr.ci === 'pending' ? `CI is still pending on pull request #${pr.number}` : `CI or the branch of pull request #${pr.number} is not confirmed (CI ${pr.ci ?? 'not reported'}, ${pr.behind === null ? 'behind unknown' : pr.behind ? 'behind its base' : 'up to date'})`
     const note = `${what[0]?.toUpperCase() ?? ''}${what.slice(1)} ${withoutReviewers ? 'after the fix, and no reviewer round is left (round limit or review budget)' : `after round ${s.round}, where the reviewers found nothing`}: not read as clean. r reads the pull request again.`
-    await stopByMod($, s, 'ci-pending', note)
+    await stopByMod($, s, STOP_CODES.ciPending, note)
     $.ui.toast(`tick-it: ${what} for ${t.id}, so it is not read as clean. Over to you.`)
     return
   }
@@ -1449,7 +1450,7 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
     if (!(await stillReviewing())) return
     await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'stopped-past-limit', blocking: blocking.length })
     // One call tells Tick-it why and that a person is needed; the toast below says the same.
-    await stopByMod($, s, 'rounds-exhausted', `${blocking.length} blocking after ${s.round} rounds.`, `${blocking.length} blocking finding${blocking.length === 1 ? '' : 's'} still open after ${s.round} rounds, no clean round.`)
+    await stopByMod($, s, STOP_CODES.roundsExhausted, `${blocking.length} blocking after ${s.round} rounds.`, `${blocking.length} blocking finding${blocking.length === 1 ? '' : 's'} still open after ${s.round} rounds, no clean round.`)
     $.ui.toast(`tick-it: ${t.id} still has ${blocking.length} blocking findings after ${s.round} rounds. Over to you.`)
     return
   }
@@ -1460,7 +1461,7 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
     if (!(await stillReviewing())) return
     await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'stopped-pull-request-still-blocking', blocking: blocking.length })
     const note = `${failed ? 'The pull request could not be read after the fix' : `After the fix ${ownFindingWords(pr, false)}`}, and no reviewer round is left (round limit or review budget), no clean round.`
-    await stopByMod($, s, 'pull-request-blocking', note)
+    await stopByMod($, s, STOP_CODES.pullRequestBlocking, note)
     $.ui.toast(`tick-it: ${t.id}'s pull request still has ${blocking.length} blocking findings after the fix and no reviewer round is left. Over to you.`)
     return
   }
@@ -1471,7 +1472,7 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
     if (!(await stillReviewing())) return
     await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'stopped-at-budget', blocking: blocking.length })
     const note = `Review budget $${over.budget} ${over.reached ? 'reached' : `would be overshot by round ${s.round + 1}`} (${usd.format(over.costUsd)} spent over ${s.round} round${s.round === 1 ? '' : 's'}), ${blocking.length} blocking finding${blocking.length === 1 ? '' : 's'} still open, no clean round.`
-    await stopByMod($, s, 'budget', note)
+    await stopByMod($, s, STOP_CODES.budget, note)
     $.ui.toast(`tick-it: ${t.id} still has ${blocking.length} blocking findings and the $${over.budget} review budget is ${over.reached ? 'used up' : 'too low for another round'}. Over to you.`)
     return
   }

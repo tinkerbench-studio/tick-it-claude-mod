@@ -5,6 +5,8 @@ import type { Limits } from './limits'
 import { report } from './work'
 import { log } from './log'
 import { runThere } from './tickit'
+import { STOP_CODES } from './state'
+import type { StopCode } from './state'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const started = atom({ plugin: 'tick-it', key: 'started' } as const, null)
@@ -44,7 +46,7 @@ export async function stoppedBy($: EngineInterface): Promise<string | null> {
 }
 
 /** Stops the session: the first stop wins, is reported once, and nothing is submitted or reported after it until a person types. */
-async function stopWith($: EngineInterface, code: string, note: string, cause?: number): Promise<void> {
+async function stopWith($: EngineInterface, code: StopCode, note: string, cause?: number): Promise<void> {
   if ((await read($, state)).stop !== null) return
   await update($, state, v => ({ ...v, stop: code }))
   await log($, 'info', 'backstop-stop', { code }, cause === undefined || cause === 0 ? {} : { cause })
@@ -68,9 +70,9 @@ export async function enforce($: EngineInterface): Promise<boolean> {
   const s = await read($, state)
   if (s.stop !== null) return true
   const limits = await limitsOf($)
-  const spendCheck = await checked($, 'spend-cap', s.spend, limits.spendCeilingUsd)
+  const spendCheck = await checked($, STOP_CODES.spendCap, s.spend, limits.spendCeilingUsd)
   if (s.spend > limits.spendCeilingUsd) {
-    await stopWith($, 'spend-cap', `Unattended spend is $${s.spend.toFixed(2)}, over the $${limits.spendCeilingUsd.toFixed(2)} ceiling since the last typed prompt, so the mod submits no more until a person types a prompt.`, spendCheck)
+    await stopWith($, STOP_CODES.spendCap, `Unattended spend is $${s.spend.toFixed(2)}, over the $${limits.spendCeilingUsd.toFixed(2)} ceiling since the last typed prompt, so the mod submits no more until a person types a prompt.`, spendCheck)
     return true
   }
   const session = await read($, started)
@@ -84,9 +86,9 @@ export async function enforce($: EngineInterface): Promise<boolean> {
   const since = s.paused === null ? s.since : s.since + (now - s.paused)
   if (s.paused !== null) await update($, state, v => ({ ...v, since, paused: null }))
   const allowed = session.mergeOnly === true ? limits.mergeOnlyMs : limits.buildMs
-  const timeCheck = await checked($, 'time-limit', now - since, allowed)
+  const timeCheck = await checked($, STOP_CODES.timeLimit, now - since, allowed)
   if (now - since > allowed) {
-    await stopWith($, 'time-limit', `The session has run ${Math.round((now - since) / 60_000)} minutes since the last typed prompt (the limit is ${Math.round(allowed / 60_000)}), so the mod submits no more until a person types a prompt.`, timeCheck)
+    await stopWith($, STOP_CODES.timeLimit, `The session has run ${Math.round((now - since) / 60_000)} minutes since the last typed prompt (the limit is ${Math.round(allowed / 60_000)}), so the mod submits no more until a person types a prompt.`, timeCheck)
     return true
   }
   return false
@@ -120,7 +122,7 @@ export async function heardHalt($: EngineInterface, value: unknown): Promise<voi
     return
   }
   const check = await checked($, 'remote-halt', reason === undefined ? 0 : 1, 0)
-  if (reason !== undefined) await stopWith($, 'halted', reason, check)
+  if (reason !== undefined) await stopWith($, STOP_CODES.halted, reason, check)
 }
 
 /**
@@ -134,9 +136,9 @@ export async function admit($: EngineInterface, bounded: boolean): Promise<'ok' 
   const now = await $.clock.now()
   const recent = (await read($, state)).prompts.filter(t => now - t < limits.windowMs)
   // The stop is at the limit, so this check fails once the measure reaches it.
-  const rateCheck = await checked($, 'prompt-rate', recent.length, limits.promptsPerHour, recent.length < limits.promptsPerHour)
+  const rateCheck = await checked($, STOP_CODES.promptRate, recent.length, limits.promptsPerHour, recent.length < limits.promptsPerHour)
   if (recent.length >= limits.promptsPerHour) {
-    await stopWith($, 'prompt-rate', `The mod submitted ${recent.length} prompts of its own in the last hour (the limit is ${limits.promptsPerHour}), so it submits no more until a person types a prompt.`, rateCheck)
+    await stopWith($, STOP_CODES.promptRate, `The mod submitted ${recent.length} prompts of its own in the last hour (the limit is ${limits.promptsPerHour}), so it submits no more until a person types a prompt.`, rateCheck)
     return 'held'
   }
   const gap = limits.gapsMs[Math.min(recent.length, limits.gapsMs.length - 1)] ?? 0
