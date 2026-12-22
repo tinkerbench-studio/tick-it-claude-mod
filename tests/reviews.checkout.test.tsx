@@ -130,6 +130,38 @@ test('from above the checkout, the review agents reported are the checkout’s',
   expect(agentReports(w.seen)).toMatchObject([{ repository: 'acme/web-app', agents: [{ skill: 'principal' }] }])
 })
 
+test('a session with no origin reports the checkout’s review agents once it has taken its ticket', async ($, on) => {
+  const w = world(on)
+  await start($)
+  // Above the checkouts and with no ticket, session.start has no repository to report for (TCK-153).
+  expect(agentReports(w.seen)).toEqual([])
+  await $.prompt.submit(typed(STARTED))
+  expect(movedTo(w.seen)).toEqual(['In progress'])
+  expect(agentReports(w.seen)).toMatchObject([{ repository: 'acme/web-app', agents: [{ skill: 'principal' }] }])
+})
+
+test('a session with no origin that continues a ticket reports the checkout’s review agents too', async ($, on) => {
+  const w = world(on)
+  await start($)
+  await $.prompt.submit(typed('Tick-it session s_abc12345: continue TCK-151 in acme/web-app.'))
+  expect(movedTo(w.seen)).toEqual([])
+  expect(agentReports(w.seen)).toMatchObject([{ repository: 'acme/web-app', agents: [{ skill: 'principal' }] }])
+})
+
+test('with no checkout to be found after the take, no review agents are reported', async ($, on) => {
+  const w = world(on)
+  await taken($, w, '/tmp/elsewhere')
+  expect(ticket(w.seen)?.status).toBe('In progress')
+  expect(agentReports(w.seen)).toEqual([])
+})
+
+test('a take from inside the checkout sends the review agents only once, at session.start', async ($, on) => {
+  const w = world(on)
+  await taken($, w, WEB)
+  expect(movedTo(w.seen)).toEqual(['In progress'])
+  expect(agentReports(w.seen)).toHaveLength(1)
+})
+
 test('a checkout found with no review skills goes to Done without review, as before', async ($, on) => {
   const w = world(on, { skills: false })
   await taken($, w, '/work')

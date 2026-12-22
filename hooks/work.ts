@@ -10,6 +10,7 @@ import type { Called } from './tickit'
 import { findCurrent, changeTicket, showStatus, save, fromRemote, readTicket, heldUntil } from './board'
 import type { RemoteTicket } from './board'
 import { findSkills, setSteward, hereRuns } from './reviews'
+import { reportAgents } from './outbox'
 import { uiEvidenceRefusal } from './ui-check'
 import { TESTABLE_UI_FILE } from '../scripts/ui-paths.mjs'
 import { runCopiesCheck, copiesRefusal, copiesNote } from './copies-check'
@@ -871,6 +872,7 @@ async function takeHere($: EngineInterface, id: string): Promise<Ticket | string
   if (was !== wanted) await recordBase($)
   await saveResume($)
   await refreshDiff($)
+  await reportAgentsThere($)
 
   return (await read($, tickets)).find(one => one.id === wanted) ?? `No ticket ${id}.`
 }
@@ -882,6 +884,16 @@ async function holdRepository($: EngineInterface, ticket: string) {
   // A take within the repository already held keeps its local folder: a folder with no origin the shell has since moved to never becomes it.
   const top = before !== null && sameRepository(before.repository, repository) ? (before.local ?? '') : (await originHere($)) === null ? (await $.process.run(['git', 'rev-parse', '--show-toplevel'])).stdout.trim() : ''
   await update($, takenIn, () => (repository === undefined ? null : { ticket, repository, ...(top === '' ? {} : { local: top }) }))
+}
+
+/**
+ * A session whose shell is outside the ticket's repository has not reported that repository's review agents at
+ * session.start (TCK-153): they are sent once the ticket is in hand and its checkout is found.
+ */
+async function reportAgentsThere($: EngineInterface) {
+  await checkoutDir($)
+    .then(dir => (typeof dir === 'string' ? reportAgents($) : undefined))
+    .catch(() => undefined)
 }
 
 /** Takes a ticket into the session without moving it (a continue line): it is read with get_ticket, and its status and assignee stay as they are. */
@@ -897,6 +909,7 @@ export async function resume($: EngineInterface, id: string): Promise<Ticket | s
   if (was !== wanted) await recordBase($)
   await saveResume($)
   await refreshDiff($)
+  await reportAgentsThere($)
   return (await read($, tickets)).find(one => one.id === wanted) ?? `No ticket ${id}.`
 }
 
