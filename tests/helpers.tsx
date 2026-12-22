@@ -49,6 +49,8 @@ export type Seen = {
   origin?: string
   spawned: { prompt: string; model?: string; agentId: string; description: string }[]
   submitted: string[]
+  /** The context each submitted prompt entered with, joined, one entry per prompt. */
+  contexts: string[]
   /** Tick-it refuses to read tickets (a test sets it once the ticket is taken). */
   failTicketReads?: boolean
   toasts: string[]
@@ -123,6 +125,8 @@ export type Net = {
   heartbeatRefusal?: string
   /** The next this many report_session calls are refused (Tick-it is down). */
   reportFails?: number
+  /** The next this many report_session calls fail to reach Tick-it at all (the call throws). */
+  reportUnreachable?: number
   /** A done report_session is refused with this text while it is set (Tick-it's refusal of a pull request that is behind its base). */
   doneRefusal?: string
   /** Fields merged into each report_session answer in turn (waitingOn, next, resume): one entry per call, the last one kept for every call after. */
@@ -159,7 +163,7 @@ export const engine = (
   net: Net = {},
 ): Seen => {
   let lastKey = 'TCK-143'
-  const seen: Seen = { audit: auditStore(), written: [], spawned: [], submitted: [], toasts: [], statuses: [], opened: [], advance: () => undefined, recorded: [], server: SAMPLE(), ticketCalls: [], processes: [] }
+  const seen: Seen = { audit: auditStore(), written: [], spawned: [], submitted: [], contexts: [], toasts: [], statuses: [], opened: [], advance: () => undefined, recorded: [], server: SAMPLE(), ticketCalls: [], processes: [] }
   const answer = (value: Record<string, unknown>) => ({
     // As $.mcp.call hands a plugin a reply: the content blocks only, never structuredContent.
     value: { isError: false, content: [{ type: 'text', text: JSON.stringify(value) }] },
@@ -188,6 +192,10 @@ export const engine = (
       const refusing = e.tool === 'report_session' && (net.reportFails ?? 0) > 0
       // A need that rides on a report is stored as a need, as set_needs_human stores it.
       if (!refusing && e.tool === 'report_session' && typeof a.needsHuman === 'object' && a.needsHuman !== null) seen.ticketCalls.push({ tool: 'set_needs_human', args: { repository: a.repository, key: lastKey, ...(a.needsHuman as Record<string, unknown>) }, server: e.server, derived: true })
+      if (e.tool === 'report_session' && (net.reportUnreachable ?? 0) > 0) {
+        net.reportUnreachable = (net.reportUnreachable ?? 0) - 1
+        throw new Error('fetch failed')
+      }
       if (e.tool === 'get_mod_config') return net.modConfig === undefined ? refuse('No such tool') : net.modConfig === 'unreachable' ? refuseOr('unreachable') : answer(net.modConfig)
       if (a.repository !== 'acme/web-app') return refuse(`No tickets in ${String(a.repository)} yet. create_ticket adds the first one.`)
       if (e.tool === net.tooLarge) return tooLarge()
@@ -350,6 +358,7 @@ export const engine = (
   }))
   on('prompt.submit', (_$, e) => {
     seen.submitted.push(e.text)
+    seen.contexts.push((e.context ?? []).join('\n'))
     // As core does: the prompt enters with the context hooks attached on the way down.
     return { text: e.text, ...(e.context === undefined ? {} : { context: e.context }) }
   })

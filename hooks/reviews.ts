@@ -5,7 +5,7 @@ import { SIZES, REVIEWS_KEY, SKILLS_DIR, OLD_SKILLS_DIR, BASES_DIR, KEEP_REVIEWS
 import { callTickit, fetchInstructions, fetchModConfig, hasModLimits, madeHere, repositoryHere, reviewBudgetOf, roundLimit, actualSizeOf } from './tickit'
 import { stoppedBy } from './backstops'
 import { setStatus, showStatus, statusOnTickit, refreshPullRequest, failingChecksText, servedConfig, RECHECK_LINES } from './board'
-import { report, submitPrompt, changedContent, mergeBaseOfDefault, defaultBase } from './work'
+import { report, submitPrompt, changedContent, mergeBaseOfDefault, defaultBase, moveOnFromQuestion } from './work'
 import type { StopReport } from './work'
 import { queue, flush, plural } from './outbox'
 import { AREA_SKILL_DIR, AREA_NAMES, areaSkill, changesFor, parseChanges, touchedAreas, touchedLine, unknownChanges } from './security-areas'
@@ -1188,7 +1188,9 @@ export async function reviewAgain($: EngineInterface, byTickit = false): Promise
     const why = await setStatus($, s.ticket, 'In review')
     if (why !== undefined) return `Could not move ${s.ticket} to In review: ${why}.`
   }
-  const idle = s.phase !== 'fixing' && s.fixing !== true
+  // A session parked on a question has no turn running either, whatever the steward says.
+  const parked = await moveOnFromQuestion($)
+  const idle = parked || (s.phase !== 'fixing' && s.fixing !== true)
   const note = `Round ${s.round + 1} starts when this turn ends.`
   await update($, lastDecision, () => null)
   await setSteward($, { ...withoutStopMarks(s), phase: 'fixing', ticking: false, maxRounds: Math.max(s.maxRounds, s.round + 1), note })
