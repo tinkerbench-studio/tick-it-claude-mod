@@ -813,11 +813,11 @@ export const firstLine = (answer: string) =>
     ?.slice(0, 300)
 
 /** Takes a ticket whose key is known: it is read with get_ticket, never by reading the whole board (list_tickets is for the board command and pane). */
-export async function take($: EngineInterface, id: string): Promise<Ticket | string> {
-  // With no ticket taken, the folder the shell is in names the repository of this one. A take that fails leaves the ticket in hand where it was.
+export async function take($: EngineInterface, id: string, meant?: string): Promise<Ticket | string> {
+  // With no ticket taken, the folder the shell is in names the repository of this one, unless the caller named the held one. A take that fails leaves the ticket in hand where it was.
   const held = await read($, takenIn)
   const fresh = (await read($, current)) === null
-  if (fresh) await update($, takenIn, () => null)
+  if (fresh && !sameRepository(held?.repository, meant)) await update($, takenIn, () => null)
   const taken = await takeHere($, id)
   if (!fresh) return taken
   if (typeof taken === 'string') {

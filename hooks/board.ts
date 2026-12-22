@@ -15,6 +15,7 @@ const diffLines = atom({ plugin: 'tick-it', key: 'diffLines' } as const, null)
 /** The roadmap, in order, as list_milestones answers it; empty when the repository has none or Tick-it could not be asked. */
 const milestones = atom({ plugin: 'tick-it', key: 'milestones' } as const, [] as MilestoneView[])
 const boardError = atom({ plugin: 'tick-it', key: 'boardError' } as const, null)
+const listedIn = atom({ plugin: 'tick-it', key: 'listedIn' } as const, null as string | null)
 const pullRequest = atom({ plugin: 'tick-it', key: 'pullRequest' } as const, null)
 const pullRequestError = atom({ plugin: 'tick-it', key: 'pullRequestError' } as const, null)
 /** The pull request whose failing CI the mod has already told about ("TCK-34#12"), so it speaks once per failure. */
@@ -324,12 +325,14 @@ export async function refreshBoard($: EngineInterface): Promise<void> {
         return row.url === undefined && urlOf(r.key) !== undefined ? { ...row, url: urlOf(r.key) } : row
       }),
     )
+    await update($, listedIn, () => repository)
     await update($, boardError, () => null)
     // The roadmap only adds a header: when it cannot be read the board stays as it was.
     const roadmap = await callTickit($, 'list_milestones', { repository })
     if (roadmap.ok) await update($, milestones, () => (roadmap.value.milestones as MilestoneView[] | undefined) ?? [])
   } else if (listed.why.startsWith('No tickets in')) {
     await save($, [])
+    await update($, listedIn, () => repository)
     await update($, milestones, () => [])
     await update($, boardError, () => null)
   } else {

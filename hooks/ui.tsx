@@ -9,6 +9,7 @@ import { hereRuns, reviewAgain, stopStewarding, summarise, reviewLine, findingRo
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
+const listedIn = atom({ plugin: 'tick-it', key: 'listedIn' } as const, null as string | null)
 const current = atom({ plugin: 'tick-it', key: 'current' } as const, null)
 const boardError = atom({ plugin: 'tick-it', key: 'boardError' } as const, null)
 const diffLines = atom({ plugin: 'tick-it', key: 'diffLines' } as const, null)
@@ -208,7 +209,7 @@ export const registerUi: Register = on => {
                       key={t.id}
                       plain
                       onPress={async () => {
-                        const took = await take($, t.id)
+                        const took = await take($, t.id, (await read($, listedIn)) ?? undefined)
                         $.ui.toast(typeof took === 'string' ? `tick-it: ${took}` : `tick-it: took ${took.id}. Its brief is with Claude.`)
                       }}
                     >

@@ -369,3 +369,48 @@ test('a question stays open when the shell moves to another checkout between tur
   await $.turn.complete(finishTurn(undefined, 'Looked around.'))
   expect(reports(w.seen).map(r => r.status)).toEqual(['working', 'done'])
 })
+
+test('Claude’s take of the held repository’s ticket from another checkout stays in the held one', async ($, on) => {
+  const w = world(on)
+  await taken($, w, WEB)
+  await moveToReview($)
+  w.shell.cwd = OTHER
+  const before = w.seen.ticketCalls.length
+  await $.tool.call({ tool: 'mcp__plugin_tick-it_tickit__update_ticket', tool_use_id: 'tu-2', repository: 'acme/web-app', key: 'TCK-151', status: 'In progress', assignee: 'me' } as never)
+  const calls = w.seen.ticketCalls.slice(before)
+  expect(calls.map(c => c.tool)).toContain('get_ticket')
+  expect(calls.map(c => c.args.repository).filter(r => r !== 'acme/web-app')).toEqual([])
+})
+
+test('a take from a board row listed from the held repository stays in it when the shell has moved', async ($, on) => {
+  const w = world(on)
+  await taken($, w, WEB)
+  await moveToReview($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'board' })
+  w.shell.cwd = OTHER
+  const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+  const before = w.seen.ticketCalls.length
+  await ui.press({ key: 'TCK-151' })
+  const calls = w.seen.ticketCalls.slice(before)
+  expect(calls.map(c => c.tool)).toContain('get_ticket')
+  expect(calls.map(c => c.args.repository).filter(r => r !== 'acme/web-app')).toEqual([])
+})
+
+test('a row of the board cached before a restart is taken from the repository it was listed from', async ($, on) => {
+  const stored = {
+    tickets: [{ id: 'TCK-151', title: 'Cached row', epic: null, size: 'XS', status: 'In review', acceptance: [], assignee: null }],
+    'tickets-repository': 'acme/web-app',
+    'resume-state': { claudeSession: 'session-1', repository: 'acme/web-app', current: null, baseCommit: null, takenOnDefault: false, steward: null, reviewNext: 'TCK-151' },
+  }
+  // Tick-it cannot list at the restart, so the rows shown are the cached ones.
+  const w = world(on, { stored, net: { listFails: true } })
+  w.shell.cwd = WEB
+  await start($)
+  w.shell.cwd = OTHER
+  const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+  const before = w.seen.ticketCalls.length
+  await ui.press({ key: 'TCK-151' })
+  const calls = w.seen.ticketCalls.slice(before)
+  expect(calls.map(c => c.tool)).toContain('get_ticket')
+  expect(calls.map(c => c.args.repository).filter(r => r !== 'acme/web-app')).toEqual([])
+})

@@ -144,7 +144,7 @@ export const registerTools: Register = on => {
     const inHand = await read($, current)
     const ours = sameRepository(input.repository, await repositoryHere($)) || (inHand === null && sameRepository(input.repository, await originHere($)))
     if (typeof input.key !== 'string' || !ours || inHand === input.key.toUpperCase()) return next(e)
-    const t = await take($, input.key)
+    const t = await take($, input.key, String(input.repository))
     const ran = await next(e)
     if (typeof t === 'string' || !('result' in ran) || ran.isError === true) return ran
     await showStatus($)

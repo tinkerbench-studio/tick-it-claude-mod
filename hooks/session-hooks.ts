@@ -37,6 +37,7 @@ const wrote = atom({ plugin: 'tick-it', key: 'wrote' } as const, false)
 const approvalAnswers = atom({ plugin: 'tick-it', key: 'approvalAnswers' } as const, [] as string[])
 const approvalsTaken = atom({ plugin: 'tick-it', key: 'approvalsTaken' } as const, [] as string[])
 const unsentStops = atom({ plugin: 'tick-it', key: 'unsentStops' } as const, [] as PendingStop[])
+const listedIn = atom({ plugin: 'tick-it', key: 'listedIn' } as const, null as string | null)
 /** The Tick-it session id of a start line whose ticket the mod could not take: that session reports for itself. */
 const takeFailed = atom({ plugin: 'tick-it', key: 'takeFailed' } as const, null)
 
@@ -46,7 +47,10 @@ export const registerSession: Register = on => {
       const cached = await $.store.get(STORE_KEY)
       const cachedFor = await $.store.get(STORE_REPOSITORY_KEY)
       // A board cached for another repository is not shown (its tickets would carry this one's keys); one an older mod cached with none is.
-      if (Array.isArray(cached) && (typeof cachedFor !== 'string' || sameRepository(cachedFor, await repositoryHere($)))) await update($, tickets, () => cached as Ticket[])
+      if (Array.isArray(cached) && (typeof cachedFor !== 'string' || sameRepository(cachedFor, await repositoryHere($)))) {
+        await update($, tickets, () => cached as Ticket[])
+        await update($, listedIn, () => (typeof cachedFor === 'string' ? cachedFor : null))
+      }
     }
     if ((await read($, reviews)).length === 0) {
       const saved = await $.store.get(REVIEWS_KEY)
