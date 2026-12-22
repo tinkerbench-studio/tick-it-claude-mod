@@ -11,7 +11,7 @@ import type { StopReport } from './work'
 import { queue, flush, plural } from './outbox'
 import { AREA_SKILL_DIR, AREA_NAMES, areaSkill, changesFor, parseChanges, touchedAreas, touchedLine, unknownChanges } from './security-areas'
 import type { Changes, Touched } from './security-areas'
-import { log, quote } from './log'
+import { log, quote, redact } from './log'
 import { uploadReports } from './upload-reports'
 import { saveResume } from './resume'
 import { preReviewLines } from './pre-checks'
@@ -248,7 +248,8 @@ export const askVerdict = (answer: string): string =>
 /** Why a run was marked failed, for the audit log: the turn's end reason, whether a VERDICT line was found and which, and the last lines of the answer. */
 export const failure = (answer: string, reason: string): { fields: Record<string, unknown>; tail: string } => ({
   fields: { reason, verdict: readVerdict(answer) ?? 'none' },
-  tail: answer.split('\n').filter(l => l.trim() !== '').slice(-3).join(' | '),
+  // Redacted before it is cut: a private key block that begins above these lines would otherwise lose its first line, which is what shows it.
+  tail: redact(answer).split('\n').filter(l => l.trim() !== '').slice(-3).join(' | '),
 })
 
 /** The last 3 lines of an answer as the stop's note carries them: control characters flattened, a credential-shaped word left out. */

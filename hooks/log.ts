@@ -28,7 +28,7 @@ const SAFE = /^[A-Za-z0-9_.:#/,-]{1,100}$/
 /** A value shaped like a credential (a GitHub, API or Slack token, an AWS key id, a JWT) is never written, short token or not. */
 const SHAPE = 'gh[pousr]_|github_pat_|sk-|xox[abprs]-|AKIA|eyJ'
 const TOKEN = new RegExp(`^(?:${SHAPE})`)
-/** For a saved report, the same shapes (and a temporary AWS key id) anywhere a word starts one (`KEY=ghp_...`, `%3Dghp_...`, a written `\n`): it covers every word `quote` replaces. */
+/** For a saved report and a quoted answer, the same shapes (and a temporary AWS key id) anywhere a word starts one (`KEY=ghp_...`, `%3Dghp_...`, a written `\n`). */
 const TOKEN_IN_WORD = new RegExp(`(?:^|[^A-Za-z0-9]|\\\\[nrt]|%[0-9A-Fa-f]{2})(?:${SHAPE}|ASIA)`)
 /** Secrets a report may quote that no word shape shows: a private key block (to its end, or the text's), a bearer value and a password in a URL. */
 const KEY_BLOCK = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g
@@ -50,17 +50,6 @@ export type AuditEntry = { at: string; seq: number; level: Level; event: string;
 /** What a caller may add: `cause`, the seq of the entry that led to this one, and `detail`, an entry written only at TICK_IT_LOG=debug, and `auditOnly`, an entry that gets no TICK_IT_LOG_FILE line. */
 export type LogOptions = { cause?: number; detail?: boolean; auditOnly?: boolean; quoted?: Record<string, string> }
 
-/** Words of a reviewer's answer kept in an audit entry (`quoted`): at most this many characters, control characters flattened, and a word shaped like a credential replaced. */
-export const QUOTE_LIMIT = 300
-export const quote = (text: string): string =>
-  text
-    .replace(/\s+/g, ' ')
-    .trim()
-    .split(' ')
-    .map(word => (TOKEN.test(word.replace(/^[^A-Za-z0-9]+/, '')) ? '<omitted>' : word))
-    .join(' ')
-    .slice(-QUOTE_LIMIT)
-
 /** A reviewer's answer as its report file holds it: whole, spacing and lines kept, what is shaped like a credential replaced. */
 export const redact = (text: string): string =>
   text
@@ -68,6 +57,10 @@ export const redact = (text: string): string =>
     .replace(BEARER, '$1<omitted>')
     .replace(URL_PASSWORD, '$1<omitted>@')
     .replace(/\S+/g, word => (TOKEN_IN_WORD.test(word) ? '<omitted>' : word))
+
+/** Words of a reviewer's answer kept in an audit entry (`quoted`): redacted as a report is (the audit file may be attached to a ticket), control characters flattened, at most this many characters. */
+export const QUOTE_LIMIT = 300
+export const quote = (text: string): string => redact(text).replace(/\s+/g, ' ').trim().slice(-QUOTE_LIMIT)
 
 export const parse = (text: string): AuditEntry[] =>
   text.split('\n').flatMap(line => {

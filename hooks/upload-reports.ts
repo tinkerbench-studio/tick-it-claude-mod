@@ -59,9 +59,30 @@ async function failed($: EngineInterface, ticket: string, file: string, why: str
 
 type Listed = { id: string; name: string; size: number; linked?: boolean }
 
+/** A short mark of some content (FNV-1a), in an attachment's name: the ticket's list gives a name and a size, not what a file holds. */
+export function markOf(text: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193)
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
+
+/**
+ * The name a file goes under, and which copies on the ticket it replaces. A report is marked by its content and replaces none. The audit file is
+ * marked by its last line, and replaces a copy whose last line it still holds: an earlier state of the same file. A copy it does not hold (a file
+ * started again, or trimmed past it) stays.
+ */
+function named(name: string, content: string): { name: string; replaces: (other: string) => boolean } {
+  const dot = name.lastIndexOf('.')
+  const [stem, ext] = [name.slice(0, dot), name.slice(dot)]
+  if (ext !== '.jsonl') return { name: `${stem}.${markOf(content)}${ext}`, replaces: () => false }
+  const lines = atob(content).split('\n').filter(l => l !== '')
+  const held = new Set(lines.map(l => `${stem}.${markOf(l)}${ext}`))
+  return { name: `${stem}.${markOf(lines.at(-1) ?? '')}${ext}`, replaces: other => held.has(other) }
+}
+
 /**
  * Attaches the session's audit file and the ticket's saved reports to the ticket. The ticket's own list says what is there already, so an ending
- * that comes again (in this process or a later one) adds nothing that is unchanged, and a file that has grown replaces its older copy.
+ * that comes again (in this process or a later one) adds nothing that is unchanged, and a newer audit file replaces the copy it carries on from.
  */
 async function upload($: EngineInterface, ticket: string): Promise<void> {
   const repository = await repositoryOfTicket($, ticket)
@@ -75,14 +96,15 @@ async function upload($: EngineInterface, ticket: string): Promise<void> {
   for (const path of files) {
     // A report is named by ticket, round and skill, which another session's can repeat: the session id keeps them apart.
     const base = path.split(/[/\\]/).pop() ?? path
-    const name = base === `${session}.jsonl` ? base : `${session}-${base}`
+    const plain = base === `${session}.jsonl` ? base : `${session}-${base}`
     const file = await fileToAttach($, path)
     if ('why' in file) {
-      await failed($, ticket, name, file.why)
+      await failed($, ticket, plain, file.why)
       continue
     }
-    const copies = there.filter(a => a.name === name)
-    let keep = copies.find(a => a.size === file.size)?.id
+    const { name, replaces } = named(plain, file.content)
+    const copies = there.filter(a => a.name === name || replaces(a.name))
+    let keep = copies.find(a => a.name === name)?.id
     if (keep === undefined) {
       const sent = await callTickit($, 'add_attachment', { repository, ticket, name, type: file.type, content: file.content }, { aside: true })
       // The older copy stays when the new one did not get there.

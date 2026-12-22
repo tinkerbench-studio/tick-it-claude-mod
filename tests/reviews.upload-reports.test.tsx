@@ -3,7 +3,8 @@ import type { On } from 'claude-code'
 
 import type { Net } from './helpers'
 
-import { AUDIT_DIR } from '../hooks/log'
+import { AUDIT_DIR, quote } from '../hooks/log'
+import { markOf } from '../hooks/upload-reports'
 import { PANE, PRINCIPAL, RUN, STARTED, engine, finishTurn, start, typed } from './helpers'
 
 // With steward.uploadReports, the session's audit file and the ticket's reports go to the ticket when stewarding or the session ends (TCK-167).
@@ -30,7 +31,11 @@ const review = async ($: Ctx) => {
 }
 const clean = ($: Ctx) => $.turn.complete(finishTurn('agent-1', 'Checked.\nVERDICT: clean'))
 const end = ($: Ctx) => $.session.end({ reason: 'exit' } as never)
-const names = (seen: Seen) => seen.attachments.map(a => a.name).sort()
+/** An attachment's name without its mark. */
+const plain = (name: string) => name.replace(/\.[0-9a-f]{8}(?=\.(md|jsonl)$)/, '')
+const names = (seen: Seen) => seen.attachments.map(a => plain(a.name)).sort()
+const copy = (seen: Seen, name: string) => seen.attachments.find(a => plain(a.name) === name)
+const marked = (name: string, mark: string) => name.replace(/(?=\.(md|jsonl)$)/, `.${mark}`)
 const called = (seen: Seen, tool: string) => seen.ticketCalls.filter(c => c.tool === tool)
 const failures = (seen: Seen) => seen.audit.entries(`${FOLDER}/${AUDIT}`).filter(e => e.event === 'upload-failed')
 
@@ -42,8 +47,8 @@ test('when the ticket is Done, the audit file and the reports are on the ticket'
   expect(seen.server.find(t => t.key === 'TCK-143')?.status).toBe('Done')
   expect(names(seen)).toEqual([REPORT, AUDIT].sort())
   expect(seen.attachments.every(a => a.ticket === 'TCK-143')).toBe(true)
-  expect(seen.attachments.find(a => a.name === REPORT)?.text).toBe('Checked.\nVERDICT: clean')
-  expect(seen.attachments.find(a => a.name === AUDIT)?.text).toContain('"event"')
+  expect(copy(seen, REPORT)?.text).toBe('Checked.\nVERDICT: clean')
+  expect(copy(seen, AUDIT)?.text).toContain('"event"')
 })
 
 test('when stewarding is stopped, the audit file and the reports are on the ticket', async ($, on) => {
@@ -70,7 +75,7 @@ test('a session Tick-it started uploads when it reports stopped', async ($, on) 
   await $.turn.complete(finishTurn('agent-1', 'BLOCKING: a.ts:1 wrong\nVERDICT: changes'))
   const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
   await ui.press({ key: 'stop-stewarding' })
-  expect(seen.attachments.map(a => [a.ticket, a.name]).sort()).toEqual([['TCK-151', 'session-1-TCK-151-r1-principal.md'], ['TCK-151', AUDIT]])
+  expect(seen.attachments.map(a => [a.ticket, plain(a.name)]).sort()).toEqual([['TCK-151', 'session-1-TCK-151-r1-principal.md'], ['TCK-151', AUDIT]])
 })
 
 for (const [label, config] of [
@@ -99,24 +104,24 @@ test('stopping, then finishing, then ending twice leaves one copy of each file, 
   await $.turn.complete(finishTurn('agent-1', 'BLOCKING: a.ts:1 wrong\nVERDICT: changes'))
   const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
   await ui.press({ key: 'stop-stewarding' })
-  const first = seen.attachments.find(a => a.name === AUDIT)!
+  const first = copy(seen, AUDIT)!
   await ui.press({ key: 'review-again' })
   await $.turn.complete(finishTurn(undefined, 'Fixed.'))
   await $.turn.complete(finishTurn('agent-2', 'Checked.\nVERDICT: clean'))
   await end($)
   await end($)
   expect(names(seen)).toEqual(['session-1-TCK-143-r1-principal.md', 'session-1-TCK-143-r2-principal.md', AUDIT].sort())
-  expect(seen.attachments.find(a => a.name === AUDIT)!.id).not.toBe(first.id)
+  expect(copy(seen, AUDIT)!.id).not.toBe(first.id)
   // A report never changes, so it was added once.
-  expect(called(seen, 'add_attachment').filter(c => c.args.name === REPORT)).toHaveLength(1)
+  expect(called(seen, 'add_attachment').filter(c => plain(String(c.args.name)) === REPORT)).toHaveLength(1)
 })
 
 test('a file already on the ticket from an earlier process is not added again, and a file on a note or another name is left alone', async ($, on) => {
   const seen = await setUp($, on, ON)
-  seen.attachments.push({ id: 'old', ticket: 'TCK-143', name: REPORT, size: 'Checked.\nVERDICT: clean'.length, text: '' }, { id: 'mine', ticket: 'TCK-143', name: 'notes.md', size: 1, text: 'x' })
+  seen.attachments.push({ id: 'old', ticket: 'TCK-143', name: marked(REPORT, markOf(btoa('Checked.\nVERDICT: clean'))), size: 1, text: '' }, { id: 'mine', ticket: 'TCK-143', name: 'notes.md', size: 1, text: 'x' })
   await review($)
   await clean($)
-  expect(called(seen, 'add_attachment').map(c => c.args.name)).toEqual([AUDIT])
+  expect(called(seen, 'add_attachment').map(c => plain(String(c.args.name)))).toEqual([AUDIT])
   expect(seen.attachments.map(a => a.id)).toEqual(expect.arrayContaining(['old', 'mine']))
   expect(called(seen, 'remove_attachment')).toEqual([])
 })
@@ -127,7 +132,7 @@ test('a refused upload is logged, and the ticket is still Done with no need set'
   await clean($)
   expect(seen.server.find(t => t.key === 'TCK-143')?.status).toBe('Done')
   expect(called(seen, 'set_needs_human')).toEqual([])
-  expect(failures(seen).map(e => e.why.file).sort()).toEqual([REPORT, AUDIT].sort())
+  expect(failures(seen).map(e => plain(String(e.why.file))).sort()).toEqual([REPORT, AUDIT].sort())
   expect(failures(seen)[0]?.why.why).toContain('25 attachments')
 })
 
@@ -155,4 +160,31 @@ test('with no Tick-it session to report, the end of stewarding still uploads', a
   await clean($)
   expect(called(seen, 'report_session')).toEqual([])
   expect(names(seen)).toEqual([REPORT, AUDIT].sort())
+})
+
+test('an older audit file the new one does not carry on from, and a report with other content, stay on the ticket', async ($, on) => {
+  const seen = await setUp($, on, ON)
+  // As an earlier container of the same session left them: a longer audit file and another report of the same round.
+  const audit = marked(AUDIT, markOf('{"seq":900,"event":"gone"}'))
+  const report = marked(REPORT, markOf(btoa('An earlier answer.')))
+  seen.attachments.push({ id: 'earlier-audit', ticket: 'TCK-143', name: audit, size: 9_000_000, text: '' }, { id: 'earlier-report', ticket: 'TCK-143', name: report, size: 'Checked.\nVERDICT: clean'.length, text: '' })
+  await review($)
+  await clean($)
+  expect(called(seen, 'remove_attachment')).toEqual([])
+  expect(names(seen)).toEqual([REPORT, REPORT, AUDIT, AUDIT].sort())
+})
+
+test('the audit file that is uploaded holds no credential a reviewer quoted, also from a key block that begins above the quoted lines', async ($, on) => {
+  const seen = await setUp($, on, ON)
+  await review($)
+  const secrets = ['ghp_abcdef123456', 'MIIEowIBAAKCAQEA0secretkeybody', 'abcdefghijklmnop1234']
+  await $.turn.complete(finishTurn('agent-1', `Authorization: Bearer ${secrets[2]}\n-----BEGIN RSA PRIVATE KEY-----\nfirst\nsecond\n${secrets[1]}\n-----END RSA PRIVATE KEY-----\nTOKEN=${secrets[0]}`))
+  await end($)
+  const text = copy(seen, AUDIT)!.text
+  expect(text).toContain('answerEnd')
+  for (const secret of secrets) expect(text).not.toContain(secret)
+})
+
+test('a quoted word is redacted like a report: an assigned token, an AWS temporary key, a URL password', () => {
+  expect(quote('KEY=ghp_abc ASIAABCDEFGH https://me:hunter2@example.com/x (sk-abc)')).toBe('<omitted> <omitted> https://me:<omitted>@example.com/x <omitted>')
 })
