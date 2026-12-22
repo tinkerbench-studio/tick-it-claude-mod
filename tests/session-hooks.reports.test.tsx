@@ -136,15 +136,20 @@ test('a merge-only session reports done when its pull request is reviewCarriedOv
   expect(seen.spawned).toEqual([])
 })
 
-for (const [name, pr] of [['is not carried over', [{ number: 12, state: 'open', draft: false, ci: 'success', reviewCarriedOver: false }]], ['cannot be read', 'unreachable']] as const) {
-  test(`a merge-only session whose review ${name} reports stopped with a session-stopped need, never working (TCK-97)`, async ($, on) => {
-    const seen = await mergeOnlyTurn($, on, pr)
-    const last = reports(seen).at(-1)
-    expect(reports(seen).map(r => r.status)).toEqual(['working', 'stopped'])
-    expect(last).toMatchObject({ status: 'stopped', needsHuman: { kind: 'session-stopped' } })
-    expect(seen.spawned).toEqual([])
-  })
-}
+test('a merge-only session whose review is not carried over reports stopped with review-needed, the head and no need (TCK-97, TCK-150)', async ($, on) => {
+  const seen = await mergeOnlyTurn($, on, [{ number: 12, state: 'open', draft: false, ci: 'success', reviewCarriedOver: false, headSha: 'feedc0de'.repeat(5) }])
+  expect(reports(seen).map(r => r.status)).toEqual(['working', 'stopped'])
+  expect(reports(seen).at(-1)).toMatchObject({ stop: { code: 'review-needed', head: 'feedc0de'.repeat(5) } })
+  expect(reports(seen).at(-1)).not.toHaveProperty('needsHuman')
+  expect(seen.spawned).toEqual([])
+})
+
+test('a merge-only session whose review cannot be read reports stopped with a session-stopped need, never working (TCK-97)', async ($, on) => {
+  const seen = await mergeOnlyTurn($, on, 'unreachable')
+  expect(reports(seen).map(r => r.status)).toEqual(['working', 'stopped'])
+  expect(reports(seen).at(-1)).toMatchObject({ stop: { code: 'other' }, needsHuman: { kind: 'session-stopped' } })
+  expect(seen.spawned).toEqual([])
+})
 
 test('a merge-only session whose later read of the pull request fails reports stopped, not the stale carried-over done (TCK-97)', async ($, on) => {
   const net: Net = { pullRequests: [{ number: 12, state: 'open', draft: false, ci: 'success', reviewCarriedOver: true }] }

@@ -133,7 +133,7 @@ export const registerTurn: Register = on => {
         if (session.mergeOnly === true) {
           // A backstop's stop is this session's last word: report() sends nothing after it, which must not read as Tick-it being unreachable.
           if ((await stoppedBy($)) !== null) return done
-          // Done when Tick-it says the head only merged the base (reviewCarriedOver); otherwise, or when it cannot say, stopped with a person to decide. Never working.
+          // Done when Tick-it says the head only merged the base (reviewCarriedOver). Stopped with review-needed and no need when the review does not carry over, as Tick-it then starts the round (tinkerbench-studio/tick-it#TCK-1912); otherwise, as when it cannot say, stopped with a person to decide. Never working.
           const pr = await read($, pullRequest)
           if (pr !== null && (await read($, pullRequestError)) === null && pr.state === 'open' && pr.reviewCarriedOver === true) {
             const sent = await report($, 'done', firstLine(e.answer), true)
@@ -145,9 +145,13 @@ export const registerTurn: Register = on => {
               await report($, 'stopped', note, true, { code: 'other', ...(pr.headSha === undefined ? {} : { head: pr.headSha }), need: { kind: 'session-stopped', note } })
             }
           } else {
-            const why = pr === null || (await read($, pullRequestError)) !== null ? 'Tick-it could not say whether the review carries over' : 'the pushed head is not one whose review carries over (reviewCarriedOver is not true)'
+            // Only an open pull request that was read, now, can say the review does not carry over (reviewCarriedOver is absent when false). One still conflicting was not merged (a conflict that is not trivial): a person decides.
+            const openNow = pr !== null && (await read($, pullRequestError)) === null && pr.state === 'open'
+            const notCarried = openNow && pr.conflicting !== true
+            const why = notCarried ? 'the pushed head is not one whose review carries over (reviewCarriedOver is not true)' : openNow ? 'the pull request still conflicts with its base' : 'Tick-it could not say whether the review carries over'
             const note = `The merge-only session for ${session.ticket} ended: ${why}.`
-            await report($, 'stopped', note, true, { code: 'other', ...(pr?.headSha === undefined ? {} : { head: pr.headSha }), need: { kind: 'session-stopped', note } })
+            const head = pr?.headSha === undefined ? {} : { head: pr.headSha }
+            await report($, 'stopped', note, true, notCarried ? { code: 'review-needed', ...head } : { code: 'other', ...head, need: { kind: 'session-stopped', note } })
           }
           return done
         }
