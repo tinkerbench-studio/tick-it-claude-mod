@@ -5,7 +5,7 @@ import { patchFiles } from './security-areas'
 import type { ChangedFile } from './security-areas'
 import { STARTED_KEY, REPORT_EVERY_MS, answeredIds, REPORT_TOOL, APPROVAL_MESSAGE, QUESTION_ANSWER, SKILLS_DIR, EMPTY_TREE, UNLINKED_KEY, STOPS_KEY, FILE_TYPES, MAX_ATTACH_BYTES, MAX_FILES, MAX_PATH, MAX_FILE_LINES, STOP_CODES } from './state'
 import type { StopCode } from './state'
-import { sendTickit, callTickit, repositoryHere, originHere, sameRepository, checkoutDir, noCheckoutText, pathThere, runThere } from './tickit'
+import { sendTickit, callTickit, repositoryHere, originHere, checkoutBelow, sameRepository, checkoutDir, noCheckoutText, pathThere, runThere } from './tickit'
 import type { Called } from './tickit'
 import { findCurrent, changeTicket, showStatus, save, fromRemote, readTicket, heldUntil } from './board'
 import type { RemoteTicket } from './board'
@@ -854,11 +854,21 @@ export async function take($: EngineInterface, id: string, meant?: string): Prom
   // With no ticket taken, the folder the shell is in names the repository of this one, unless the caller named the held one. A take that fails leaves the ticket in hand where it was.
   const held = await read($, takenIn)
   const fresh = (await read($, current)) === null
-  if (fresh && !sameRepository(held?.repository, meant)) await update($, takenIn, () => null)
+  const stewarded = await read($, steward)
+  // A shell in no repository names none, so a take of a repository checked out below it is held there before the ticket is read.
+  const below = fresh && meant !== undefined && (await checkoutBelow($, meant)) !== undefined
+  // A finished stewarding of this same ticket would hide that repository (heldRepository).
+  const hides = below && stewarded?.ticket === id.toUpperCase() && stewarded.phase === 'done'
+  if (below) {
+    await update($, takenIn, () => ({ ticket: id.toUpperCase(), repository: meant }))
+    if (hides) await update($, steward, () => null)
+  } else if (fresh && !sameRepository(held?.repository, meant)) await update($, takenIn, () => null)
   const taken = await takeHere($, id)
   if (!fresh) return taken
   if (typeof taken === 'string') {
     await update($, takenIn, () => held)
+    // Only what was cleared here is put back, and never over a stewarding that began while the take waited.
+    if (hides) await update($, steward, now => now ?? stewarded)
     return taken
   }
   // Taken in another repository: what was waiting on the ticket before is not carried on here.
