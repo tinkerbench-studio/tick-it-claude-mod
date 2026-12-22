@@ -3,7 +3,7 @@ import type { EngineInterface, ToolCallInput, ToolCallResult } from 'claude-code
 import type { PendingLink, PendingStop, StartedSession, Ticket, TicketStatus } from '../types'
 import { patchFiles } from './security-areas'
 import type { ChangedFile } from './security-areas'
-import { STARTED_KEY, REPORT_EVERY_MS, answeredIds, REPORT_TOOL, APPROVAL_MESSAGE, QUESTION_ANSWER, SKILLS_DIR, EMPTY_TREE, UNLINKED_KEY, STOPS_KEY, FILE_TYPES, MAX_ATTACH_BYTES, MAX_FILES, MAX_PATH, MAX_FILE_LINES, STOP_CODES } from './state'
+import { STARTED_KEY, REPORT_EVERY_MS, answeredIds, REPORT_TOOL, APPROVAL_MESSAGE, QUESTION_ANSWER, SKILLS_DIR, EMPTY_TREE, UNLINKED_KEY, STOPS_KEY, FILE_TYPES, MAX_FILES, MAX_PATH, MAX_FILE_LINES, STOP_CODES } from './state'
 import type { StopCode } from './state'
 import { sendTickit, callTickit, repositoryHere, originHere, checkoutBelow, sameRepository, checkoutDir, noCheckoutText, pathThere, runThere } from './tickit'
 import type { Called } from './tickit'
@@ -16,6 +16,7 @@ import { TESTABLE_UI_FILE } from '../scripts/ui-paths.mjs'
 import { runCopiesCheck, copiesRefusal, copiesNote } from './copies-check'
 import { keepCopies, keepPictures } from './pre-checks'
 import { log, noteTurn } from './log'
+import { fileToAttach, uploadReports } from './upload-reports'
 import { saveResume } from './resume'
 import { admit, enforce, heardHalt, noteSent, stoppedBy, typedPrompt } from './backstops'
 
@@ -83,17 +84,9 @@ export async function readText($: EngineInterface, path: string): Promise<string
 export async function attachFile($: EngineInterface, ticket: string, note: string, path: string): Promise<string> {
   const repository = await repositoryHere($)
   if (repository === undefined) return 'This folder has no GitHub origin remote, so tick-it does not know where to attach it.'
-  let content: string
-  try {
-    content = (await $.fs.read(path, { as: 'bytes' })).base64
-  } catch (error) {
-    return `Could not attach ${path}: ${error instanceof Error ? error.message : 'it cannot be read'}.`
-  }
-  if (content === '') return `Could not attach ${path}: it is empty.`
-  const size = Math.floor((content.length * 3) / 4) - (content.endsWith('==') ? 2 : content.endsWith('=') ? 1 : 0)
-  if (size > MAX_ATTACH_BYTES) return `Could not attach ${path}: it is over 3 MB.`
-  const name = path.split(/[/\\]/).pop() ?? path
-  const type = FILE_TYPES[name.split('.').pop()?.toLowerCase() ?? ''] ?? 'application/octet-stream'
+  const file = await fileToAttach($, path)
+  if ('why' in file) return `Could not attach ${path}: ${file.why}.`
+  const { name, type, size, content } = file
   const sent = await callTickit($, 'add_attachment', { repository, ticket, note, name, type, content })
   return sent.ok ? `Attached ${name} (${type}, ${size} bytes) to note ${note} on ${ticket}.` : `Could not attach ${name}: ${sent.why}.`
 }
@@ -619,6 +612,8 @@ export async function report($: EngineInterface, status: StartedSession['status'
   if (sent.ok) await heardHalt($, sent.value)
   // The time limit's clock stops while the session waits on an approval and starts again where it stopped, so the status change is seen here.
   await enforce($)
+  // A stop, the start of a wait for a person or the end: the container may be reclaimed from here (TCK-167). Not again while it stays waiting: that report goes once a minute.
+  if (status === 'done' || status === 'stopped' || (status === 'waiting' && s.status !== 'waiting')) await uploadReports($, s.ticket)
   // A waiting session asks Tick-it for its answer once a minute while idle; any other status ends that.
   if (status === 'waiting' && (await stoppedBy($)) === null) watchApproval($)
   else stopWatching()
