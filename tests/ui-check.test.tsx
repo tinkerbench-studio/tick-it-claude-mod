@@ -230,6 +230,36 @@ test('the gate refuses naming each required picture with no confirmed one, and a
   expect(inReview(seen)).toBe(false)
 })
 
+const WORKFLOW = "This repository's design workflow (docs/design-system.md) says how to make them"
+const ELSE = '. If a step cannot run, report the command and its error on the ticket rather than writing a screenshot script of your own.'
+const withDesign = (design: Record<string, unknown>) => [{ branch: 'main', design: { ...REQUIRED_CONFIG[0]!.design, ...design } }]
+const refusalWith = async ($: never, on: never, config: unknown[], required = answer(REQUIRED)) => {
+  const seen = engine(on, { lines: 5, numstatZ: UI_FILES, pictures: [pic('board-dark')], required }, true, {}, { config })
+  await start($)
+  await ($ as never as { prompt: { submit: (m: unknown) => Promise<unknown> } }).prompt.submit(typed(STARTED))
+  const { deny } = await finishReview($ as never)
+  expect(inReview(seen)).toBe(false)
+  return deny as string
+}
+
+test('a refusal for a missing required picture says requiredPictures.why and names design.workflow, once', async ($, on) => {
+  const deny = await refusalWith($ as never, on as never, withDesign({ requiredPictures: { command: REQUIRED_COMMAND, why: 'Run design-tool shots and upload each.' } }))
+  expect(deny.endsWith(`)\nFor the required pictures: Run design-tool shots and upload each. ${WORKFLOW}${ELSE}`)).toBe(true)
+  expect(deny.split('For the required pictures:')).toHaveLength(2)
+})
+
+test('with no requiredPictures.why and no design.workflow the refusal says where else to look', async ($, on) => {
+  const deny = await refusalWith($ as never, on as never, withDesign({ workflow: undefined }))
+  expect(deny.endsWith(`)\nFor the required pictures: This repository's ux-evidence review skill says what they show${ELSE}`)).toBe(true)
+})
+
+test('a requiredPictures command that could not say adds nothing about making pictures', async ($, on) => {
+  const deny = await refusalWith($ as never, on as never, withDesign({ requiredPictures: { command: REQUIRED_COMMAND, why: 'Run design-tool shots and upload each.' } }), answer('', 3, 'no config'))
+  expect(deny).toContain('it exited with 3: no config')
+  expect(deny).not.toContain('For the required pictures')
+  expect(deny).not.toContain('Run design-tool shots')
+})
+
 test('a picture covers a required name as it is, with -before-after, or as a -before and -after pair', async ($, on) => {
   const names = ['dark', 'light', 'phone']
   const covered = [...names.map(v => `board-${v}`), ...names.map(v => `story-pages-buttons--plain-${v}-before-after`)]
