@@ -3,7 +3,8 @@ import type { EngineInterface, ToolCallInput, ToolCallResult } from 'claude-code
 import type { PendingLink, PendingStop, StartedSession, Ticket, TicketStatus } from '../types'
 import { patchFiles } from './security-areas'
 import type { ChangedFile } from './security-areas'
-import { STARTED_KEY, REPORT_EVERY_MS, answeredIds, REPORT_TOOL, APPROVAL_MESSAGE, QUESTION_ANSWER, SKILLS_DIR, EMPTY_TREE, UNLINKED_KEY, STOPS_KEY, FILE_TYPES, MAX_ATTACH_BYTES, MAX_FILES, MAX_PATH, MAX_FILE_LINES } from './state'
+import { STARTED_KEY, REPORT_EVERY_MS, answeredIds, REPORT_TOOL, APPROVAL_MESSAGE, QUESTION_ANSWER, SKILLS_DIR, EMPTY_TREE, UNLINKED_KEY, STOPS_KEY, FILE_TYPES, MAX_ATTACH_BYTES, MAX_FILES, MAX_PATH, MAX_FILE_LINES, STOP_CODES } from './state'
+import type { StopCode } from './state'
 import { sendTickit, callTickit, repositoryHere, sameRepository } from './tickit'
 import type { Called } from './tickit'
 import { findCurrent, changeTicket, showStatus, save, fromRemote, readTicket, heldUntil } from './board'
@@ -340,7 +341,7 @@ export async function refreshDiff($: EngineInterface) {
 export const instructionsOf = (sent: Called): string[] => (sent.ok && Array.isArray(sent.value.instructions) ? sent.value.instructions.filter((i): i is string => typeof i === 'string') : [])
 
 /** Why the mod stopped (the typed stop of report_session) and the need that goes with it, in the same call. */
-export type StopReport = { code: string; skills?: string[]; round?: number; head?: string; failure?: 'run-failed' | 'no-verdict-line'; need?: { kind: 'no-clean-round' | 'session-stopped' | 'decide-finding'; note: string } }
+export type StopReport = { code: StopCode; skills?: string[]; round?: number; head?: string; failure?: 'run-failed' | 'no-verdict-line'; need?: { kind: 'no-clean-round' | 'session-stopped' | 'decide-finding'; note: string } }
 
 async function saveStops($: EngineInterface, list: PendingStop[]) {
   await update($, unsentStops, () => list)
@@ -390,7 +391,7 @@ async function onceForHead($: EngineInterface, kind: string, text: string): Prom
   const s = await read($, startedSession)
   const why = kind === 'unseen-head' ? 'Tick-it keeps answering that this head is one no review has seen' : 'Tick-it keeps refusing the done report'
   const note = `${why}, and nothing has changed since the mod acted on it (head ${head.slice(0, 7) || 'unknown'}), so it is not asked again.`
-  const code = kind === 'unseen-head' ? 'unseen-head-repeated' : 'done-refused-repeated'
+  const code = kind === 'unseen-head' ? STOP_CODES.unseenHeadRepeated : STOP_CODES.doneRefusedRepeated
   const stop = { code, ...(head === '' ? {} : { head }), need: { kind: 'session-stopped' as const, note } }
   const stewarding = await read($, steward)
   if (stewarding !== null && stewarding.ticket === s?.ticket) await setSteward($, { ...stewarding, phase: 'stopped', stoppedBy: 'mod', note }, stop)
@@ -524,7 +525,7 @@ export async function report($: EngineInterface, status: StartedSession['status'
   // Stopped by a backstop (TCK-99): the stop report itself goes, nothing after it until a person types.
   if (stop === undefined && (await stoppedBy($)) !== null) return void (await noteTurn($, { report: 'skipped', reportWhy: 'stopped' }, true))
   // Tick-it takes a stopped session's open questions back, so while one is open only a person's stop is reported as stopped: any other goes as done, and the question's need stands.
-  if (status === 'stopped' && s.asked !== undefined && stop?.code !== 'person-stopped') {
+  if (status === 'stopped' && s.asked !== undefined && stop?.code !== STOP_CODES.personStopped) {
     status = 'done'
     stop = undefined
   }
@@ -551,7 +552,7 @@ export async function report($: EngineInterface, status: StartedSession['status'
   await log($, sent.ok ? 'info' : 'warn', 'report', { ticket: s.ticket, session: s.id, claudeSession: s.claudeSession, status, sent: sent.ok, ...(stop === undefined ? {} : { stop: stop.code }) })
   // A stopped session is final until a person types a prompt or Tick-it asks to resume: no prompt of the mod's own follows (TCK-98).
   if (status === 'stopped') await update($, promptLoop, v => ({ ...v, stopped: true }))
-  const next = { ...s, status, ...(summary === undefined ? {} : { summary: summary.slice(0, 500) }), reportedAt: sent.ok ? now : s.reportedAt, ...(status === 'waiting' ? { waitingLines: await read($, diffLines) } : {}), ...(stop?.code === 'person-stopped' ? { asked: undefined } : {}) }
+  const next = { ...s, status, ...(summary === undefined ? {} : { summary: summary.slice(0, 500) }), reportedAt: sent.ok ? now : s.reportedAt, ...(status === 'waiting' ? { waitingLines: await read($, diffLines) } : {}), ...(stop?.code === STOP_CODES.personStopped ? { asked: undefined } : {}) }
   await update($, startedSession, () => next)
   await $.store.set(STARTED_KEY, next)
   // A stop that did not get through keeps its need; one that did, or a live report after it, makes the waiting one stale.
