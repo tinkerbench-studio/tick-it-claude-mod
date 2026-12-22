@@ -113,6 +113,24 @@ export async function callTickit($: EngineInterface, tool: string, args: Record<
   return called
 }
 
+/**
+ * The two notes Claude Code puts in place of a long reply, each naming the file it saved the reply to whole. The path has
+ * to be an absolute .txt or .json file directly in a tool-results folder, so no other file is read on a reply's say-so.
+ */
+const SAVED_REPLY = /^(?:<persisted-output>\s*Output too large \([^)\n]*\)\. Full output saved to: |Error: result \([^)\n]*\) exceeds maximum allowed tokens\. Output has been saved to )((?:\/|[A-Za-z]:\\)[^\n]*[\\/]tool-results[\\/][\w-]+\.(?:txt|json))\.?(?:\r?\n|$)/
+
+/** The answer in the file a saved-reply note names; undefined with no such note, or a file that does not read as an answer. */
+async function savedAnswer($: EngineInterface, note: string): Promise<Record<string, unknown> | undefined> {
+  const path = SAVED_REPLY.exec(note)?.[1]
+  if (path === undefined) return undefined
+  try {
+    const parsed: unknown = JSON.parse(await $.fs.read(path))
+    return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 async function callRaw($: EngineInterface, tool: string, args: Record<string, unknown>): Promise<Called> {
   const sent = await sendTickit($, tool, args)
   if (!sent.ok) return { ok: false, why: sent.why }
@@ -131,7 +149,13 @@ async function callRaw($: EngineInterface, tool: string, args: Record<string, un
     }
   }
   // Claude Code replaces a tool reply over 50,000 characters with a note (and may truncate one): the reply was never Tick-it's answer, so say so.
-  if (/persisted-output|truncated-output|Output too large/i.test(result.content.map(b => (b.type === 'text' ? (b.text ?? '') : '')).join(' '))) {
+  const said = result.content.map(b => (b.type === 'text' ? (b.text ?? '') : '')).join(' ')
+  // list_screenshots carries a presigned URL for every picture and has no shorter form, so a ticket with many pictures is read from the saved file.
+  if (tool === 'list_screenshots') {
+    const saved = await savedAnswer($, said)
+    if (saved !== undefined) return { ok: true, value: saved }
+  }
+  if (/persisted-output|truncated-output|Output too large|exceeds maximum allowed tokens/i.test(said)) {
     return { ok: false, why: `Tick-it's answer to ${tool} was too large for Claude Code to pass on whole` }
   }
   return { ok: false, why: `Tick-it's answer to ${tool} had no result in it (${result.content.length} content blocks: ${result.content.map(b => `${b.type} ${b.type === 'text' ? (b.text ?? '').length : 0} chars`).join(', ') || 'none'}; the text starts: ${textOf(result).slice(0, 80) || 'empty'})` }
