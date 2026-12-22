@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 import type { DroppedRun, OutboxRun, PendingLink, PendingStop, ReviewRun, StartedSession, Ticket } from '../types'
 import { APPROVAL_MESSAGE, answeredIds, STORE_KEY, STORE_REPOSITORY_KEY, STARTED_KEY, START_LINE, CONTINUE_LINE, MERGE_ONLY_MARKER, BREAKDOWN_LINE, BREAKDOWN_KEY, REPORT_TOOL, REVIEWS_KEY, OUTBOX_KEY, DROPPED_KEY, UNLINKED_KEY, STOPS_KEY, RECORD_TOOL, AGENTS_TOOL, RERUN_TOOL, QUESTION_ANSWER } from './state'
-import { callTickit, originHere, checkoutBeside, freshBriefOf, repositoryHere, sameRepository } from './tickit'
+import { callTickit, originHere, checkoutBeside, freshBriefOf, repositoryHere, sameRepository, isTickitTool } from './tickit'
 import { refreshBoard, showStatus } from './board'
 import { reportsForItself, instructionsOf, take, resume, report, stopWatching, watchApproval, startHeartbeat } from './work'
 import { reportAgents, flush } from './outbox'
@@ -114,14 +114,16 @@ export const registerSession: Register = on => {
   // Review runs are facts the mod measured; the model may not write them. The
   // rest of Tick-it's tools (tickets, epics, costs) stay the model's to use.
   on('tool.check', async ($, e, next) => {
-    const isTickit = /tick-?it/i.test(e.tool)
+    // Only these three are guarded, so only they ask whose tool it is.
+    const own = [RECORD_TOOL, REPORT_TOOL, AGENTS_TOOL].find(t => e.tool.endsWith(`__${t}`))
+    const isTickit = own !== undefined && (await isTickitTool($, e.tool))
     // A resumed session whose started session came back with no taken ticket or stewarding: as for a start line the mod could not take, its own calls are let through.
-    if (isTickit && next.origin.plugin === 'engine' && (await resumedUntaken($)) && [RECORD_TOOL, REPORT_TOOL, AGENTS_TOOL].some(t => e.tool.endsWith(`__${t}`))) {
+    if (isTickit && next.origin.plugin === 'engine' && (await resumedUntaken($))) {
       await log($, 'warn', 'tool-allowed-untaken', { tool: e.tool, rule: 'resumed-untaken', why: 'resumed' })
       return next(e)
     }
     // A session Tick-it started whose ticket the mod could not take (the take was refused, or the start line named another repository): nothing is recorded or reported for it, so it reports for itself and these calls are its own.
-    if (isTickit && next.origin.plugin === 'engine' && (await read($, takeFailed)) !== null && (await read($, current)) === null && (await read($, startedSession)) === null && [RECORD_TOOL, REPORT_TOOL, AGENTS_TOOL].some(t => e.tool.endsWith(`__${t}`))) {
+    if (isTickit && next.origin.plugin === 'engine' && (await read($, takeFailed)) !== null && (await read($, current)) === null && (await read($, startedSession)) === null) {
       await log($, 'warn', 'tool-allowed-untaken', { tool: e.tool, rule: 'take-failed-untaken' })
       return next(e)
     }
@@ -142,8 +144,7 @@ export const registerSession: Register = on => {
       return denied('reports-are-the-mods', 'tick-it reports the session’s progress itself.')
     }
     // TCK-111: a call to one of the mod's own tools that the guard let through, with the rule that let it.
-    const own = [RECORD_TOOL, REPORT_TOOL, AGENTS_TOOL].find(t => e.tool.endsWith(`__${t}`))
-    if (isTickit && own !== undefined) await log($, 'debug', 'tool-allowed', { tool: e.tool, rule: next.origin.plugin === 'engine' ? 'reports-for-itself' : 'not-from-the-model' })
+    if (isTickit) await log($, 'debug', 'tool-allowed', { tool: e.tool, rule: next.origin.plugin === 'engine' ? 'reports-for-itself' : 'not-from-the-model' })
     return next(e)
   })
 

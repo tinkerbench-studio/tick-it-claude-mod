@@ -177,6 +177,11 @@ export const TICKIT_SERVER = 'tickit'
  */
 export const TICKIT_CONNECTORS = ['Tick-It', 'claude.ai Tick-It']
 
+/** A server name that says it is Tick-it, however it is spelt: `Tick-It`, `Tick_It`, `claude_ai_Tick-It`, `plugin_tick-it_tickit` (TCK-161). */
+export const TICKIT_SERVER_NAME = /tick[-_ ]?it/i
+/** Tools only Tick-it's server lists together: the second sign for a server whose name is an id, such as a claude.ai connector's (TCK-161). */
+export const TICKIT_SIGNATURE_TOOLS = ['report_session', 'get_mod_config']
+
 /** The media type of a file by its extension; a type not listed is application/octet-stream. */
 export const FILE_TYPES: Record<string, string> = {
   png: 'image/png',

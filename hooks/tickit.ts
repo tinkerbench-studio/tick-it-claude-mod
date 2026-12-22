@@ -9,7 +9,7 @@ import { brief, servedConfig, storeServed } from './board'
 import type { BriefLines } from './board'
 import type { Design, PictureRule, RequiredPictures } from './ui-evidence'
 import { measureDiff } from './work'
-import { MOD_VERSION, MOD_VERSION_TEST_KEY, REPORT_TOOL, TICKIT_SERVER, TICKIT_CONNECTORS, DEFAULT_ROUNDS, MAX_ROUND_LIMIT, SIZES, sizeOfLines } from './state'
+import { MOD_VERSION, MOD_VERSION_TEST_KEY, REPORT_TOOL, TICKIT_SERVER, TICKIT_CONNECTORS, DEFAULT_ROUNDS, MAX_ROUND_LIMIT, SIZES, sizeOfLines, TICKIT_SERVER_NAME, TICKIT_SIGNATURE_TOOLS } from './state'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
@@ -38,6 +38,20 @@ async function versionSent($: EngineInterface): Promise<string> {
 }
 
 export type Sent = { ok: true; result: Awaited<ReturnType<EngineInterface['mcp']['call']>> } | { ok: false; why: string }
+
+/**
+ * Whether a tool Claude calls (`mcp__<server>__<tool>`) is one of Tick-it's: the one rule every hook on a
+ * Tick-it tool uses (TCK-161). The server's name says so, or, for a name that is only an id, the same server
+ * also lists TICKIT_SIGNATURE_TOOLS, so another server's `update_ticket` is left alone. A list that cannot be
+ * read answers no.
+ */
+export async function isTickitTool($: EngineInterface, tool: string): Promise<boolean> {
+  const server = /^mcp__(.+)__[^_]+(?:_[^_]+)*$/.exec(tool)?.[1]
+  if (server === undefined) return false
+  if (TICKIT_SERVER_NAME.test(server)) return true
+  const listed = await $.tool.list().then(all => new Set(all.map(t => t.name))).catch(() => new Set<string>())
+  return TICKIT_SIGNATURE_TOOLS.every(name => listed.has(`mcp__${server}__${name}`))
+}
 
 /** Calls a Tick-it tool on the plugin's own server, or when that will not connect, on the claude.ai connector; the own server's failure is the one reported. */
 export async function sendTickit($: EngineInterface, tool: string, args: Record<string, unknown> | ((place: 'local' | 'cloud') => Record<string, unknown>)): Promise<Sent> {
