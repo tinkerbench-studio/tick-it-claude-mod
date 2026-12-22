@@ -713,10 +713,10 @@ async function checkCiWait($: EngineInterface): Promise<void> {
   await refreshPullRequest($, s.ticket).catch(() => update($, pullRequestError, () => 'could not read the pull request'))
   const pr = await read($, pullRequest)
   const readable = (await read($, pullRequestError)) === null
-  // The stop button, or another round, while Tick-it was read.
+  // The stop button, another round, or a halt Tick-it's answer carried (stoppedBy), while Tick-it was read.
   const waiting = async () => {
     const now = await read($, steward)
-    return now !== null && now.phase === 'reviewing' && now.ticket === s.ticket && now.round === s.round && now.ciWait !== undefined
+    return (await stoppedBy($)) === null && now !== null && now.phase === 'reviewing' && now.ticket === s.ticket && now.round === s.round && now.ciWait !== undefined
   }
   if (!(await waiting())) return
   const runs = (await hereRuns($)).filter(r => r.ticket === s.ticket && r.round === s.round && r.notApplicable === undefined)
@@ -731,6 +731,8 @@ async function checkCiWait($: EngineInterface): Promise<void> {
   if (moved) {
     // Reviewers already started finish first: the next round's number follows theirs.
     if (running) return
+    // The verdict Tick-it gave on the runs so far waited for the held reviewer (`running`): followed now, the round would never settle.
+    await update($, tickitRound, () => null)
     await setSteward($, rest)
     await log($, 'info', 'ci-wait-head-moved', { ticket: s.ticket, round: s.round })
     // What the others found goes to the fix as usual; with nothing to fix the new head gets its own round (the same number when no reviewer ran).
@@ -742,10 +744,12 @@ async function checkCiWait($: EngineInterface): Promise<void> {
 
   if (!finished) {
     if ((await $.clock.now()) - since < CI_WAIT_MS) return
-    const note = `CI on head ${head.slice(0, 12)} of pull request #${number} did not finish within ${CI_WAIT_MS / 60_000} minutes, so ${names} did not review it (round ${s.round}). r reviews again.`
+    const unfixed = runs.flatMap(r => (r.findings ?? []).map(line => `[${r.skill}] ${line}`))
+    const next = unfixed.length === 0 ? 'r reviews again.' : `r sends the ${unfixed.length} blocking finding${unfixed.length === 1 ? '' : 's'} to fix.`
+    const note = `CI on head ${head.slice(0, 12)} of pull request #${number} did not finish within ${CI_WAIT_MS / 60_000} minutes, so ${names} did not review it (round ${s.round}). ${next}`
     await decided($, 'warn', 'round-settled', { ticket: s.ticket, round: s.round, outcome: 'stopped-ci-pending' })
     // With no reviewer started this round never ran, so it is not counted: the next one takes its number.
-    await setSteward($, { ...rest, round: runs.length > 0 ? s.round : s.round - 1, phase: 'stopped', stoppedBy: 'mod', note }, { code: STOP_CODES.ciPending, round: s.round, head, need: { kind: 'no-clean-round', note } })
+    await setSteward($, { ...rest, round: runs.length > 0 ? s.round : s.round - 1, phase: 'stopped', stoppedBy: 'mod', note, ...(unfixed.length === 0 ? {} : { unfixed }) }, { code: STOP_CODES.ciPending, round: s.round, head, need: { kind: 'no-clean-round', note } })
     $.ui.toast(`tick-it: ${s.ticket} is not reviewed: ${note}`)
     return
   }
@@ -818,7 +822,7 @@ async function decided($: EngineInterface, level: 'debug' | 'warn', event: strin
 
 /** The steward as a person's action leaves it: what marks a stop the mod made, or the review of a fix after it, belongs to that stop only. */
 export const withoutStopMarks = (s: Steward): Steward => {
-  const { stoppedBy: _by, byPerson: _person, afterStop: _after, tickitStopped: _said, waitingOn: _waiting, ciWait: _ci, ...rest } = s
+  const { stoppedBy: _by, byPerson: _person, afterStop: _after, tickitStopped: _said, waitingOn: _waiting, ciWait: _ci, unfixed: _unfixed, ...rest } = s
   return rest
 }
 
@@ -1456,7 +1460,9 @@ export async function reviewAgain($: EngineInterface, byTickit = false): Promise
   await update($, lastDecision, () => null)
   await setSteward($, { ...withoutStopMarks(s), phase: 'fixing', ticking: false, maxRounds: Math.max(s.maxRounds, s.round + 1), note })
   // With no fix turn running, nothing would end: a turn of nothing to fix carries the next round in.
-  if (idle) await submitPrompt($, `tick-it: ${s.ticket} is reviewed again. There is nothing to fix; stop, and round ${s.round + 1} starts when you finish.`, byTickit ? { kind: 'fix-round', bounded: true } : { kind: 'pane-r', person: true })
+  // Findings a stop left unsent (the CI wait's limit, TCK-157) are fixed first.
+  const ask = s.unfixed === undefined ? `tick-it: ${s.ticket} is reviewed again. There is nothing to fix; stop, and round ${s.round + 1} starts when you finish.` : [`tick-it: ${s.ticket} is reviewed again. Fix each of these blocking findings within the ticket, then stop; round ${s.round + 1} starts when you finish. ${ONE_PUSH}`, ...s.unfixed.map(line => `- ${line}`)].join('\n')
+  if (idle) await submitPrompt($, ask, byTickit ? { kind: 'fix-round', bounded: true } : { kind: 'pane-r', person: true })
 
   return `tick-it: ${note}`
 }
@@ -1465,11 +1471,13 @@ export async function reviewAgain($: EngineInterface, byTickit = false): Promise
 export async function stopStewarding($: EngineInterface): Promise<string> {
   const s = await read($, steward)
   if (s === null || s.phase === 'done' || (s.phase === 'stopped' && s.noCheckout !== true)) return 'Nothing is being stewarded.'
-  const note = `Stopped after round ${s.round}; ${s.ticket} stays In review.`
+  // A round that only waited for CI never ran, so it is not counted (TCK-157).
+  const ran = s.ciWait === undefined || (await hereRuns($)).some(r => r.ticket === s.ticket && r.round === s.round && r.notApplicable === undefined) ? s.round : s.round - 1
+  const note = `Stopped after round ${ran}; ${s.ticket} stays In review.`
   // Stopped in the middle of a fix turn: that turn is still running, so r has no turn to start.
   // A person's action follows no decision of the mod's.
   await update($, lastDecision, () => null)
-  await setSteward($, { ...withoutStopMarks(s), noCheckout: undefined, phase: 'stopped', byPerson: true, note, fixing: s.phase === 'fixing' }, { code: STOP_CODES.personStopped, round: s.round, need: { kind: 'session-stopped', note } })
+  await setSteward($, { ...withoutStopMarks(s), noCheckout: undefined, round: ran, phase: 'stopped', byPerson: true, note, fixing: s.phase === 'fixing' }, { code: STOP_CODES.personStopped, round: s.round, need: { kind: 'session-stopped', note } })
 
   return `tick-it: ${note}`
 }

@@ -149,6 +149,8 @@ export type Net = {
   linkRejected?: boolean
   /** Tick-it gives no headSha for a pull request; otherwise one without it is at the checked-out commit. */
   noHeadSha?: boolean
+  /** A halt the list_pull_requests answer carries while it is set. */
+  pullRequestsHalt?: { reason: string }
   /** What list_pull_requests answers; 'unreachable' makes it fail. */
   pullRequests?: 'unreachable' | { number: number; state: string; draft: boolean; ci: string | null; behind?: boolean | null; mergeState?: string; mergeQueue?: unknown; ciInstructed?: boolean; reviewCarriedOver?: boolean; headSha?: string; branch?: string; body?: string }[]
   /** What list_milestones answers; no milestones when absent. */
@@ -236,7 +238,7 @@ export const engine = (
       if (e.tool === 'list_sessions') return net.sessions === undefined ? refuse('Tick-it is down') : answer({ sessions: net.sessions })
       if (e.tool === 'list_pull_requests') {
         if (net.pullRequests === 'unreachable') return refuse('Tick-it is down')
-        return answer({ pullRequests: (net.pullRequests ?? []).map(p => (net.noHeadSha === true ? p : { headSha: 'ab12'.repeat(10), ...p })) })
+        return answer({ ...(net.pullRequestsHalt === undefined ? {} : { halt: net.pullRequestsHalt }), pullRequests: (net.pullRequests ?? []).map(p => (net.noHeadSha === true ? p : { headSha: 'ab12'.repeat(10), ...p })) })
       }
       if (e.tool === 'get_repository_settings') return net.instructions === undefined ? answer({ instructions: '', canEdit: true, autoMerge: net.autoMerge, ...(net.mergeQueue === undefined ? {} : { mergeQueue: net.mergeQueue }), reviewRounds: net.reviewRounds, reviewBudgets: net.reviewBudgets, config: net.config }) : refuseOr(net.instructions)
       if (e.tool === 'report_review_agents') return answer({ agents: a.agents })

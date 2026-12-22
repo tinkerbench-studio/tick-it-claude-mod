@@ -25,9 +25,10 @@ const minutes = (on: On) => {
 }
 
 /** /tick-it done on TCK-143 with pull request #12 at the checked-out commit, its CI as given. */
-const done = async ($: Ctx, on: On, skills: Record<string, string> = BOTH, ci: string | null = 'pending', diff: { lines: number; headNow?: string; dirty?: boolean } = { lines: 10 }) => {
-  const pr: Pr = { number: 12, state: 'open', draft: false, ci, behind: false, headSha: HEAD }
-  const net: Net = { pullRequests: [pr] }
+const done = async ($: Ctx, on: On, skills: Record<string, string> = BOTH, extra: Partial<Net> = {}) => {
+  const diff: { lines: number; headNow?: string; dirty?: boolean } = { lines: 10 }
+  const pr: Pr = { number: 12, state: 'open', draft: false, ci: 'pending', behind: false, headSha: HEAD }
+  const net: Net = { pullRequests: [pr], ...extra }
   const seen = engine(on, diff, true, skills, net)
   const pass = minutes(on)
   await start($)
@@ -207,4 +208,48 @@ test('the rerun tool starts nothing while the round waits', async ($, on) => {
 test('a skill on the tests base waits too, whatever its folder', async ($, on) => {
   const { seen } = await done($, on, { '.tick-it/skills/checks/SKILL.md': '---\nbase: tests\n---\nOurs.' })
   expect(seen.spawned).toEqual([])
+})
+
+test('a head that moves after a blocking finding sends it to the fix although Tick-it last said the round was running', async ($, on) => {
+  const { seen, pr, pass, diff } = await done($, on, BOTH, { recordExtra: { roundVerdict: 'running' } })
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: hooks/a.ts:1 wrong'))
+  pr.headSha = MOVED
+  diff.headNow = MOVED
+  await pass()
+  expect(seen.submitted).toHaveLength(1)
+  expect(seen.submitted[0]).toContain('hooks/a.ts:1 wrong')
+})
+
+test('a finding raised before the limit is sent to be fixed by r after the ci-pending stop', async ($, on) => {
+  const { seen, pass } = await done($, on)
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: hooks/a.ts:1 wrong'))
+  seen.advance(60 * 60_000)
+  await pass()
+  expect(needs(seen)).toHaveLength(1)
+  expect(String(needs(seen)[0]?.note)).toContain('1 blocking finding')
+  expect(seen.submitted).toEqual([])
+  const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+  await ui.press({ key: 'review-again' })
+  expect(seen.submitted).toHaveLength(1)
+  expect(seen.submitted[0]).toContain('[principal] BLOCKING: hooks/a.ts:1 wrong')
+})
+
+test('a halt Tick-it gives while the wait reads the pull request starts no reviewer', async ($, on) => {
+  const { seen, pr, pass, net } = await done($, on, TESTS)
+  pr.ci = 'success'
+  net.pullRequestsHalt = { reason: 'runaway' }
+  await pass()
+  await pass()
+  expect(seen.spawned).toEqual([])
+})
+
+test('the stop button during a wait in which no reviewer had started costs no round: r reviews round 1', async ($, on) => {
+  const { seen, pr, pass } = await done($, on, TESTS)
+  const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+  await ui.press({ key: 'stop-stewarding' })
+  pr.ci = 'success'
+  await ui.press({ key: 'review-again' })
+  await $.turn.complete(finishTurn(undefined, 'Nothing to fix.'))
+  await pass()
+  expect(started(seen)).toEqual([ROUND1('tests')])
 })
