@@ -666,7 +666,9 @@ export const withoutStopMarks = (s: Steward): Steward => {
 /** `stop`: why the mod stopped, sent in the same report_session call as the status and the need (the typed stop); with no Tick-it session to report to, the need goes with set_needs_human as before. */
 export async function setSteward($: EngineInterface, next: Steward | null, stop?: StopReport) {
   const from = await read($, steward)
-  await update($, steward, () => next)
+  // A rerun's mark outlives every steward of its ticket, whatever stopped it or kept a round from starting: only one that says `rerun` itself changes or clears it.
+  const marked = next !== null && from?.ticket === next.ticket && from.rerun !== undefined && !('rerun' in next) ? { ...next, rerun: from.rerun } : next
+  await update($, steward, () => marked)
   // TCK-111: each change of phase, round or status, caused by the round decision logged just before it.
   if (next !== null && (from?.phase !== next.phase || from?.round !== next.round)) {
     // Only a decision made while the steward stood where it stood before this change is a cause: a change a person made, or one that follows no decision, has none.
@@ -842,7 +844,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
       return `Stopped; round ${round} of ${t.id} did not start.`
     }
     // pullRequestOnly stays on the steward through every stop and tick turn of this round: a later round (r) is read the same way while the budget has no room.
-    const next: Steward = { ticket: t.id, round, phase: 'reviewing', maxRounds: Math.max(limit, round), pullRequestOnly: true, ...(await rerunMark($)), ...(ticking === true ? { ticking } : {}) }
+    const next: Steward = { ticket: t.id, round, phase: 'reviewing', maxRounds: Math.max(limit, round), pullRequestOnly: true, ...(ticking === true ? { ticking } : {}) }
     await decided($, 'debug', 'round-started', { ticket: t.id, round, why: trigger, readOnly: true })
     await setSteward($, next)
     await settleRound($, next, true)
@@ -889,7 +891,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     const earlier = ((await recordedReviews($, t.id)) ?? []).flatMap(r => r.agents).findLast(a => a.headSha !== undefined && a.failed !== true)?.headSha
     const last = first ? carried : fromRound - 1
     const note = `Review carried over from the earlier commit${earlier === undefined ? '' : ` ${earlier.slice(0, 7)}`}: the head only merged the base, so no reviewer started.`
-    const steward: Steward = { ticket: t.id, round: last, phase: 'reviewing', maxRounds: Math.max(limit, last), carriedOver: note, ...(trigger === 'after-fix' ? await rerunMark($) : {}), ...(ticking === true ? { ticking } : {}) }
+    const steward: Steward = { ticket: t.id, round: last, phase: 'reviewing', maxRounds: Math.max(limit, last), carriedOver: note, ...(ticking === true ? { ticking } : {}) }
     await decided($, 'debug', 'round-not-started', { ticket: t.id, round: last, why: 'review-carried-over' })
     await setSteward($, steward)
     await settleRound($, steward)
@@ -923,15 +925,16 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   // Skipped (carried-forward) runs have no head, so after a round that started no reviewer this is an older head: the window is wider, so reviewers run at most more often, never less.
   const previous = first ? undefined : earlierRuns.filter(r => r.ticket === t.id && r.round < round && r.headSha !== undefined).sort((a, b) => a.round - b.round || a.startedAt - b.startedAt).at(-1)
   const since = previous?.headSha === undefined || eligible.length === 0 ? null : await changedSince($, previous.headSha).catch(() => null)
-  // In the fix round after a rerun nothing carries forward: the other reviewers' clean runs may be of an older head than the one reviewer's, which is all `since` is read from.
-  const afterRerun = trigger === 'after-fix' && (await read($, steward))?.rerun !== undefined
+  // While a rerun's mark stands nothing carries forward: the other reviewers' clean runs may be of an older head than the one reviewer's, which is all `since` is read from.
+  const mine = await read($, steward)
+  const mark = mine?.ticket === t.id ? mine.rerun : undefined
   // Carry forward only from a skill whose newest real run finished (a failed or stopped one reviewed nothing); its open blockers are checked apart, through earlierBlockers.
   const reviewedBefore = (folder: string) => {
     const last = earlierRuns.filter(r => r.ticket === t.id && r.skill === folder && r.round < round && r.notApplicable === undefined).sort((a, b) => a.round - b.round || a.startedAt - b.startedAt).at(-1)
     // A finding the run counted but left no open item for (a bare BLOCKING: line) is no clean verdict either.
     return last?.status === 'done' && (last.blocking ?? 0) === 0
   }
-  const forwarded = eligible.filter(({ folder, skill }) => only === undefined && !afterRerun && since !== null && reviewedBefore(folder) && blockersOf(folder).length === 0 && !since.some(f => skill.paths === undefined || skill.paths.some(g => globMatches(g, f))))
+  const forwarded = eligible.filter(({ folder, skill }) => only === undefined && mark === undefined && since !== null && reviewedBefore(folder) && blockersOf(folder).length === 0 && !since.some(f => skill.paths === undefined || skill.paths.some(g => globMatches(g, f))))
   const skills = eligible.filter(f => !forwarded.includes(f))
   const skipped = only !== undefined ? [] : all.filter(f => !skills.includes(f) && (sized.includes(f) || forwarded.includes(f)))
   if (skipped.length > 0) {
@@ -982,14 +985,15 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   // A command cannot submit a prompt, and a settle that finds a check unticked or the pull request failing submits one: from a command the round settles here only when it ends clean, and is reviewed as before otherwise.
   if (only === undefined && recorded !== undefined && head !== undefined && recorded.length > 0 && skills.every(({ folder }) => reviewedClean(recorded, folder, head) && blockersOf(folder).length === 0) && (await cleanTree()) && (await settlesClean())) {
     const last = first ? carried : fromRound - 1
-    const steward: Steward = { ticket: t.id, round: last, phase: 'reviewing', maxRounds: Math.max(limit, last), ...(ticking === true ? { ticking } : {}) }
+    // Every applicable skill has a clean run of this head: what a rerun left to be seen is seen.
+    const steward: Steward = { ticket: t.id, round: last, phase: 'reviewing', maxRounds: Math.max(limit, last), rerun: undefined, ...(ticking === true ? { ticking } : {}) }
     await decided($, 'debug', 'round-not-started', { ticket: t.id, round: last, why: 'head-already-reviewed' })
     await setSteward($, steward)
     await settleRound($, steward)
     return `${t.id}: round ${last} already reviewed this head with nothing blocking, so no reviewer starts; settling from the pull request and the acceptance checks.`
   }
   await decided($, 'debug', 'round-starting', { ticket: t.id, round, why: trigger })
-  await setSteward($, { ticket: t.id, round, phase: 'reviewing', maxRounds: Math.max(limit, round), ...(ticking === true ? { ticking } : {}), ...(trigger === 'after-stop' ? { afterStop: true } : {}), ...(gate.note === undefined ? {} : { note: gate.note }), ...(only === undefined ? {} : { rerun: { skill: only, others: applicable.map(f => f.folder).filter(f => f !== only), ...(head === undefined ? {} : { head }) } }) })
+  await setSteward($, { ticket: t.id, round, phase: 'reviewing', maxRounds: Math.max(limit, round), ...(ticking === true ? { ticking } : {}), ...(trigger === 'after-stop' ? { afterStop: true } : {}), ...(gate.note === undefined ? {} : { note: gate.note }), rerun: only === undefined ? undefined : { skill: only, others: applicable.map(f => f.folder).filter(f => f !== only), ...(head === undefined ? {} : { head }) } })
   const started: ReviewRun[] = []
   const refused: string[] = []
   // A reviewer that applies but could not be started is part of the round: a failed run, with the refusal as its reason.
@@ -1058,7 +1062,8 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   if (started.length === 0) {
     await decided($, 'warn', 'round-not-started', { ticket: t.id, round, why: 'spawn-refused' })
     const why = `No reviewer could be started: ${refused.join('; ')}`.slice(0, 450)
-    await setSteward($, { ticket: t.id, round, phase: 'stopped', maxRounds: limit, note: why })
+    // No reviewer of a full round started, so what a rerun left to be seen still is.
+    await setSteward($, { ticket: t.id, round, phase: 'stopped', maxRounds: limit, note: why, ...(only === undefined ? { rerun: mark } : {}) })
     return `${why} (${t.id})`
   }
 
@@ -1082,12 +1087,6 @@ async function personNeed($: EngineInterface, ticket: string): Promise<string | 
   if (got?.ok !== true) return `Tick-it could not say whether ${ticket} waits for a person.`
   const kind = (got.value.ticket as { needsHuman?: { kind?: unknown } | null } | undefined)?.needsHuman?.kind
   return kind === 'decide-finding' || kind === 'blocked-on-decision' ? `${ticket} waits for a person (${kind}).` : undefined
-}
-
-/** The rerun mark of the steward, to carry into the round that only reads the pull request again after its fix. */
-async function rerunMark($: EngineInterface): Promise<Pick<Steward, 'rerun'>> {
-  const rerun = (await read($, steward))?.rerun
-  return rerun === undefined ? {} : { rerun }
 }
 
 /** The ticket this session is on now: the one taken, else the one Claude just moved to review, else the one stewarded (a finished one is never cleared), else the started session's. */
@@ -1502,11 +1501,14 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
   if (blocking.length === 0) {
     if (!(await stillReviewing())) return
     // One reviewer run again says nothing for the others: they must have reviewed this head clean too.
-    const unmet = s.rerun === undefined ? [] : await unmetReviewers($, t.id, s.rerun)
+    // The stored steward's mark: `s` may be a steward built without it, which setSteward added to what it stored.
+    const mine = await read($, steward)
+    const rerun = mine?.ticket === t.id ? mine.rerun : undefined
+    const unmet = rerun === undefined ? [] : await unmetReviewers($, t.id, rerun)
     if (!(await stillReviewing())) return
     if (unmet.length > 0) {
       await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'stopped-others-unreviewed', skills: unmet.join(',') })
-      const note = `Not clean: only ${s.rerun?.skill} ran again on ${t.id}. No clean review of this head, or an open blocking finding, from: ${unmet.join(', ')}.`
+      const note = `Not clean: only ${rerun?.skill} ran again on ${t.id}. No clean review of this head, or an open blocking finding, from: ${unmet.join(', ')}.`
       await stopByMod($, s, 'other', note)
       $.ui.toast(`tick-it: ${note}`)
       return

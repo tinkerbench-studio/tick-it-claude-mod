@@ -221,7 +221,7 @@ export type Steward = {
   ticking?: boolean
   /** Stewarding stopped with the pane's `s`: the rerun tool starts nothing until `r`. */
   byPerson?: true
-  /** The round runs one reviewer again (the rerun tool): `others` are the other review skills that apply, each of which must have reviewed the head clean before the round reads clean. */
+  /** One reviewer was run again (the rerun tool): `others` are the other review skills that apply, each of which must have reviewed the head clean before a round reads clean, and none carries a clean verdict forward. It stays on the ticket's steward until a round starts every applicable reviewer, or finds each already clean on its head. */
   rerun?: { skill: string; others: string[]; head?: string }
   /** Stewarding stopped by the mod itself (the round limit or the review budget), not by the stop button: a fix made later is still reviewed once. */
   stoppedBy?: 'mod'

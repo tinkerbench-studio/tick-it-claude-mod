@@ -311,3 +311,48 @@ test('in the fix round after a rerun no reviewer carries its clean verdict forwa
   await $.turn.complete(finishTurn(undefined, 'fixed it'))
   expect(seen.spawned.slice(before).map(x => x.description)).toEqual(['tick-it review: api on TCK-143, round 3', 'tick-it review: security on TCK-143, round 3'])
 })
+
+const API_AND_SECURITY = { '.tick-it/skills/api/SKILL.md': '---\nname: api\npaths: api/**\n---\nReview the API.', '.tick-it/skills/security/SKILL.md': TWO['.tick-it/skills/security/SKILL.md'] ?? '' }
+const ROUNDS = { XS: 6, S: 6, M: 6, L: 6 }
+
+/** TCK-143 after a first round (api clean, security gave no verdict) and a rerun of security, whose reviewer is `agent-4`; the fix since changed only README.md, which api's paths do not match. */
+const rerunAfterRound = async ($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<typeof engine>[0], extra: Net = {}) => {
+  timers(on)
+  const network = net([], { reviewRounds: ROUNDS, ...extra })
+  const seen = engine(on, { lines: 10, changed: ['api/a.ts'], since: ['README.md'] }, true, API_AND_SECURITY, network)
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  await $.turn.complete(finishTurn('agent-2', ''))
+  await $.turn.complete(finishTurn('agent-3', ''))
+  await rerun($, 'security')
+  return { seen, network }
+}
+const both = (round: number) => [`tick-it review: api on TCK-143, round ${round}`, `tick-it review: security on TCK-143, round ${round}`]
+
+test('after the mod stops a rerun round, the review of the fix carries no clean verdict forward', async ($, on) => {
+  const { seen } = await rerunAfterRound($, on)
+  await $.turn.complete(finishTurn('agent-4', ''))
+  await $.turn.complete(finishTurn('agent-5', ''))
+  expect(reports(seen).at(-1)?.status).toBe('stopped')
+  const before = seen.spawned.length
+  await $.tool.call({ tool: 'mcp__plugin_tick-it_tickit__update_ticket', tool_use_id: 'tu-review', repository: 'acme/web-app', key: 'TCK-143', status: 'In review' } as never)
+  await $.turn.complete(finishTurn(undefined, 'fixed it'))
+  expect(seen.spawned.slice(before).map(x => x.description)).toEqual(both(3))
+})
+
+test('a round that does not start after a rerun keeps its mark: the next one carries no clean verdict forward', async ($, on) => {
+  const { seen, network } = await rerunAfterRound($, on)
+  network.sessions = [{ id: 's_another1234', status: 'reviewing', live: true }]
+  await $.turn.complete(finishTurn('agent-4', 'BLOCKING: api/a.ts:1 wrong\nVERDICT: changes'))
+  const before = seen.spawned.length
+  await $.turn.complete(finishTurn(undefined, 'fixed it'))
+  expect(seen.spawned).toHaveLength(before)
+  network.sessions = []
+  const board = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+  await board.press({ key: 'review-again' })
+  await board.unmount()
+  await $.turn.complete(finishTurn(undefined, 'reviewing again'))
+  expect(seen.spawned.slice(before).map(x => x.description)).toEqual(both(3))
+})
