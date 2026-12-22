@@ -304,16 +304,74 @@ test('the stop button ends the wait: the turn end does not report done over the 
   expect(seen.submitted).toHaveLength(before + 1)
 })
 
-test('the brief says to end the turn after ask_question without report_session, which the hook refuses a build session', async ($, on) => {
+test('the brief says to carry on with an answer ask_question returns, and otherwise to end the turn without report_session, which the hook refuses a build session', async ($, on) => {
   on('tool.check', () => ({ decision: 'allow' as const }))
   await asked($, on)
   expect((await $.tool.check({ tool: 'mcp__plugin_tick-it_tickit__report_session', input: { session: 's_abc12345', status: 'stopped' } })).decision).toBe('deny')
   const text = brief({ id: 'TCK-2', title: 'Two', epic: 'E', size: 'XS' as const, status: 'Ready' as const, acceptance: ['a'] })
   const lines = [text.split('\n').find(l => l.startsWith('To ask a person a question')) ?? '', PREFLIGHT_LINES.find(l => l.startsWith('- open-decision')) ?? '']
+  expect(lines[0]).toContain('When the call returns an answer (the person filled its form in your session), carry on with it. Otherwise end your turn')
+  expect(lines[1]).toContain('When the call returns an answer, go on as proceed with that decision; otherwise end your turn')
   for (const line of lines) {
     expect(line).toContain('call ask_question')
     expect(line).toContain('end your turn')
     expect(line).toContain('do not call report_session')
     expect(line).not.toContain('report_session stopped')
   }
+})
+
+// TCK-155: ask_question can show a form and return the answer in the same call; such a question is not one the session waits on.
+/** ask_question's result, as Tick-it gives it (`form` is left out when no form was shown). */
+const result = (form?: 'answered' | 'declined' | 'cancelled') => JSON.stringify({ question: 'q_1', ticket: { key: 'TCK-151' }, ...(form === undefined ? {} : { form }), ...(form === 'answered' ? { answer: 'D1' } : {}) })
+
+test('a turn whose ask_question returned an answer is not reported done: it ends working, as any other turn', async ($, on) => {
+  const seen = await asked($, on, { toolResult: result('answered') })
+  // Past the report throttle, so the turn's end says what the session is.
+  seen.advance(60_000)
+  await end($, 'Asked, was answered, and carried on.')
+  expect(statuses(seen)).toEqual(['working', 'working'])
+})
+
+test('a fix turn whose question was answered in the call starts the next review round when it ends', async ($, on) => {
+  const seen = await askedFixing($, on, { toolResult: result('answered') })
+  await end($, 'Fixed it as answered.')
+  expect(seen.spawned).toHaveLength(2)
+  expect(statuses(seen)).not.toContain('done')
+})
+
+for (const form of ['declined', 'cancelled', undefined] as const)
+  test(`a turn whose ask_question returned no answer (form ${form ?? 'not shown'}) is still reported done`, async ($, on) => {
+    const seen = await asked($, on, { toolResult: result(form) })
+    await end($, 'I asked which store to use.')
+    expect(statuses(seen)).toEqual(['working', 'done'])
+  })
+
+test('a question asked again in a later turn and answered in the call ends the wait on the earlier one', async ($, on) => {
+  const net: Net = { toolResult: result('cancelled') }
+  const seen = await asked($, on, net)
+  await end($, 'I asked which store to use.')
+  await $.prompt.submit(typed('Ask me again.'))
+  net.toolResult = result('answered')
+  await ask($)
+  seen.advance(60_000)
+  await end($, 'Answered; carried on.')
+  expect(statuses(seen).filter(s => s === 'done')).toHaveLength(1)
+  expect(statuses(seen).at(-1)).toBe('working')
+})
+
+test('an answered question does not end the wait on one the same turn asked and has no answer to', async ($, on) => {
+  const net: Net = { toolResult: result('cancelled') }
+  const seen = await asked($, on, net)
+  net.toolResult = result('answered')
+  await ask($)
+  await end($, 'One answered, one open.')
+  expect(statuses(seen).at(-1)).toBe('done')
+})
+
+test('an answer in a result of content blocks is read the same', async ($, on) => {
+  on('tool.call', { tool: ASK }, () => ({ result: [{ type: 'text', text: result('answered') }] }) as never)
+  const seen = await asked($, on)
+  seen.advance(60_000)
+  await end($, 'Asked, was answered, and carried on.')
+  expect(statuses(seen)).toEqual(['working', 'working'])
 })
