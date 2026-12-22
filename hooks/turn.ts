@@ -1,10 +1,10 @@
 import { atom, read, update } from 'claude-code'
-import type { Register } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
 import type { ReviewRun, ReviewUsage, WorkRun } from '../types'
-import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS, STOP_CODES } from './state'
+import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS, RERUN_TOOL, STOP_CODES } from './state'
 import { findCurrent, refreshPullRequest, statusOnTickit, showStatus } from './board'
 import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish, stopHeartbeat, parkOnQuestion, handOverQuestionAnswer, releaseHold } from './work'
-import { gaveVerdict, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn } from './reviews'
+import { gaveVerdict, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere } from './reviews'
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
 import { checkoutDir, runThere } from './tickit'
@@ -43,6 +43,16 @@ const reviewNext = atom({ plugin: 'tick-it', key: 'reviewNext' } as const, null)
 
 /** Plugin-prompt turns in a row that change nothing before the mod stops submitting (TCK-98). */
 const LOOP_AT = 3
+
+/** A review report the mod will not record: Claude is told, with what to do, at the turn's end, and a toast and the log say it now. */
+async function unrecorded($: EngineInterface, agentId: string, ticket: string | undefined, whose: string, skills: string[]) {
+  const which = skills.length === 0 ? '' : ` (${skills.join(', ')})`
+  const todo = ticket === undefined ? `no ticket is taken in this session, so take the ticket it reviewed first, then call the ${RERUN_TOOL} tool with its skill${which}` : `call the ${RERUN_TOOL} tool with its skill${which}`
+  const text = `tick-it: a review report ${whose} (${agentId}) was not recorded, so it counts for nothing${ticket === undefined ? '' : ` on ${ticket}`}. To have a reviewer's run recorded, ${todo}; do not call record_runs, which tick-it refuses from you.`
+  await update($, pendingInstructions, pending => (pending.includes(text) ? pending : [...pending, text]))
+  $.ui.toast(`tick-it: a review${ticket === undefined ? '' : ` of ${ticket}`} ${whose} was not recorded.`)
+  await log($, 'warn', 'review-not-recorded', { ticket: ticket ?? 'none', agentId })
+}
 
 export const registerTurn: Register = on => {
   // A review agent's run ends here: its time and tokens, its findings, and
@@ -297,7 +307,23 @@ export const registerTurn: Register = on => {
       return done
     }
     const run = (await read($, reviews)).find(r => r.agentId === e.agentId)
-    if (run === undefined || run.status !== 'running') return done
+    if (run === undefined) {
+      // A review report from an agent the mod did not start (Claude's own Agent call) is not recorded: Claude is told so, with what to do.
+      if (e.reason !== 'answer' || readVerdict(e.answer) === undefined) return done
+      const ticket = await ticketHere($)
+      // One of the mod's own reviewers that ended before it was saved is not Claude's.
+      if ((await $.agent.list()).find(a => a.id === e.agentId)?.description?.startsWith('tick-it review:') === true) return done
+      const found = (await findSkills($)).map(f => f.folder)
+      // With no ticket and no review skill, there is no review here to record.
+      if (ticket === undefined && found.length === 0) return done
+      await unrecorded($, e.agentId, ticket, 'by an agent tick-it did not start', found)
+      return done
+    }
+    // A run already ended (its time box, a lost agent, or an answer taken before) takes no other answer.
+    if (run.status !== 'running') {
+      if (e.reason === 'answer' && readVerdict(e.answer) !== undefined) await unrecorded($, e.agentId, run.ticket, `by a ${run.skill} run that had already ended`, [run.skill])
+      return done
+    }
     const usage: ReviewUsage | undefined =
       e.usage === undefined
         ? undefined

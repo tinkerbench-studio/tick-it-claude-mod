@@ -478,3 +478,13 @@ test('giving back the ticket in hand leaves another ticket’s stewarding its re
   await $.turn.complete(finishTurn(undefined, 'Fixed it.'))
   expect(w.seen.spawned.map(a => a.cwd)).toEqual([undefined, WEB])
 })
+
+test('the rerun tool with no checkout to be found starts nothing and says why', async ($, on) => {
+  const w = world(on)
+  await taken($, w, WEB)
+  w.shell.cwd = '/tmp/elsewhere'
+  const out = (await $.tool.call({ tool: 'mcp__tick-it__rerun_reviewer', tool_use_id: 'tu-rerun', skill: 'principal' } as never)) as { result?: string }
+  expect(out.result).toContain('Not started: no checkout of acme/web-app was found from /tmp/elsewhere')
+  expect(descriptions(w.seen)).toEqual([])
+  expect(w.seen.recorded).toEqual([])
+})
