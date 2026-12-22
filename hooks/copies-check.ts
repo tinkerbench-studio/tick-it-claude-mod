@@ -1,4 +1,5 @@
 import type { EngineInterface } from 'claude-code'
+import { checkoutDir, noCheckoutText, pathThere, runThere } from './tickit'
 
 /** The script a repository adds to its package.json to have the mod run it before a ticket goes to review. */
 export const COPIES_SCRIPT = 'copies:check'
@@ -17,15 +18,17 @@ export type CopiesResult = { kind: 'none' } | { kind: 'passed' } | { kind: 'fail
 export async function runCopiesCheck($: EngineInterface): Promise<CopiesResult> {
   let script: unknown
   try {
-    if (!(await $.fs.exists('package.json'))) return { kind: 'none' }
-    const scripts = (JSON.parse(String(await $.fs.read('package.json'))) as { scripts?: Record<string, unknown> } | null)?.scripts
+    if ((await checkoutDir($)) === null) return { kind: 'unrun', why: await noCheckoutText($) }
+    const manifest = await pathThere($, 'package.json')
+    if (!(await $.fs.exists(manifest))) return { kind: 'none' }
+    const scripts = (JSON.parse(String(await $.fs.read(manifest))) as { scripts?: Record<string, unknown> } | null)?.scripts
     script = scripts?.[COPIES_SCRIPT]
   } catch {
     return { kind: 'none' }
   }
   if (typeof script !== 'string' || script.trim() === '') return { kind: 'none' }
   try {
-    if (!(await $.fs.exists('node_modules'))) return { kind: 'unrun', why: 'node_modules is missing (npm install first)' }
+    if (!(await $.fs.exists(await pathThere($, 'node_modules')))) return { kind: 'unrun', why: 'node_modules is missing (npm install first)' }
     let set = NaN
     try {
       set = Number(await $.env.get('TICK_IT_COPIES_TIMEOUT_MS'))
@@ -37,7 +40,7 @@ export async function runCopiesCheck($: EngineInterface): Promise<CopiesResult> 
     const late = new Promise<'late'>(resolve => {
       timer = setTimeout(() => resolve('late'), timeoutMs)
     })
-    const ran = await Promise.race([$.process.run(['npm', 'run', COPIES_SCRIPT]), late]).finally(() => clearTimeout(timer))
+    const ran = await Promise.race([runThere($, ['npm', 'run', COPIES_SCRIPT]), late]).finally(() => clearTimeout(timer))
     if (ran === 'late') return { kind: 'unrun', why: `it did not finish in ${timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)} seconds` : `${timeoutMs} ms`}` }
     // The shell's "command not found": npm itself did not start.
     if (ran.exitCode === 127) return { kind: 'unrun', why: 'npm could not be started' }

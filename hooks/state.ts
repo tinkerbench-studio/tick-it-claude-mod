@@ -103,7 +103,7 @@ export const USAGE = [
   '/tick-it steward [id]               run the review agents on a ticket again',
   '/tick-it reviews [id]               time, tokens and cost of the review agents',
   '/tick-it sync                       send waiting review runs to Tick-it (its MCP server)',
-  '/tick-it drop                       put the current ticket back in Ready',
+  '/tick-it drop                       put the current ticket back in Ready, or let go of a stopped review',
   '/tick-it add <size> <title>         add a ticket (size XS, S, M or L)',
   '/tick-it attach <id> <note> <file>  attach a file, such as a log or screenshot, to a note on a ticket',
   '/tick-it log [n] [--ticket <id>] [--event <name>] [--level <level>] [--session <id>]  read the newest audit entries',

@@ -5,7 +5,7 @@ import { patchFiles } from './security-areas'
 import type { ChangedFile } from './security-areas'
 import { STARTED_KEY, REPORT_EVERY_MS, answeredIds, REPORT_TOOL, APPROVAL_MESSAGE, QUESTION_ANSWER, SKILLS_DIR, EMPTY_TREE, UNLINKED_KEY, STOPS_KEY, FILE_TYPES, MAX_ATTACH_BYTES, MAX_FILES, MAX_PATH, MAX_FILE_LINES, STOP_CODES } from './state'
 import type { StopCode } from './state'
-import { sendTickit, callTickit, repositoryHere, sameRepository } from './tickit'
+import { sendTickit, callTickit, repositoryHere, originHere, sameRepository, checkoutDir, noCheckoutText, pathThere, runThere } from './tickit'
 import type { Called } from './tickit'
 import { findCurrent, changeTicket, showStatus, save, fromRemote, readTicket, heldUntil } from './board'
 import type { RemoteTicket } from './board'
@@ -21,6 +21,7 @@ import { admit, enforce, heardHalt, noteSent, stoppedBy, typedPrompt } from './b
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
 const current = atom({ plugin: 'tick-it', key: 'current' } as const, null)
+const takenIn = atom({ plugin: 'tick-it', key: 'takenIn' } as const, null as { ticket: string; repository: string; local?: string } | null)
 const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
 const diffLines = atom({ plugin: 'tick-it', key: 'diffLines' } as const, null)
 /** The session Tick-it started this one as: set by its first message, reported to as the work goes on. */
@@ -180,7 +181,7 @@ export async function measureDiff($: EngineInterface): Promise<number | null> {
 /** The remote's default branch (origin/HEAD, origin/main, origin/master, the first that has a merge base with HEAD) and that merge base, or null when there is none. */
 export async function defaultBase($: EngineInterface): Promise<{ ref: string; sha: string } | null> {
   for (const ref of ['origin/HEAD', 'origin/main', 'origin/master']) {
-    const mb = await $.process.run(['git', 'merge-base', 'HEAD', ref]).catch(() => undefined)
+    const mb = await runThere($, ['git', 'merge-base', 'HEAD', ref]).catch(() => undefined)
     const sha = mb?.exitCode === 0 ? mb.stdout.trim() : ''
     if (/^[0-9a-f]{40}$/.test(sha)) return { ref, sha }
   }
@@ -194,7 +195,7 @@ export async function mergeBaseOfDefault($: EngineInterface): Promise<string | n
 
 /** Whether `commit` is `of` or one of its ancestors. */
 async function isAncestor($: EngineInterface, commit: string, of: string): Promise<boolean> {
-  return (await $.process.run(['git', 'merge-base', '--is-ancestor', commit, of]).catch(() => undefined))?.exitCode === 0
+  return (await runThere($, ['git', 'merge-base', '--is-ancestor', commit, of]).catch(() => undefined))?.exitCode === 0
 }
 
 /**
@@ -215,20 +216,20 @@ export async function measureBase($: EngineInterface): Promise<string> {
 
 /** Records where the ticket just taken starts from: the commit checked out, and whether its branch is the default one. */
 async function recordBase($: EngineInterface) {
-  const head = await $.process.run(['git', 'rev-parse', 'HEAD'])
+  const head = await runThere($, ['git', 'rev-parse', 'HEAD'])
   await update($, baseCommit, () => (head.exitCode === 0 && /^[0-9a-f]{40}$/.test(head.stdout.trim()) ? head.stdout.trim() : null))
-  const branch = await $.process.run(['git', 'rev-parse', '--abbrev-ref', 'HEAD']).catch(() => undefined)
+  const branch = await runThere($, ['git', 'rev-parse', '--abbrev-ref', 'HEAD']).catch(() => undefined)
   const onDefault = branch?.exitCode === 0 && (await defaultBranches($)).includes(branch.stdout.trim())
   await update($, takenOnDefault, () => onDefault)
 }
 
 /** `git diff <args>` against the ticket's base. The empty tree stands in only for a repository with no HEAD; any other failure gives null. */
 async function diffAgainstBase($: EngineInterface, args: string[]) {
-  const tracked = await $.process.run([...args, await measureBase($)])
+  const tracked = await runThere($, [...args, await measureBase($)])
   if (tracked.exitCode === 0) return tracked
   // A repository with no commit yet has no HEAD: what it tracks is all new.
-  const head = await $.process.run(['git', 'rev-parse', '--verify', 'HEAD'])
-  return head.exitCode === 0 ? null : await $.process.run([...args, EMPTY_TREE])
+  const head = await runThere($, ['git', 'rev-parse', '--verify', 'HEAD'])
+  return head.exitCode === 0 ? null : await runThere($, [...args, EMPTY_TREE])
 }
 
 /** `git diff --numstat` (with `-z` for the per-file rows) against the ticket's base, or null when it cannot be had. */
@@ -262,7 +263,7 @@ export const numstatFiles = (out: string): Map<string, number> => {
 
 /** The untracked files, or null when git cannot list them. */
 export async function untrackedFiles($: EngineInterface): Promise<string[] | null> {
-  const others = await $.process.run(['git', 'ls-files', '--others', '--exclude-standard', '-z'])
+  const others = await runThere($, ['git', 'ls-files', '--others', '--exclude-standard', '-z'])
   if (others.exitCode !== 0) return null
   return others.stdout
     .split('\0')
@@ -280,7 +281,7 @@ export async function countDiff($: EngineInterface): Promise<number | null> {
     if (added !== undefined && /^\d+$/.test(added)) total += Number(added)
     if (removed !== undefined && /^\d+$/.test(removed)) total += Number(removed)
   }
-  for (const file of untracked) total += lineCount(await readText($, file))
+  for (const file of untracked) total += lineCount(await readText($, await pathThere($, file)))
   // No change here is not a count of the ticket's: a checkout without it (a fresh branch at the default branch) would replace the count measured earlier with 0.
   return total === 0 ? null : total
 }
@@ -294,7 +295,7 @@ export async function countDiff($: EngineInterface): Promise<number | null> {
 export async function measureFiles($: EngineInterface): Promise<{ path: string; lines: number }[]> {
   try {
     const files = numstatFiles((await numstat($, true)) ?? '')
-    for (const file of (await untrackedFiles($)) ?? []) files.set(file, lineCount(await readText($, file)))
+    for (const file of (await untrackedFiles($)) ?? []) files.set(file, lineCount(await readText($, await pathThere($, file))))
 
     return [...files]
       .filter(([path]) => path.length <= MAX_PATH)
@@ -320,7 +321,7 @@ export async function changedContent($: EngineInterface): Promise<ChangedFile[]>
     const patch = await diffAgainstBase($, args)
     const files = new Map(patchFiles(patch !== null && patch.exitCode === 0 ? patch.stdout : '').map(f => [f.path, f.lines]))
     for (const path of numstatFiles((await numstat($, true)) ?? '').keys()) if (!files.has(path)) files.set(path, '')
-    for (const file of (await untrackedFiles($)) ?? []) files.set(file, (await readText($, file)).slice(0, MAX_AREA_TEXT))
+    for (const file of (await untrackedFiles($)) ?? []) files.set(file, (await readText($, await pathThere($, file))).slice(0, MAX_AREA_TEXT))
 
     return [...files].map(([path, lines]) => ({ path, lines }))
   } catch {
@@ -374,7 +375,7 @@ const UNSEEN_HEAD = /\bno review has seen\b/i
 
 /** True the first time a kind and text come for the head checked out (kept in handedOver, the last 20); false for a repeat. */
 async function firstTime($: EngineInterface, kind: string, text: string): Promise<boolean> {
-  const head = (await $.process.run(['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
+  const head = (await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
   const key = `${kind}|${head}|${text}`
   if ((await read($, handedOver)).includes(key)) return false
   await update($, handedOver, list => [...list, key].slice(-20))
@@ -387,7 +388,7 @@ async function firstTime($: EngineInterface, kind: string, text: string): Promis
  */
 async function onceForHead($: EngineInterface, kind: string, text: string): Promise<boolean> {
   if (await firstTime($, kind, text)) return true
-  const head = (await $.process.run(['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
+  const head = (await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
   const s = await read($, startedSession)
   const why = kind === 'unseen-head' ? 'Tick-it keeps answering that this head is one no review has seen' : 'Tick-it keeps refusing the done report'
   const note = `${why}, and nothing has changed since the mod acted on it (head ${head.slice(0, 7) || 'unknown'}), so it is not asked again.`
@@ -461,7 +462,7 @@ export async function heardSessionStopped($: EngineInterface, value: unknown): P
 }
 
 /** What a prompt of the mod's own is for (TCK-112): the audit trail names it, never the text. */
-export type PromptKind = 'turn-end' | 'fix-round' | 'ticking' | 'approval' | 'breakdown' | 'pane-r' | 'pane-f'
+export type PromptKind = 'turn-end' | 'fix-round' | 'ticking' | 'approval' | 'breakdown' | 'pane-r' | 'pane-f' | 'no-checkout'
 
 /** A prompt the gate held back: logged with its kind and why, and noted for the turn end's entry. */
 async function holdPrompt($: EngineInterface, kind: PromptKind, why: string): Promise<void> {
@@ -473,7 +474,7 @@ async function holdPrompt($: EngineInterface, kind: PromptKind, why: string): Pr
  * The one way the mod submits a prompt of its own (TCK-98): every other call of `$.prompt.submit` is a test failure (checks/submit-gate.test.mjs). It submits nothing while the session is stopped (the loop breaker, or any stopped report) until a person types or Tick-it asks to resume, and nothing identical to the last prompt while the head and the changed lines are as they were. A prompt for something a person did (`person`, a pane key) is always submitted and ends the stop. Returns whether it was submitted, or why not.
  */
 export async function submitPrompt($: EngineInterface, text: string, opts: { kind: PromptKind; person?: boolean; allowStopped?: boolean; bounded?: boolean }): Promise<'sent' | 'held' | 'repeated' | 'waits'> {
-  const head = (await $.process.run(['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
+  const head = (await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
   const lines = await read($, diffLines)
   if (opts.person === true) {
     await update($, promptLoop, () => ({ count: 0, stopped: false }))
@@ -641,7 +642,7 @@ export async function parkOnQuestion($: EngineInterface, wrote: boolean): Promis
     return false
   }
   await refreshDiff($).catch(() => undefined)
-  const head = (await $.process.run(['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
+  const head = (await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
   const lines = await read($, diffLines)
   if (s.asked !== 'now' && (wrote || s.asked.head !== head || s.asked.lines !== lines)) {
     await setAsked($, undefined)
@@ -754,7 +755,7 @@ export async function startHeartbeat($: EngineInterface): Promise<void> {
 
 /** The repository's default branch: origin/HEAD's, else main or master. */
 async function defaultBranches($: EngineInterface): Promise<string[]> {
-  const head = await $.process.run(['git', 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD']).catch(() => undefined)
+  const head = await runThere($, ['git', 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD']).catch(() => undefined)
   const name = head?.exitCode === 0 ? head.stdout.trim().replace(/^origin\//, '') : ''
   return name === '' ? ['main', 'master'] : [name]
 }
@@ -766,11 +767,11 @@ async function defaultBranches($: EngineInterface): Promise<string[]> {
  */
 export async function recordPullRequest($: EngineInterface, ticket: string) {
   const repository = await repositoryHere($)
-  const branch = (await $.process.run(['git', 'rev-parse', '--abbrev-ref', 'HEAD'])).stdout.trim()
+  const branch = (await runThere($, ['git', 'rev-parse', '--abbrev-ref', 'HEAD'])).stdout.trim()
   if (repository === undefined || branch === '' || branch === 'HEAD') return
   // The default branch is no ticket's branch: linking it would tie every later pull request to the ticket.
   if ((await defaultBranches($)).includes(branch)) return
-  const pr = await $.process.run(['gh', 'pr', 'view', '--json', 'number']).catch(() => undefined)
+  const pr = await runThere($, ['gh', 'pr', 'view', '--json', 'number']).catch(() => undefined)
   let number: number | undefined
   try {
     const parsed = pr?.exitCode === 0 ? (JSON.parse(pr.stdout) as { number?: unknown }) : {}
@@ -817,7 +818,28 @@ export const firstLine = (answer: string) =>
     ?.slice(0, 300)
 
 /** Takes a ticket whose key is known: it is read with get_ticket, never by reading the whole board (list_tickets is for the board command and pane). */
-export async function take($: EngineInterface, id: string): Promise<Ticket | string> {
+export async function take($: EngineInterface, id: string, meant?: string): Promise<Ticket | string> {
+  // With no ticket taken, the folder the shell is in names the repository of this one, unless the caller named the held one. A take that fails leaves the ticket in hand where it was.
+  const held = await read($, takenIn)
+  const fresh = (await read($, current)) === null
+  if (fresh && !sameRepository(held?.repository, meant)) await update($, takenIn, () => null)
+  const taken = await takeHere($, id)
+  if (!fresh) return taken
+  if (typeof taken === 'string') {
+    await update($, takenIn, () => held)
+    return taken
+  }
+  // Taken in another repository: what was waiting on the ticket before is not carried on here.
+  const now = await read($, takenIn)
+  if (held !== null && now !== null && !sameRepository(held.repository, now.repository)) {
+    if ((await read($, steward))?.ticket === held.ticket) await update($, steward, () => null)
+    if ((await read($, reviewNext)) === held.ticket) await update($, reviewNext, () => null)
+    await saveResume($)
+  }
+  return taken
+}
+
+async function takeHere($: EngineInterface, id: string): Promise<Ticket | string> {
   const wanted = id.toUpperCase()
   const problem = await readTicket($, wanted)
   if (problem !== undefined) return /\bno ticket\b/i.test(problem) ? `No ticket ${id}. Try /tick-it board.` : `Could not read ${wanted}: ${problem}.`
@@ -843,6 +865,7 @@ export async function take($: EngineInterface, id: string): Promise<Ticket | str
   const was = await read($, current)
   if (was !== null && was !== wanted) await changeTicket($, was, { status: 'Ready', assignee: null })
   await update($, current, () => wanted)
+  await holdRepository($, wanted)
   await update($, pullRequest, () => null)
   await update($, pullRequestError, () => null)
   if (was !== wanted) await recordBase($)
@@ -852,6 +875,15 @@ export async function take($: EngineInterface, id: string): Promise<Ticket | str
   return (await read($, tickets)).find(one => one.id === wanted) ?? `No ticket ${id}.`
 }
 
+/** Keeps the repository the ticket in hand was taken in (repositoryHere), so its Tick-it calls and checkout stay with it when the shell moves. */
+async function holdRepository($: EngineInterface, ticket: string) {
+  const before = await read($, takenIn)
+  const repository = await repositoryHere($)
+  // A take within the repository already held keeps its local folder: a folder with no origin the shell has since moved to never becomes it.
+  const top = before !== null && sameRepository(before.repository, repository) ? (before.local ?? '') : (await originHere($)) === null ? (await $.process.run(['git', 'rev-parse', '--show-toplevel'])).stdout.trim() : ''
+  await update($, takenIn, () => (repository === undefined ? null : { ticket, repository, ...(top === '' ? {} : { local: top }) }))
+}
+
 /** Takes a ticket into the session without moving it (a continue line): it is read with get_ticket, and its status and assignee stay as they are. */
 export async function resume($: EngineInterface, id: string): Promise<Ticket | string> {
   const wanted = id.toUpperCase()
@@ -859,12 +891,55 @@ export async function resume($: EngineInterface, id: string): Promise<Ticket | s
   if (problem !== undefined) return /\bno ticket\b/i.test(problem) ? `No ticket ${id}. Try /tick-it board.` : `Could not read ${wanted}: ${problem}.`
   const was = await read($, current)
   await update($, current, () => wanted)
+  await holdRepository($, wanted)
   await update($, pullRequest, () => null)
   await update($, pullRequestError, () => null)
   if (was !== wanted) await recordBase($)
   await saveResume($)
   await refreshDiff($)
   return (await read($, tickets)).find(one => one.id === wanted) ?? `No ticket ${id}.`
+}
+
+/**
+ * With no ticket in hand, lets go of the repository held for another ticket than the one being stewarded.
+ * Returns how to put it back, for a command that then fails; undefined when nothing was released.
+ */
+export async function releaseOtherHold($: EngineInterface, ticket: string): Promise<(() => Promise<void>) | undefined> {
+  const held = await read($, takenIn)
+  if (held === null || held.ticket === ticket || (await read($, current)) !== null) return undefined
+  await update($, takenIn, () => null)
+  return async () => {
+    await update($, takenIn, () => held)
+  }
+}
+
+/** A round that starts with no ticket in hand or held (/tick-it steward of a ticket not taken) holds the repository it starts in, so its later rounds stay there. */
+export async function holdStewarded($: EngineInterface, ticket: string) {
+  if ((await read($, current)) === null && (await read($, takenIn))?.ticket !== ticket) await holdRepository($, ticket)
+}
+
+/** Lets go of the ticket in hand's repository as it is given back or finished. A stewarding of another ticket still under way was using it, so it keeps it. */
+export async function releaseHold($: EngineInterface) {
+  const s = await read($, steward)
+  await update($, takenIn, held => (held !== null && s !== null && s.phase !== 'done' && s.ticket !== held.ticket ? { ...held, ticket: s.ticket } : null))
+}
+
+/**
+ * /tick-it drop with no ticket in hand: lets go of the repository a stopped stewarding still holds, with that stewarding.
+ * Undefined when nothing is held; a review running or waiting to start keeps its repository.
+ */
+export async function letGo($: EngineInterface): Promise<string | undefined> {
+  const held = await read($, takenIn)
+  if (held === null || (await read($, current)) !== null) return undefined
+  const s = await read($, steward)
+  const mine = s?.ticket === held.ticket ? s : null
+  if (mine?.phase === 'done') return undefined
+  if (mine?.phase === 'reviewing' || mine?.phase === 'fixing' || (await read($, reviewNext)) === held.ticket) return `${held.ticket} is being reviewed, so it keeps its repository. Stop the review first (the pane's stop button), then /tick-it drop.`
+  await update($, takenIn, () => null)
+  if (mine !== null) await update($, steward, () => null)
+  await saveResume($)
+  await showStatus($)
+  return `Let go of ${held.ticket}: the folder the shell is in names the repository again.`
 }
 
 /** The per-file lines sent with a move to review; nothing when there are none, so the areas stay as they were. */
@@ -911,6 +986,8 @@ export async function finish($: EngineInterface, status: TicketStatus): Promise<
   let copiesUnrun: string | undefined
   // A UI change goes to review with its before/after pictures, or not at all: the reviewer would only send it back.
   if (status === 'In review') {
+    // Without the ticket's checkout the change cannot be measured or reviewed, so the ticket is not moved (TCK-148).
+    if ((await checkoutDir($)) === null) return `${t.id} is still yours and was not moved to In review: ${await noCheckoutText($)} Then move it to In review again.`
     const missing = await uiRefusal($, t.id)
     if (missing !== undefined) return missing
     // The repository's own stale-copy check (its package.json copies:check script) must pass: a failure refuses the move and changes nothing. A check that cannot run is only said, with the move.
@@ -929,6 +1006,8 @@ export async function finish($: EngineInterface, status: TicketStatus): Promise<
   if (why !== undefined) return `${t.id} is still yours: ${why}.`
   await update($, current, () => null)
   await update($, baseCommit, () => null)
+  // A ticket given back is no longer in hand: the shell's folder names the repository again.
+  if (status === 'Ready') await releaseHold($)
   await saveResume($)
   await showStatus($)
   if ((await read($, startedSession))?.ticket === t.id) {
@@ -989,7 +1068,8 @@ export async function finishedByClaude($: EngineInterface, e: ToolCallInput, nex
  */
 async function fixAfterStop($: EngineInterface, key: string, e: ToolCallInput, next: (e: ToolCallInput) => Promise<ToolCallResult>): Promise<ToolCallResult> {
   const s = await read($, steward)
-  if (s === null || s.phase !== 'stopped' || s.stoppedBy !== 'mod' || s.afterStop === true || s.ticket !== key) return next(e)
+  // A round waiting for the checkout starts by itself at the turn's end, with all its rounds.
+  if (s === null || s.phase !== 'stopped' || s.stoppedBy !== 'mod' || s.afterStop === true || s.noCheckout === true || s.ticket !== key) return next(e)
   // The same key in another repository is another ticket.
   const given = (e as { repository?: unknown }).repository
   if (typeof given === 'string' && !sameRepository(given, await repositoryHere($))) return next(e)
