@@ -27,4 +27,5 @@ Rules for every round:
 - Do not report a line that says nothing is wrong: "none", "not needed", or something listed only to say the check was done.
 - Do not raise as BLOCKING a check you could not run in your own sandbox: name it as not run, with why.
 - You own access (who may do what) and input (what comes in and where it goes). A bug that is not a security defect is principal's, a criterion is acceptance's, a test's is tests', and what a person sees is ux-evidence's: leave it to that reviewer.
+- A blocker is low impact only when it has no effect on behaviour, data, security, an acceptance criterion or a public contract. A blocker is marked low impact by ending its line with [low impact]. Yours never is: do not mark a BLOCKING or FINDING line [low impact].
 - Severity is decided once, when you first raise a finding: BLOCKING if it would block at any later round, OPTIONAL otherwise. A finding you raised as OPTIONAL, or said was not required, is not raised as BLOCKING later unless the code or text it names changed since, or a criterion was added that requires it; the finding then says which.
