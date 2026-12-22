@@ -620,7 +620,7 @@ async function setAsked($: EngineInterface, asked: StartedSession['asked']): Pro
 }
 
 /**
- * ask_question succeeded for this started session. With no answer yet, the end of the turn parks on it (parkOnQuestion). Answered in the call (its form), the
+ * ask_question stored a question for this started session. With no answer yet, the end of the turn parks on it (parkOnQuestion). Answered in the call (its form), the
  * session carries on: nothing is parked, and a question an earlier turn left open is no longer waited on. One this turn asked and has no answer to still is.
  */
 export async function noteQuestion($: EngineInterface, session: unknown, answered: boolean): Promise<void> {
@@ -628,6 +628,29 @@ export async function noteQuestion($: EngineInterface, session: unknown, answere
   if (s === null || s.id !== session) return
   if (!answered) await setAsked($, 'now')
   else if (typeof s.asked === 'object') await moveOnFromQuestion($)
+}
+
+/** What Claude Code says of a call whose form nobody filled in time. Tick-it saves the question before it shows the form, so these words mean it is stored. */
+const FORM_TIMED_OUT = /asked the user a question, and no answer came before the time limit/
+
+/**
+ * ask_question ended as an error. A form nobody filled in time does that though Tick-it has the question, and a refused call stored nothing, so Tick-it is asked
+ * which: this session's questions (list_sessions). An open one with this text is noted as any unanswered one. One already answered (on the ticket, while the form
+ * showed) is not waited on: a report brings its answer. When Tick-it cannot say, the timeout's own words decide.
+ */
+export async function noteFailedQuestion($: EngineInterface, call: { repository?: unknown; key?: unknown; session?: unknown; text?: unknown }, error: string): Promise<void> {
+  const s = await read($, startedSession)
+  if (s === null || s.id !== call.session) return
+  const got = await callTickit($, 'list_sessions', { repository: call.repository, key: call.key, limit: 5 }).catch(() => undefined)
+  const sessions = got?.ok === true && Array.isArray(got.value.sessions) ? (got.value.sessions as { id?: unknown; questions?: { text?: unknown; state?: unknown }[] }[]) : []
+  const questions = sessions.find(one => one.id === s.id)?.questions
+  if (questions === undefined) {
+    if (FORM_TIMED_OUT.test(error)) await noteQuestion($, s.id, false)
+    return
+  }
+  const states = questions.filter(q => q.text === call.text).map(q => q.state)
+  if (states.includes('open')) await noteQuestion($, s.id, false)
+  else if (states.includes('answered')) await report($, 'working', 'Continuing; the question was answered.', true)
 }
 
 /**
