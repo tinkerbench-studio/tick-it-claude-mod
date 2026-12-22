@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { PRINCIPAL, RUN, SKILLS, engine, finishTurn, start, typed } from './helpers'
+import { LIMITS } from '../hooks/limits'
+import { PRINCIPAL, RUN, SKILLS, STARTED, engine, finishTurn, start, typed } from './helpers'
 import type { Net } from './helpers'
 
 // TCK-152: a round reads the pull request's head, or records no clean and no fixed verdict.
@@ -267,4 +268,26 @@ test('a voided round with no room in the review budget stops instead of waiting 
   expect(needs(seen)).toHaveLength(1)
   expect(String(needs(seen)[0]?.args.note)).toContain('review budget is reached')
   expect(done(seen)).toBe(false)
+})
+
+test('a turn queued ahead of the fix prompt, sent while none was running, starts no round when it ends', async ($, on) => {
+  const { seen } = await reviewing($, on)
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: hooks/a.ts:1 wrong'))
+  await queuedTurn($, 'something typed before', 'Done that.', 'ahead')
+  expect(seen.spawned).toHaveLength(1)
+  await queuedTurn($, seen.submitted[0] ?? '', 'Fixed.', 'fix')
+  expect(seen.spawned).toHaveLength(2)
+})
+
+test('a fix prompt the backstops hold is waited for by nothing: a later turn end still starts the round', async ($, on) => {
+  const seen = engine(on, { lines: 10, changed: ['hooks/a.ts'] }, true, PRINCIPAL, { pullRequests: pr() })
+  await start($)
+  await $.prompt.submit(typed(STARTED.replace('TCK-151', 'TCK-143')))
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  seen.advance(LIMITS.buildMs + 60_000)
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: hooks/a.ts:1 wrong'))
+  expect(seen.submitted.filter(p => p.startsWith('Round 1 review'))).toEqual([])
+  await $.prompt.submit(typed('Fix it, then stop.'))
+  await queuedTurn($, 'Fix it, then stop.', 'Fixed.', 'person')
+  expect(seen.spawned).toHaveLength(2)
 })

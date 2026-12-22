@@ -49,6 +49,16 @@ test('a steward in phase reviewing is restored as fixing, so its round runs agai
   expect(seen.spawned.map(a => a.description)).toEqual(['tick-it review: principal on TCK-143, round 2'])
 })
 
+test('a restored steward does not wait for a prompt queued in the old process (TCK-152)', async ($, on) => {
+  const steward = { ticket: 'TCK-143', round: 1, phase: 'fixing', maxRounds: 3, queued: { behind: null, line: 'Round 1 review of TCK-143' } }
+  const seen = engine(on, { lines: 4, stored: store({ current: null, baseCommit: null, steward }) }, true, PRINCIPAL_ONLY)
+  seen.server.find(t => t.key === 'TCK-143')!.status = 'In review'
+  await start($)
+  await $.turn.start({ text: 'carry on', turnId: 'after' })
+  await $.turn.complete({ ...finishTurn(undefined, 'Fixed it.'), turnId: 'after' })
+  expect(seen.spawned.map(a => a.description)).toEqual(['tick-it review: principal on TCK-143, round 2'])
+})
+
 for (const [name, over] of [
   ['another Claude session', { claudeSession: 'session-2' }],
   ['another repository', { repository: 'acme/other' }],
@@ -128,6 +138,16 @@ test('a reviewNext kept in the store has its review agents start when the next t
   await start($)
   await $.turn.complete(finishTurn(undefined, 'Carried on.'))
   expect(seen.spawned.map(a => a.description)).toEqual(['tick-it review: principal on TCK-143, round 1'])
+})
+
+test('a restored steward does not wait for a prompt queued in the old process (TCK-152)', async ($, on) => {
+  const steward = { ticket: 'TCK-143', round: 1, phase: 'fixing', maxRounds: 3, queued: { behind: null, line: 'Round 1 review of TCK-143' } }
+  const seen = engine(on, { lines: 4, stored: store({ current: null, baseCommit: null, steward }) }, true, PRINCIPAL_ONLY)
+  seen.server.find(t => t.key === 'TCK-143')!.status = 'In review'
+  await start($)
+  await $.turn.start({ text: 'carry on', turnId: 'after' })
+  await $.turn.complete({ ...finishTurn(undefined, 'Fixed it.'), turnId: 'after' })
+  expect(seen.spawned.map(a => a.description)).toEqual(['tick-it review: principal on TCK-143, round 2'])
 })
 
 for (const [name, over] of [

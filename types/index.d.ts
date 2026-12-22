@@ -217,8 +217,8 @@ export type Steward = {
   /** Shown as round x/y; the stop is the round limit of the change's size plus the round past it. */
   maxRounds: number
   note?: string
-  /** A fix, ticking or commit prompt was submitted while another turn ran (TCK-152), so it is queued behind it: `behind` is the id of the turn whose end is not the prompt's, `line` the prompt's first line, by which its own turn is known. */
-  queued?: { behind: string; line: string }
+  /** A fix, ticking or commit prompt was sent and its own turn has not started (TCK-152): `behind` is the id of the turn that runs ahead of it, whose end starts no round (null while none has), `line` the prompt's first line, by which its own turn is known. */
+  queued?: { behind: string | null; line: string }
   /** Stopped while a fix turn was running: that turn has not ended yet. */
   fixing?: boolean
   /** Claude has been asked, in this round's turn, to tick the acceptance checks it has met: a clean round that still has one unticked asks a person. */
