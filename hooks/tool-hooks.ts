@@ -5,10 +5,19 @@ import { SIZES, REQUEST_REVIEW_TOOL, ASK_TOOL } from './state'
 import { areaNudge, touchedAreas } from './security-areas'
 import { ruleFor } from './rules'
 import { log } from './log'
-import { repositoryHere, freshBriefOf, sameRepository } from './tickit'
+import { repositoryHere, freshBriefOf, sameRepository, resultText } from './tickit'
 import { findCurrent, save, showStatus } from './board'
 import { setSteward } from './reviews'
 import { heardSessionStopped, refreshDiff, take, finishedByClaude, report, noteQuestion } from './work'
+
+/** Whether ask_question's result says the person filled its form, so the answer came back in the call (`form: 'answered'`). */
+const answeredInCall = (result: unknown): boolean => {
+  try {
+    return (JSON.parse(resultText(result)) as { form?: unknown } | null)?.form === 'answered'
+  } catch {
+    return false
+  }
+}
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
@@ -86,10 +95,10 @@ export const registerTools: Register = on => {
     return ran
   })
 
-  // Claude asking a person a question: once Tick-it has it, the turn's end reports the session done (turn.ts), as the session may not report for itself.
+  // Claude asking a person a question: once Tick-it has it with no answer yet, the turn's end reports the session done (turn.ts), as the session may not report for itself.
   on('tool.call', { tool: new RegExp(`tick-?it.*__${ASK_TOOL}$`, 'i') }, async ($, e, next) => {
     const ran = await next(e)
-    if ('result' in ran && ran.isError !== true) await noteQuestion($, (e as { session?: unknown }).session)
+    if ('result' in ran && ran.isError !== true) await noteQuestion($, (e as { session?: unknown }).session, answeredInCall(ran.result))
     return ran
   })
 
@@ -97,11 +106,8 @@ export const registerTools: Register = on => {
   on('tool.call', { tool: /tick-?it.*__(set_criterion_checked|add_criterion_note)$/i }, async ($, e, next) => {
     const ran = await next(e)
     if (!('result' in ran) || ran.isError === true) return ran
-    // The answer as text: a plain string, or content blocks.
-    const result: unknown = ran.result
-    const text = typeof result === 'string' ? result : Array.isArray(result) ? result.map(b => (typeof b === 'object' && b !== null && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : '')).join(' ') : JSON.stringify(result)
     try {
-      await heardSessionStopped($, JSON.parse(text))
+      await heardSessionStopped($, JSON.parse(resultText(ran.result)))
     } catch {
       // An answer that is not JSON says nothing of the session.
     }
