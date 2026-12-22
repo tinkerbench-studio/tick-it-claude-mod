@@ -563,8 +563,8 @@ export async function report($: EngineInterface, status: StartedSession['status'
   if (sent.ok) await heardHalt($, sent.value)
   // The time limit's clock stops while the session waits on an approval and starts again where it stopped, so the status change is seen here.
   await enforce($)
-  // A stop, a wait for a person or the end: the container may be reclaimed from here (TCK-167).
-  if (status === 'done' || status === 'waiting' || status === 'stopped') await uploadReports($, s.ticket)
+  // A stop, the start of a wait for a person or the end: the container may be reclaimed from here (TCK-167). Not again while it stays waiting: that report goes once a minute.
+  if (status === 'done' || status === 'stopped' || (status === 'waiting' && s.status !== 'waiting')) await uploadReports($, s.ticket)
   // A waiting session asks Tick-it for its answer once a minute while idle; any other status ends that.
   if (status === 'waiting' && (await stoppedBy($)) === null) watchApproval($)
   else stopWatching()

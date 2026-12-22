@@ -5,7 +5,7 @@ import type { Net } from './helpers'
 
 import { AUDIT_DIR, quote } from '../hooks/log'
 import { markOf } from '../hooks/upload-reports'
-import { PANE, PRINCIPAL, RUN, STARTED, engine, finishTurn, start, typed } from './helpers'
+import { PANE, PRINCIPAL, RUN, STARTED, engine, finishTurn, reports, start, typed } from './helpers'
 
 // With steward.uploadReports, the session's audit file and the ticket's reports go to the ticket when stewarding or the session ends (TCK-167).
 type Ctx = Parameters<Parameters<typeof test>[1]>[0]
@@ -15,10 +15,10 @@ const ON = '{ "steward": { "uploadReports": true } }'
 const AUDIT = 'session-1.jsonl'
 const REPORT = 'session-1-TCK-143-r1-principal.md'
 
-const setUp = async ($: Ctx, on: On, config: string | undefined, net: Net = {}) => {
+const setUp = async ($: Ctx, on: On, config: string | undefined, net: Net = {}, timers = false) => {
   on('env.get', (_$, e) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
   on('session.end', () => ({ sessionId: 's' }) as never)
-  on('clock.every', () => new Promise<{ value: undefined }>(() => undefined) as never)
+  if (!timers) on('clock.every', () => new Promise<{ value: undefined }>(() => undefined) as never)
   const seen = engine(on, { lines: 10 }, true, { ...PRINCIPAL, ...(config === undefined ? {} : { '.tick-it/config.json': config }) }, net)
   await start($)
   return seen
@@ -187,4 +187,20 @@ test('the audit file that is uploaded holds no credential a reviewer quoted, als
 
 test('a quoted word is redacted like a report: an assigned token, an AWS temporary key, a URL password', () => {
   expect(quote('KEY=ghp_abc ASIAABCDEFGH https://me:hunter2@example.com/x (sk-abc)')).toBe('<omitted> <omitted> https://me:<omitted>@example.com/x <omitted>')
+})
+
+test('a session that starts waiting uploads once, not again with each report while it waits', async ($, on) => {
+  const seen = await setUp($, on, ON, {}, true)
+  await $.prompt.submit(typed(STARTED))
+  await $.tool.call({ tool: 'mcp__plugin_tick-it_tickit__request_review', tool_use_id: 'tu-r', repository: 'acme/web-app', key: 'TCK-151', session: 's_abc12345' } as never)
+  const adds = called(seen, 'add_attachment').length
+  expect(adds).toBe(1)
+  const before = reports(seen).length
+  for (let minute = 0; minute < 3; minute++) {
+    seen.advance(60_000)
+    for (let i = 0; i < 50; i++) await Promise.resolve()
+  }
+  await $.turn.complete(finishTurn(undefined, 'Still waiting.'))
+  expect(reports(seen).slice(before).map(r => r.status)).toContain('waiting')
+  expect(called(seen, 'add_attachment')).toHaveLength(adds)
 })
