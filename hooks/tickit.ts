@@ -102,11 +102,12 @@ function decisionOf(value: Record<string, unknown>): Record<string, unknown> {
 }
 
 /** Calls one of Tick-it's tools over the session's MCP connection: its structured answer, or why not. Each call is logged (TCK-112): the tool, `ok` (true, `refused` or `unreached`), the milliseconds and the answer's decision fields; never the arguments or the answer's text. */
-export async function callTickit($: EngineInterface, tool: string, args: Record<string, unknown>): Promise<Called> {
+export async function callTickit($: EngineInterface, tool: string, args: Record<string, unknown>, opts: { aside?: boolean } = {}): Promise<Called> {
   const began = await $.clock.now()
   const called = await callRaw($, tool, args)
   const seq = await log($, called.ok ? 'info' : 'warn', 'tickit-call', { tool, ok: called.ok ? true : called.refused === true ? 'refused' : 'unreached', ms: Math.max(0, (await $.clock.now()) - began), ...(called.ok ? decisionOf(called.value) : {}) }, { auditOnly: true })
-  if (seq > 0) await noteTurn($, { answer: seq })
+  // An aside (an upload) is not an answer the turn acts on, so it is not the cause the turn's end names.
+  if (seq > 0 && opts.aside !== true) await noteTurn($, { answer: seq })
   // Any answer that carries `halt` stops the session (TCK-99).
   // (A report_session answer is judged where report() finishes, not inside its own call.)
   if (called.ok && tool !== REPORT_TOOL) await heardHalt($, called.value)

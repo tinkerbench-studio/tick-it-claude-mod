@@ -94,7 +94,7 @@ export type ReviewRun = {
   costUsd?: number
   blocking?: number
   optional?: number
-  /** The file holding the reviewer's whole answer, beside the session's audit file; the fix prompt names it. Kept locally, never sent to Tick-it. */
+  /** The file holding the reviewer's whole answer, beside the session's audit file; the fix prompt names it. The path is never sent to Tick-it; the file is attached to the ticket only with steward.uploadReports. */
   report?: string
   /** The BLOCKING lines, handed to the fix round. */
   findings?: string[]

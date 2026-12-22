@@ -9,6 +9,7 @@ import { reportsForItself, instructionsOf, take, resume, report, stopWatching, w
 import { reportAgents, flush } from './outbox'
 import { failRuns, rerunReviewer } from './reviews'
 import { log, takeTurn } from './log'
+import { uploadAtEnd } from './upload-reports'
 import { typedPrompt } from './backstops'
 import { restoreResume, resumedUntaken } from './resume'
 
@@ -269,6 +270,7 @@ export const registerSession: Register = on => {
   on('session.end', async ($, e, next) => {
     stopWatching()
     await flush($).catch(() => undefined)
+    await uploadAtEnd($).catch(() => undefined)
     return next(e)
   })
 }
