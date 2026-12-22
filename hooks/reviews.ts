@@ -680,7 +680,7 @@ export async function setSteward($: EngineInterface, next: Steward | null, stop?
   if (next !== null && (await read($, startedSession))?.ticket === next.ticket) {
     const said = next.note ?? (next.phase === 'reviewing' ? `Review round ${next.round}.` : next.phase === 'fixing' ? `Fixing round ${next.round}'s findings.` : undefined)
     await report($, next.phase, said, true, stop)
-  } else if (next !== null && stop !== undefined && stop.code !== 'person-stopped') {
+  } else if (next !== null && stop?.need !== undefined && stop.code !== 'person-stopped') {
     const repository = await repositoryHere($)
     if (repository !== undefined) await callTickit($, 'set_needs_human', { repository, key: next.ticket, kind: stop.need.kind, note: stop.need.note.slice(0, 200) }).catch(() => undefined)
   }

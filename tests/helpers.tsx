@@ -520,6 +520,9 @@ export const PRINCIPAL = { '.tick-it/skills/principal/SKILL.md': SKILLS['.tick-i
 
 export const STARTED = 'Tick-it session s_abc12345: work on TCK-151 in acme/web-app.\nSaved card picker in checkout\n\nThe tick-it mod takes the ticket.'
 
+/** The first message of a merge-only session, cut to what the mod reads: a start line and Tick-it's marker line. */
+export const MERGE_ONLY = 'Tick-it session s_abc12345: work on TCK-151 in acme/web-app.\nTick-it session kind: merge-only.'
+
 /** A prompt typed and entered with Enter. */
 export const typed = (text: string) => ({ text, wait: false, origin: { kind: 'composer' as const } })
 
