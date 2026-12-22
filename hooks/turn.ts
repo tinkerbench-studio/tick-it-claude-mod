@@ -404,7 +404,7 @@ export const registerTurn: Register = on => {
         const known = new Set((await read($, reviews)).map(r => r.agentId))
         const agentId = spawned.deny === undefined ? (spawned.agentId ?? (await $.agent.list()).find(a => a.description === description && !known.has(a.id))?.id) : undefined
         if (agentId !== undefined) {
-          retry = { ...run, description, agentId, model: spawned.model ?? run.model, startedAt: started, status: 'running', ...(ask ? { asked: true as const, retry: undefined } : { retry: true as const, asked: undefined }), failure: undefined, tail: undefined, blocking: undefined, optional: undefined, findings: undefined, items: undefined, verdicts: undefined, report: undefined, usage: undefined, costUsd: undefined, durationMs: undefined }
+          retry = { ...run, description, agentId, model: spawned.model ?? run.model, startedAt: started, status: 'running', ...(ask ? { asked: true as const, retry: undefined } : { retry: true as const, asked: undefined }), failure: undefined, tail: undefined, blocking: undefined, optional: undefined, findings: undefined, items: undefined, verdicts: undefined, report: ask ? reportFile : undefined, usage: undefined, costUsd: undefined, durationMs: undefined }
         } else notRetried = { why: 'spawn-refused', error: (spawned.deny ?? 'no agent id').replace(/[^A-Za-z0-9_.:#/,-]+/g, '_').slice(0, 100) }
       }
       if (notRetried !== undefined) await log($, 'debug', 'run-not-run-again', { ticket: run.ticket, round: run.round, skill: run.skill, ...notRetried })
@@ -417,7 +417,8 @@ export const registerTurn: Register = on => {
               model,
               status,
               ...(voided === undefined ? {} : { voided }),
-              ...(reportFile === undefined ? {} : { report: reportFile }),
+              // A run asked only for its verdict line keeps the first answer's file, the full report; its own answer is saved beside it.
+              ...(reportFile === undefined || r.report !== undefined ? {} : { report: reportFile }),
               ...(status === 'failed' ? { failure: failureOf(e.answer, e.reason), tail: tailOf(e.answer) } : {}),
               durationMs: e.durationMs,
               usage,

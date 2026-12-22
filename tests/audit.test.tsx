@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { AUDIT_DIR, KEEP_ENTRIES, KEEP_SESSIONS, log } from '../hooks/log'
+import { AUDIT_DIR, KEEP_ENTRIES, KEEP_SESSIONS, log, saveReport } from '../hooks/log'
 import type { EngineInterface } from 'claude-code'
 
 import { RUN, SKILLS, auditStore, engine, start, STARTED, typed } from './helpers'
@@ -100,6 +100,44 @@ test('pruning a session file removes its report files, and leaves the kept sessi
   await log($, 'info', 'first of the 21st')
   expect(audit.paths().filter(p => p.endsWith('.md'))).toEqual([`${dir}/s1/TCK-1-r1-principal.md`])
   expect(audit.paths()).not.toContain(`${dir}/s0.jsonl`)
+})
+
+test('a report that cannot be removed keeps its audit file, for a later new session to try again', async (_$, _on) => {
+  const { $, state, audit } = fakeEngine()
+  const dir = `/home/me/${AUDIT_DIR}/acme__web-app`
+  for (let i = 0; i < KEEP_SESSIONS; i++) {
+    state.session = `s${i}`
+    await log($, 'info', 'x')
+  }
+  audit.write(`${dir}/s0/TCK-1-r1-principal.md`, 'report')
+  const remove = $.fs.remove
+  $.fs.remove = async (path: string) => {
+    if (path.endsWith('.md')) throw new Error('EACCES')
+    return remove(path)
+  }
+  state.session = 's20'
+  await log($, 'info', 'first of the 21st')
+  expect(audit.paths()).toContain(`${dir}/s0.jsonl`)
+})
+
+test('two reports of one name saved at once go to two files', async (_$, _on) => {
+  const { $, audit } = fakeEngine()
+  const run = { ticket: 'TCK-1', round: 1, skill: 'principal' }
+  await Promise.all([saveReport($, run, 'first'), saveReport($, run, 'second')])
+  expect(audit.paths().filter(p => p.endsWith('.md')).map(p => audit.files.get(p)?.text).sort()).toEqual(['first', 'second'])
+})
+
+test('the entry for a report that cannot be written keeps the home folder out', async (_$, _on) => {
+  const { $, audit } = fakeEngine()
+  const write = $.fs.write
+  $.fs.write = async (path: string, text: string) => {
+    if (path.endsWith('.md')) throw new Error(`EACCES: permission denied, open '${path}'`)
+    return write(path, text)
+  }
+  await saveReport($, { ticket: 'TCK-1', round: 1, skill: 'principal' }, 'x')
+  const entry = audit.entries(FILE).find(e => e.event === 'report-not-saved')
+  expect(JSON.stringify(entry)).toContain("open '~/")
+  expect(JSON.stringify(entry)).not.toContain('/home/me')
 })
 
 test('a repository folder keeps the newest 20 session files: the 21st session removes the oldest on its first write', async (_$, _on) => {

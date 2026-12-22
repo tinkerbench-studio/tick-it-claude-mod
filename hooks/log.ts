@@ -28,8 +28,12 @@ const SAFE = /^[A-Za-z0-9_.:#/,-]{1,100}$/
 /** A value shaped like a credential (a GitHub, API or Slack token, an AWS key id, a JWT) is never written, short token or not. */
 const SHAPE = 'gh[pousr]_|github_pat_|sk-|xox[abprs]-|AKIA|eyJ'
 const TOKEN = new RegExp(`^(?:${SHAPE})`)
-/** The same shapes anywhere a word starts one (`KEY=ghp_...`), for a saved report: it covers every word `quote` replaces. */
-const TOKEN_IN_WORD = new RegExp(`(?:^|[^A-Za-z0-9])(?:${SHAPE})`)
+/** For a saved report, the same shapes (and a temporary AWS key id) anywhere a word starts one (`KEY=ghp_...`, `%3Dghp_...`, a written `\n`): it covers every word `quote` replaces. */
+const TOKEN_IN_WORD = new RegExp(`(?:^|[^A-Za-z0-9]|\\\\[nrt]|%[0-9A-Fa-f]{2})(?:${SHAPE}|ASIA)`)
+/** Secrets a report may quote that no word shape shows: a private key block (to its end, or the text's), a bearer value and a password in a URL. */
+const KEY_BLOCK = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g
+const BEARER = /(\bBearer\s+)[A-Za-z0-9._~+/=-]{16,}/g
+const URL_PASSWORD = /(\/\/[^\s/:@]+:)[^\s/@]+@/g
 export const cleanField = (value: unknown): string | number | boolean =>
   typeof value === 'number' || typeof value === 'boolean' ? value : typeof value === 'string' && SAFE.test(value) && !TOKEN.test(value) ? value : '<omitted>'
 
@@ -57,8 +61,13 @@ export const quote = (text: string): string =>
     .join(' ')
     .slice(-QUOTE_LIMIT)
 
-/** A reviewer's answer as its report file holds it: whole, spacing and lines kept, each word with a credential shape in it replaced. */
-export const redact = (text: string): string => text.replace(/\S+/g, word => (TOKEN_IN_WORD.test(word) ? '<omitted>' : word))
+/** A reviewer's answer as its report file holds it: whole, spacing and lines kept, what is shaped like a credential replaced. */
+export const redact = (text: string): string =>
+  text
+    .replace(KEY_BLOCK, '<omitted>')
+    .replace(BEARER, '$1<omitted>')
+    .replace(URL_PASSWORD, '$1<omitted>@')
+    .replace(/\S+/g, word => (TOKEN_IN_WORD.test(word) ? '<omitted>' : word))
 
 export const parse = (text: string): AuditEntry[] =>
   text.split('\n').flatMap(line => {
@@ -112,7 +121,10 @@ export async function saveReport($: EngineInterface, run: { ticket: string; roun
     await log($, 'debug', 'report-saved', fields, { quoted: { report: saved.within } })
     return saved.path
   } catch (error) {
-    await log($, 'warn', 'report-not-saved', fields, { quoted: { error: error instanceof Error ? error.message : String(error) } })
+    // A file-system error names the file: the home folder (the user name) stays out of the entry, which may be attached to a ticket.
+    const home = await $.env.get('HOME').catch(() => undefined)
+    const message = error instanceof Error ? error.message : String(error)
+    await log($, 'warn', 'report-not-saved', fields, { quoted: { error: home ? message.replaceAll(home, '~') : message } })
     return undefined
   }
 }

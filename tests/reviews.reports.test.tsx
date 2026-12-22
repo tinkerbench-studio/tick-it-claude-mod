@@ -1,6 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
+import type { Net } from './helpers'
+
 import { AUDIT_DIR } from '../hooks/log'
 import { PANE, PRINCIPAL, RUN, SKILLS, engine, finishTurn, start, STARTED, typed } from './helpers'
 
@@ -51,6 +53,56 @@ test('a word shaped like a credential is replaced in the saved file, the rest ke
   const seen = await done($, on)
   await $.turn.complete(finishTurn('agent-1', 'token ghp_abc123def and KEY=sk-live-1234,\n  ("AKIAABCDEFGH") github_pat_11AA xoxb-1-2 eyJhbGci.x.y\ntask-runner and risk-assessment stay\nVERDICT: clean'))
   expect(saved(seen, report('TCK-143-r1-principal'))).toBe('token <omitted> and <omitted>\n  <omitted> <omitted> <omitted> <omitted>\ntask-runner and risk-assessment stay\nVERDICT: clean')
+})
+
+test('a temporary key id, an encoded token, a private key, a bearer value and a URL password are replaced too', async ($, on) => {
+  const seen = await done($, on)
+  await $.turn.complete(finishTurn('agent-1', 'ASIAABCDEFGH q%3Dghp_abc "x\\nghp_abc"\n-----BEGIN RSA PRIVATE KEY-----\nMIIfake\n-----END RSA PRIVATE KEY-----\nAuthorization: Bearer abcdefghijklmnop1234\nhttps://bot:hunter2@example.com/x\nVERDICT: clean'))
+  expect(saved(seen, report('TCK-143-r1-principal'))).toBe('<omitted> <omitted> <omitted>\n<omitted>\nAuthorization: Bearer <omitted>\nhttps://bot:<omitted>@example.com/x\nVERDICT: clean')
+})
+
+test('a reviewer asked only for its verdict line keeps its full report: the fix prompt names that file', async ($, on) => {
+  const seen = await done($, on, PRINCIPAL)
+  await $.turn.complete(finishTurn('agent-1', 'Checked the diff.\nOPTIONAL: b.ts:2 rename'))
+  await $.turn.complete(finishTurn('agent-2', 'BLOCKING: a.ts:1 wrong\nVERDICT: changes'))
+  expect(saved(seen, report('TCK-143-r1-principal-2'))).toBeDefined()
+  expect(seen.submitted[0]).toContain(`- [principal] ${report('TCK-143-r1-principal')}`)
+  expect(seen.submitted[0]).not.toContain('principal-2')
+})
+
+test('a reviewer run again in full does not keep the failed run\'s report', async ($, on) => {
+  const seen = await done($, on, PRINCIPAL)
+  await $.turn.complete(finishTurn('agent-1', 'I looked.'))
+  seen.failReports = true
+  await $.turn.complete(finishTurn('agent-2', 'BLOCKING: a.ts:1 wrong\nVERDICT: changes'))
+  expect(seen.submitted[0]).toContain('a.ts:1 wrong')
+  expect(seen.submitted[0]).not.toContain('.md')
+})
+
+test('a reviewer run again for an incomplete round does not keep the earlier run\'s report', async ($, on) => {
+  on('env.get', (_$, e) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
+  const net: Net = { recordExtra: { roundVerdict: { verdict: 'incomplete', skills: ['principal'] } } }
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL, net)
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  expect(seen.spawned).toHaveLength(2)
+  seen.failReports = true
+  net.recordExtra = { roundVerdict: 'blocked' }
+  await $.turn.complete(finishTurn('agent-2', 'BLOCKING: a.ts:1 wrong\nVERDICT: changes'))
+  expect(seen.submitted[0]).toContain('a.ts:1 wrong')
+  expect(seen.submitted[0]).not.toContain('.md')
+})
+
+test('a late answer of a run already ended is saved, and an empty answer makes no file', async ($, on) => {
+  const seen = await done($, on)
+  await $.turn.complete(finishTurn('agent-1', '  \n '))
+  expect(reportFiles(seen)).toEqual([])
+  await $.turn.complete(finishTurn('agent-2', 'VERDICT: clean'))
+  // agent-2's run has ended: what it says after is kept too.
+  await $.turn.complete(finishTurn('agent-2', 'One more thing.\nVERDICT: clean'))
+  expect(saved(seen, report('TCK-143-r1-security-2'))).toBe('One more thing.\nVERDICT: clean')
 })
 
 test('the fix prompt names the report of each reviewer with a blocking finding, and no other', async ($, on) => {
