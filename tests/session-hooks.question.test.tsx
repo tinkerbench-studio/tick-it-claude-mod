@@ -467,3 +467,24 @@ test('with Tick-it’s sessions unreadable, another error parks nothing', async 
   expect(statuses(seen)).not.toContain('done')
   expect(seen.spawned).toHaveLength(2)
 })
+
+test('a refused ask_question leaves an earlier question with other words out of it: nothing is parked or collected', async ($, on) => {
+  failing(on, REFUSAL)
+  const questions = [{ id: 'q_1', text: 'Which queue?', state: 'open' }, { id: 'q_2', text: 'Which region?', state: 'answered' }]
+  const seen = await askedFixing($, on, { sessions: [{ id: 's_abc12345', questions }] })
+  await end($, 'Carried on.')
+  expect(statuses(seen)).not.toContain('done')
+  expect(reports(seen).filter(r => r.summary === 'Continuing; the question was answered.')).toEqual([])
+  expect(seen.spawned).toHaveLength(2)
+})
+
+test('an ask_question of another session that timed out parks nothing', async ($, on) => {
+  failing(on, TIMEOUT)
+  const seen = engine(on, { lines: 0 }, true, SKILLS)
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+  await ask($, 's_other123')
+  seen.advance(60_000)
+  await end($, 'Carried on.')
+  expect(statuses(seen)).toEqual(['working', 'working'])
+})
