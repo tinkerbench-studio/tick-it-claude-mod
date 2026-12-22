@@ -782,7 +782,8 @@ export async function checkoutProblem($: EngineInterface, reviewed?: string): Pr
   const dirty = await uncommitted($)
   if (dirty !== undefined) return dirty
   const pr = await read($, pullRequest)
-  const head = pr !== null && pr.state === 'open' ? pr.headSha : undefined
+  // A head that could not be read now is not compared: the last one read may be from before the push.
+  const head = pr !== null && pr.state === 'open' && (await read($, pullRequestError)) === null ? pr.headSha : undefined
   if (head === undefined && reviewed === undefined) return undefined
   const here = await checkedOut($)
   if (head !== undefined && here !== head) return `the checkout is at ${here ?? 'an unknown commit'}, but pull request #${pr?.number} is at ${head}`
@@ -791,13 +792,19 @@ export async function checkoutProblem($: EngineInterface, reviewed?: string): Pr
 
 /**
  * A round that follows a fix, or one whose clean reading cannot stand, waits for the fix to be committed and pushed (TCK-152): the steward stays `fixing`, so the
- * next turn's end starts round `s.round + 1`, and Claude is asked once per reason.
+ * next turn's end starts round `s.round + 1`, and Claude is asked once. Still so for the same reason at the next one, the mod stops and a person is asked.
  */
 async function awaitCommit($: EngineInterface, s: Steward, problem: string): Promise<string> {
   const note = `Round ${s.round + 1} waits for the fix to be committed and pushed: ${problem}.`
-  const asked = (await read($, steward))?.note === note
-  await setSteward($, { ...withoutStopMarks(s), ...(s.afterStop === true ? { afterStop: true } : {}), phase: 'fixing', fixing: false, note })
-  if (!asked) await submitPrompt($, `tick-it: round ${s.round + 1} of ${s.ticket} does not start yet: ${problem}. Finish the fix, commit it (or restore what should not change) and push, then stop; tick-it reviews again when you finish.`, { kind: 'fix-round', bounded: true })
+  const waiting: Steward = { ...s, phase: 'fixing', fixing: false, note }
+  if ((await read($, steward))?.note === note) {
+    const why = `Round ${s.round + 1} did not start: ${problem}, still so after Claude was asked to commit and push. r tries again.`
+    await stopByMod($, waiting, 'other', why)
+    $.ui.toast(`tick-it: ${why} Over to you.`)
+    return why
+  }
+  await setSteward($, waiting)
+  await submitPrompt($, `tick-it: round ${s.round + 1} of ${s.ticket} does not start yet: ${problem}. Finish the fix, commit it and push, then stop; tick-it reviews again when you finish. Do not discard or restore a change you did not make: say so and stop instead.`, { kind: 'fix-round', bounded: true })
   return note
 }
 
@@ -1543,7 +1550,8 @@ async function rerunReviewers($: EngineInterface, s: Steward, runs: ReviewRun[],
   for (const skill of new Set(given.skills.length > 0 ? given.skills : failed)) {
     const last = runs.filter(r => r.skill === skill && r.prompt !== undefined).at(-1)
     // A reviewer already run again once is not run a third time for the same word.
-    if (last?.prompt === undefined || last.retry === true) continue
+    // Nor is one that ended over a checkout that is not the head: another would read the same one (TCK-152).
+    if (last?.prompt === undefined || last.retry === true || last.voided !== undefined) continue
     const description = last.description ?? `tick-it review: ${skill} on ${s.ticket}, round ${s.round}`
     const spawned = await $.agent.spawn({ prompt: last.prompt, description, subagentType: 'general-purpose', model: last.model }).catch(error => ({ deny: error instanceof Error ? error.message : String(error) }) as { deny?: string; agentId?: string; model?: string })
     const agentId = spawned.deny === undefined ? (spawned.agentId ?? (await $.agent.list()).find(a => a.description === description && a.id !== last.agentId)?.id) : undefined

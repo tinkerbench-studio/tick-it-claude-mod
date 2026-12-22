@@ -301,15 +301,18 @@ export const registerTurn: Register = on => {
     // From round 2 the prompt asks for BLOCKING lines only: an OPTIONAL line written anyway is neither stored nor shown (optionalOnly still reads the whole answer).
     const found = { blocking: reported.blocking, optional: run.round >= 2 ? [] : reported.optional }
     let verdicts = run.earlier === undefined ? [] : readVerdicts(e.answer, run.earlier)
-    // A run that would record a clean or a fixed verdict over uncommitted changes or off the pull request's head records neither (TCK-152): the findings stay open, and a clean run fails.
+    // A run that would record a clean, fixed or gone verdict over uncommitted changes or off the pull request's head records none (TCK-152), whether or not its answer counts as a review.
+    // With nothing else blocking it is failed and records no verdict, so the round waits for the commit; with blocking findings of its own, a closed finding stays open.
     let voided: string | undefined
-    const settles = verdicts.some(v => v.verdict !== 'open') || (found.blocking.length === 0 && verdicts.length === 0)
-    if (settles && gaveVerdict(e.answer, e.reason, found.blocking.length + verdicts.filter(v => v.verdict === 'open').length)) {
+    const closes = verdicts.some(v => v.verdict !== 'open')
+    if (closes || (found.blocking.length === 0 && verdicts.length === 0 && gaveVerdict(e.answer, e.reason, 0))) {
       await refreshPullRequest($, run.ticket).catch(() => update($, pullRequestError, () => 'could not read the pull request'))
       const problem = await checkoutProblem($, run.headSha)
       if (problem !== undefined) {
-        if (verdicts.length === 0) voided = problem
-        verdicts = verdicts.map(v => (v.verdict === 'open' ? v : { ...v, verdict: 'open' as const, reason: `Not confirmed: ${problem}.`.slice(0, 500) }))
+        if (found.blocking.length === 0 && !verdicts.some(v => v.verdict === 'open')) {
+          voided = problem
+          verdicts = []
+        } else verdicts = verdicts.map(v => (v.verdict === 'open' ? v : { ...v, verdict: 'open' as const, reason: `Not confirmed: ${problem}.`.slice(0, 500) }))
       }
     }
     const held = verdicts.filter(v => v.verdict === 'open')

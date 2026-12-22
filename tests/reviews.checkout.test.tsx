@@ -20,6 +20,7 @@ const reviewing = async ($: $, on: Parameters<typeof engine>[0], diff: Diff = { 
   return { seen, out }
 }
 const runs = (seen: ReturnType<typeof engine>) => seen.recorded.flatMap(r => r.args.runs)
+const needs = (seen: ReturnType<typeof engine>) => seen.ticketCalls.filter(c => c.tool === 'set_needs_human')
 const done = (seen: ReturnType<typeof engine>) => seen.ticketCalls.some(c => c.tool === 'update_ticket' && c.args.status === 'Done')
 
 test('uncommitted changes to tracked files at the pull request head start no round and record nothing', async ($, on) => {
@@ -72,13 +73,62 @@ const secondRound = async ($: $, on: Parameters<typeof engine>[0]) => {
   return { seen, diff }
 }
 
-test('a fixed verdict over uncommitted changes is recorded as open', async ($, on) => {
+for (const [what, answer] of [['a clean verdict', 'FINDING: 1 fixed\nIt is.\nVERDICT: clean'], ['a changes verdict with no blocking line', 'FINDING: 1 fixed\nIt is.\nVERDICT: changes'], ['no verdict line', 'FINDING: 1 gone\nRemoved.']] as const) {
+  test(`a fixed or gone verdict over uncommitted changes with ${what} records none, and asks for the commit instead of a fix`, async ($, on) => {
+    const { seen, diff } = await secondRound($, on)
+    diff.dirty = true
+    await $.turn.complete(finishTurn('agent-2', answer))
+    const second = runs(seen).filter(r => r.round === 2)
+    expect(second.map(r => r.status)).toEqual(['failed'])
+    expect(second[0]?.verdicts ?? []).toEqual([])
+    expect(seen.spawned).toHaveLength(2)
+    expect(seen.submitted).toHaveLength(2)
+    expect(seen.submitted[1]).toContain('does not start yet')
+    expect(done(seen)).toBe(false)
+  })
+}
+
+test('with a blocking finding of its own, a fixed verdict over uncommitted changes is recorded as open', async ($, on) => {
   const { seen, diff } = await secondRound($, on)
   diff.dirty = true
-  await $.turn.complete(finishTurn('agent-2', 'FINDING: 1 fixed\nIt is.\nVERDICT: clean'))
+  await $.turn.complete(finishTurn('agent-2', 'FINDING: 1 fixed\nIt is.\nBLOCKING: hooks/a.ts:2 also wrong\nVERDICT: changes'))
   const second = runs(seen).filter(r => r.round === 2)
   expect((second[0]?.verdicts as { verdict: string }[]).map(v => v.verdict)).toEqual(['open'])
-  expect(done(seen)).toBe(false)
+})
+
+test('a run that ended over a dirty tree is not run again when Tick-it calls the round incomplete', async ($, on) => {
+  const diff: Diff = { lines: 10, changed: ['hooks/a.ts'] }
+  const { seen } = await reviewing($, on, diff, { pullRequests: pr(), recordExtra: { roundVerdict: 'incomplete' } })
+  diff.dirty = true
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  expect(seen.spawned).toHaveLength(1)
+  expect(seen.submitted).toHaveLength(1)
+})
+
+test('the same reason still standing after the ask stops the steward with a need for a person', async ($, on) => {
+  const diff: Diff = { lines: 10, changed: ['hooks/a.ts'] }
+  const { seen } = await reviewing($, on, diff)
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: hooks/a.ts:1 wrong'))
+  diff.dirty = true
+  await $.turn.complete(finishTurn(undefined, 'Fixed, not committed.'))
+  expect(needs(seen)).toEqual([])
+  await $.turn.complete(finishTurn(undefined, 'Cannot commit it.'))
+  expect(seen.spawned).toHaveLength(1)
+  expect(seen.submitted).toHaveLength(2)
+  expect(needs(seen)).toHaveLength(1)
+  expect(String(needs(seen)[0]?.args.note)).toContain('uncommitted changes to tracked files')
+})
+
+test('a pull request that cannot be read is not compared with the head it last gave', async ($, on) => {
+  const diff: Diff = { lines: 10, changed: ['hooks/a.ts'] }
+  const net: Net = { pullRequests: pr() }
+  const { seen } = await reviewing($, on, diff, net)
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: hooks/a.ts:1 wrong'))
+  net.pullRequests = 'unreachable'
+  diff.headNow = OTHER
+  await $.turn.complete(finishTurn(undefined, 'Fixed and pushed.'))
+  await $.turn.complete(finishTurn('agent-2', 'FINDING: 1 fixed\nIt is.\nVERDICT: clean'))
+  expect(runs(seen).filter(r => r.round === 2).map(r => r.status)).toEqual(['done'])
 })
 
 test('a fix left uncommitted when the turn ends starts no round; it starts at the end of the turn that commits it', async ($, on) => {
@@ -87,10 +137,9 @@ test('a fix left uncommitted when the turn ends starts no round; it starts at th
   await $.turn.complete(finishTurn('agent-1', 'BLOCKING: hooks/a.ts:1 wrong'))
   diff.dirty = true
   await $.turn.complete(finishTurn(undefined, 'Fixed, not committed.'))
-  await $.turn.complete(finishTurn(undefined, 'Still waiting.'))
   expect(seen.spawned).toHaveLength(1)
   expect(runs(seen).filter(r => r.round === 2)).toEqual([])
-  // Asked once for the same reason, after the fix prompt.
+  // Asked after the fix prompt.
   expect(seen.submitted).toHaveLength(2)
   expect(seen.submitted[1]).toContain('round 2 of TCK-143 does not start yet')
   diff.dirty = false
