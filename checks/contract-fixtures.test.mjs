@@ -58,3 +58,51 @@ test("a record_runs run carries no repository: the repository is the call's own 
   const listed = JSON.parse(/FIXTURE_CALL_KEYS = (\[.*\])/.exec(hook)[1].replaceAll("'", '"'))
   assert.deepEqual([...listed].sort(), Object.keys(call.args).sort())
 })
+
+const stateSource = readFileSync(new URL('../hooks/state.ts', import.meta.url), 'utf8')
+const stopCodes = () => {
+  const block = /export const STOP_CODES = \{([\s\S]*?)\n\} as const/.exec(stateSource)
+  assert.ok(block, 'STOP_CODES not found in hooks/state.ts')
+  return [...block[1].matchAll(/: '([a-z-]+)',/g)].map(m => m[1])
+}
+/** Every regular expression hooks/state.ts exports, by name. */
+const expressions = () => [...stateSource.matchAll(/^export const (\w+) = \/(.+)\/([a-z]*)$/gm)].map(([, name, body, flags]) => ({ name, source: new RegExp(body).source, flags }))
+
+test('each stop code the hooks can send has exactly one stopped report_session call recorded', () => {
+  const recorded = fixtures.calls.filter(c => c.tool === 'report_session' && c.args.status === 'stopped').map(c => c.args.stop?.code)
+  assert.deepEqual([...recorded].sort(), [...stopCodes()].sort())
+})
+
+test('no hook writes a stop code as a bare string where it sends or compares one', () => {
+  const codes = stopCodes()
+  const written = [...source.matchAll(/(?:\bcode\??(?:\s*[!=]==|:)|(?:stopWith|stopByMod|checked)\([^'`)\n]*,)\s*'([a-z-]+)'/g)].map(m => m[1]).filter(c => codes.includes(c))
+  assert.deepEqual(written, [], 'use STOP_CODES from hooks/state.ts')
+})
+
+test('report() and stopWith() take a stop code of the list', () => {
+  assert.match(source, /export type StopReport = \{ code: StopCode;/)
+  assert.match(source, /function stopWith\(\$: EngineInterface, code: StopCode,/)
+  assert.match(source, /function stopByMod\(\$: EngineInterface, s: Steward, code: StopCode,/)
+})
+
+test('every recorded start-line pattern is the source of an expression hooks/state.ts exports, used with the m flag', () => {
+  const exported = new Map(expressions().map(e => [e.source, e.flags]))
+  for (const entry of fixtures.sessionLines) {
+    assert.ok(entry.patterns.length > 0, `${entry.kind} has no pattern`)
+    for (const pattern of entry.patterns) assert.equal(exported.get(pattern), 'm', `${entry.kind}: ${pattern} is not an m-flagged expression of hooks/state.ts`)
+  }
+  assert.deepEqual([...new Set(fixtures.sessionLines.map(e => e.kind))].sort(), ['build', 'continue', 'merge-only', 'untracked'])
+})
+
+test('every start-line expression and the merge-only marker of hooks/state.ts is in an entry', () => {
+  // A start line is one of the lines Tick-it opens a session with: an expression that reads "Tick-it session".
+  const lines = expressions().filter(e => e.source.includes('Tick-it session'))
+  assert.ok(lines.some(e => e.name === 'MERGE_ONLY_MARKER'), 'MERGE_ONLY_MARKER not found')
+  const recorded = new Set(fixtures.sessionLines.flatMap(e => e.patterns))
+  for (const e of lines) assert.ok(recorded.has(e.source), `${e.name} is in no sessionLines entry`)
+})
+
+test("the hook test's copy of sessionLines is the recorded one", () => {
+  const hook = readFileSync(new URL('../tests/session-lines.test.tsx', import.meta.url), 'utf8')
+  assert.deepEqual(JSON.parse(/FIXTURE_SESSION_LINES = (\[.*\])/.exec(hook)[1]), fixtures.sessionLines)
+})
