@@ -449,7 +449,7 @@ export const engine = (
       diff.ran?.push({ argv: e.argv, stdin: init?.stdin, timeoutMs: init?.timeoutMs })
       // As the engine does: the child is killed and the call rejects once timeoutMs passes.
       if (diff.required === 'hang') return new Promise((_, reject) => setTimeout(() => reject(new Error('process killed after timeout')), init?.timeoutMs ?? 30_000)) as never
-      return { value: { ...diff.required, isStdoutTruncated: false, isStderrTruncated: false } }
+      return { value: { isStdoutTruncated: false, isStderrTruncated: false, ...diff.required } }
     }
     if (cmd === 'npm' && diff.copies !== undefined) {
       if (diff.copies === 'throw') throw new Error('$.process.run(npm) failed to start: ENOENT')

@@ -303,6 +303,52 @@ test('a command that prints output that is not the contract refuses the move nam
   await refused($ as never, on as never, answer('{"touched": 1}'), 'its output is not the contract: a touched list of kind, id and file, and a required list of for and name')
 })
 
+// The size of the change that hit the old 500-entry cap: 577 stories and pages, three pictures each.
+const BIG = {
+  touched: Array.from({ length: 577 }, (_, i) => ({ kind: 'story', id: `story-${i}`, file: `ui/s${i}.stories.tsx` })),
+  required: Array.from({ length: 577 }, (_, i) => ['dark', 'light', 'phone'].map(v => ({ for: `story-${i}`, name: `story-${i}-${v}` }))).flat(),
+}
+
+test('577 touched and 1731 required entries are read: with every picture confirmed the move goes through', async ($, on) => {
+  expect(BIG.required.length).toBe(1731)
+  const { moved, seen } = await gate($ as never, on as never, answer(BIG), BIG.required.map(r => r.name))
+  expect(moved.deny).toBeUndefined()
+  expect(inReview(seen)).toBe(true)
+})
+
+test('a refusal for many missing pictures is short and says how many are missing', async ($, on) => {
+  const { moved, seen } = await gate($ as never, on as never, answer(BIG), ['board-dark'])
+  expect(moved.deny).toContain('1731 required pictures are missing, for 577 stories and pages')
+  expect(moved.deny).toContain('story story-9 (')
+  expect(moved.deny).not.toContain('story story-10 (')
+  expect(moved.deny!.length).toBeLessThan(2000)
+  expect(inReview(seen)).toBe(false)
+})
+
+test('at that size an entry marked unchanged needs no picture, and the three unmarked ones do', async ($, on) => {
+  const marked = { ...BIG, required: BIG.required.map((r, i) => (i < 1728 ? { ...r, unchanged: true } : r)) }
+  const { moved } = await gate($ as never, on as never, answer(marked), ['board-dark'])
+  expect(moved.deny).toContain('needs story-576-dark, story-576-light, story-576-phone)')
+  expect(moved.deny).not.toContain('story-575')
+})
+
+const tooMuch = async ($: never, on: never, required: ReturnType<typeof answer>, why: string) => {
+  const { moved, seen } = await gate($, on, required, ['board-dark'])
+  expect(moved.deny).toContain(`(design-tool required-pictures --for a; echo $HOME) lists more than the gate reads: ${why}.`)
+  expect(moved.deny).not.toContain('not the contract')
+  expect(moved.deny).not.toContain('could not say')
+  expect(inReview(seen)).toBe(false)
+}
+
+test('a list over the limit refuses the move with the count and the limit', async ($, on) => {
+  const required = Array.from({ length: 10_001 }, () => ({ for: 'a', name: 'n' }))
+  await tooMuch($ as never, on as never, answer({ touched: [], required }), 'it lists 10001 required entries, over the limit of 10000')
+})
+
+test('output the engine cut refuses the move with the limit', async ($, on) => {
+  await tooMuch($ as never, on as never, { ...answer('{"touched": ['), isStdoutTruncated: true } as never, 'its output is over the limit of 4194304 bytes')
+})
+
 const timeoutAsked = async ($: never, on: never, value: string) => {
   on('env.get' as never, ((_$: unknown, e: { name: string }) => ({ value: e.name === 'TICK_IT_REQUIRED_TIMEOUT_MS' ? value : undefined })) as never)
   const ran: { argv: string[]; stdin: unknown; timeoutMs?: unknown }[] = []
