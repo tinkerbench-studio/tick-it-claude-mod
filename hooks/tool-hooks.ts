@@ -8,7 +8,7 @@ import { log } from './log'
 import { repositoryHere, originHere, freshBriefOf, sameRepository, runThere, resultText } from './tickit'
 import { findCurrent, save, showStatus } from './board'
 import { setSteward } from './reviews'
-import { heardSessionStopped, refreshDiff, take, finishedByClaude, report, noteQuestion } from './work'
+import { heardSessionStopped, refreshDiff, take, finishedByClaude, report, noteQuestion, noteFailedQuestion } from './work'
 import { isTickitTool, onAnyServer } from './tickit-tools'
 
 /** Whether ask_question's result says the person filled its form, so the answer came back in the call (`form: 'answered'`). */
@@ -97,11 +97,13 @@ export const registerTools: Register = on => {
     return ran
   })
 
-  // Claude asking a person a question: once Tick-it has it with no answer yet, the turn's end reports the session done (turn.ts), as the session may not report for itself.
+  // Claude asking a person a question: once Tick-it has it with no answer yet, the turn's end reports the session done (turn.ts), as the session may not report for itself. A call that ends as an error may have stored it all the same (a form nobody filled in time).
   on('tool.call', { tool: onAnyServer(ASK_TOOL) }, async ($, e, next) => {
     if (!(await isTickitTool($, e.tool))) return next(e)
     const ran = await next(e)
-    if ('result' in ran && ran.isError !== true) await noteQuestion($, (e as { session?: unknown }).session, answeredInCall(ran.result))
+    if (!('result' in ran)) return ran
+    if (ran.isError !== true) await noteQuestion($, (e as { session?: unknown }).session, answeredInCall(ran.result))
+    else await noteFailedQuestion($, e as { repository?: unknown; key?: unknown; session?: unknown; text?: unknown }, resultText(ran.result))
     return ran
   })
 
