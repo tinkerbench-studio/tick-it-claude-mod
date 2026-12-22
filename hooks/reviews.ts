@@ -739,7 +739,7 @@ async function checkCiWait($: EngineInterface): Promise<void> {
   if (moved) {
     // Reviewers already started finish first: the next round's number follows theirs.
     if (running) return
-    // The verdict Tick-it gave on the runs so far waited for the held reviewer (`running`): followed now, the round would never settle.
+    // The verdict Tick-it gave on the runs so far did not see the held reviewer, which will not run on this head: the mod reads the round itself.
     await update($, tickitRound, () => null)
     await setSteward($, rest)
     await log($, 'info', 'ci-wait-head-moved', { ticket: s.ticket, round: s.round })
@@ -1728,8 +1728,7 @@ export async function settleRound($: EngineInterface, s: Steward, withoutReviewe
   const given = !unsent && held !== null && held.ticket === s.ticket && held.round === s.round ? held : undefined
   // A verdict is used once: a later settle of the same round (a failed send, a carried-over round) reads the runs itself instead of a stale answer.
   if (held !== null) await update($, tickitRound, () => null)
-  // running: Tick-it still waits for a reviewer. incomplete: the reviewers it names run again, and nothing stops.
-  if (given?.verdict === 'running') return
+  // running is not followed here: nothing in this session is still to answer (the returns above), and a run that was time-boxed or lost is never sent, so nothing would settle the round again (TCK-173). incomplete: the reviewers it names run again, and nothing stops.
   if (given?.verdict === 'incomplete' && (await rerunReviewers($, s, runs, given))) return
   // A reviewer that could not be started reviewed nothing: the round is not clean while its failed run stands.
   const own = runs.flatMap(r => [...(r.reason === undefined ? [] : [`[${r.skill}] BLOCKING: reviewer could not be started: ${r.reason}`]), ...(r.status === 'failed' && r.reason === undefined ? [] : r.findings ?? []).map(line => `[${r.skill}] ${line}`)])
