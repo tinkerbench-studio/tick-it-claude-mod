@@ -165,6 +165,12 @@ export async function checkoutBeside($: EngineInterface, repository: string): Pr
   return undefined
 }
 
+/** The checkout of `repository` directly below the shell's folder, only when that folder is in no repository. */
+export async function checkoutBelow($: EngineInterface, repository: string): Promise<string | undefined> {
+  const top = (await $.process.run(['git', 'rev-parse', '--show-toplevel'])).stdout.trim()
+  return top === '' ? checkoutBeside($, repository) : undefined
+}
+
 /** The repository the ticket in hand was taken in; undefined with no ticket, or once its stewarding is done. It holds wherever the shell goes. */
 async function heldRepository($: EngineInterface): Promise<string | undefined> {
   const held = await read($, takenIn)

@@ -5,10 +5,11 @@ import { SIZES, REQUEST_REVIEW_TOOL, ASK_TOOL, STOP_CODES } from './state'
 import { areaNudge, touchedAreas } from './security-areas'
 import { ruleFor } from './rules'
 import { log } from './log'
-import { repositoryHere, originHere, freshBriefOf, sameRepository, runThere, resultText } from './tickit'
+import { repositoryHere, originHere, checkoutBelow, freshBriefOf, sameRepository, runThere, resultText } from './tickit'
 import { findCurrent, save, showStatus } from './board'
 import { setSteward } from './reviews'
-import { heardSessionStopped, refreshDiff, take, finishedByClaude, report, noteQuestion } from './work'
+import { heardSessionStopped, refreshDiff, take, finishedByClaude, report, noteQuestion, noteFailedQuestion } from './work'
+import { isTickitTool, onAnyServer } from './tickit-tools'
 
 /** Whether ask_question's result says the person filled its form, so the answer came back in the call (`form: 'answered'`). */
 const answeredInCall = (result: unknown): boolean => {
@@ -48,6 +49,7 @@ async function nudgeFor($: EngineInterface, ticket: string, file: string, text: 
 const wrote = atom({ plugin: 'tick-it', key: 'wrote' } as const, false)
 
 /** What the turn running has done since the last heartbeat (TCK-136): read and sent by work.ts. */
+const askingCalls = atom({ plugin: 'tick-it', key: 'askingCalls' } as const, 0)
 const heartbeat = atom({ plugin: 'tick-it', key: 'heartbeat' } as const, { toolCalls: 0, filesWritten: 0, commands: 0, sentAt: 0, refused: false })
 
 export const registerTools: Register = on => {
@@ -85,7 +87,8 @@ export const registerTools: Register = on => {
   }).catch(($, e, next) => next(e))
 
   // Claude asking for an approval on the ticket taken: once Tick-it has the request the session is waiting, and says so. Claude's record_approval is not touched here: Tick-it answers it (a refusal for want of approvals:answer) and Claude sees that as it is.
-  on('tool.call', { tool: new RegExp(`tick-?it.*__${REQUEST_REVIEW_TOOL}$`, 'i') }, async ($, e, next) => {
+  on('tool.call', { tool: onAnyServer(REQUEST_REVIEW_TOOL) }, async ($, e, next) => {
+    if (!(await isTickitTool($, e.tool))) return next(e)
     const input = e as { key?: unknown; repository?: unknown }
     const ran = await next(e)
     if (!('result' in ran) || ran.isError === true) return ran
@@ -95,15 +98,20 @@ export const registerTools: Register = on => {
     return ran
   })
 
-  // Claude asking a person a question: once Tick-it has it with no answer yet, the turn's end reports the session done (turn.ts), as the session may not report for itself.
-  on('tool.call', { tool: new RegExp(`tick-?it.*__${ASK_TOOL}$`, 'i') }, async ($, e, next) => {
-    const ran = await next(e)
-    if ('result' in ran && ran.isError !== true) await noteQuestion($, (e as { session?: unknown }).session, answeredInCall(ran.result))
+  // Claude asking a person a question: once Tick-it has it with no answer yet, the turn's end reports the session done (turn.ts), as the session may not report for itself. A call that ends as an error may have stored it all the same (a form nobody filled in time).
+  on('tool.call', { tool: onAnyServer(ASK_TOOL) }, async ($, e, next) => {
+    if (!(await isTickitTool($, e.tool))) return next(e)
+    await update($, askingCalls, n => n + 1)
+    const ran = await Promise.resolve(next(e)).finally(() => update($, askingCalls, n => n - 1))
+    if (!('result' in ran)) return ran
+    if (ran.isError !== true) await noteQuestion($, (e as { session?: unknown }).session, answeredInCall(ran.result))
+    else await noteFailedQuestion($, e as { repository?: unknown; key?: unknown; session?: unknown; text?: unknown }, resultText(ran.result))
     return ran
   })
 
   // Tick-it's answer to a criterion tick or note may say its session is stopped (sessionStopped): Claude is told, so it does not say the ticket will merge.
-  on('tool.call', { tool: /tick-?it.*__(set_criterion_checked|add_criterion_note)$/i }, async ($, e, next) => {
+  on('tool.call', { tool: onAnyServer('set_criterion_checked', 'add_criterion_note') }, async ($, e, next) => {
+    if (!(await isTickitTool($, e.tool))) return next(e)
     const ran = await next(e)
     if (!('result' in ran) || ran.isError === true) return ran
     try {
@@ -115,7 +123,8 @@ export const registerTools: Register = on => {
   })
 
   // Claude's own set_needs_human decide-finding during a fix round (the recommendation to accept a repeated finding, TCK-119) is the stop: Tick-it has the need, the steward stops and asks no further round.
-  on('tool.call', { tool: /tick-?it.*__set_needs_human$/i }, async ($, e, next) => {
+  on('tool.call', { tool: onAnyServer('set_needs_human') }, async ($, e, next) => {
+    if (!(await isTickitTool($, e.tool))) return next(e)
     const input = e as { key?: unknown; repository?: unknown; kind?: unknown; note?: unknown }
     const ran = await next(e)
     if (!('result' in ran) || ran.isError === true || typeof input.note !== 'string' || input.kind !== 'decide-finding' || typeof input.key !== 'string' || !sameRepository(input.repository, await repositoryHere($))) return ran
@@ -131,7 +140,8 @@ export const registerTools: Register = on => {
   // Claude moving a ticket itself with update_ticket: taking it (In progress,
   // assignee me), as when asked in plain words, is /tick-it take; finishing it
   // (In review) is /tick-it done. One hook for both, matched by the tool alone.
-  on('tool.call', { tool: /tick-?it.*__update_ticket$/i }, async ($, e, next) => {
+  on('tool.call', { tool: onAnyServer('update_ticket') }, async ($, e, next) => {
+    if (!(await isTickitTool($, e.tool))) return next(e)
     const input = e as { key?: unknown; repository?: unknown; status?: unknown; assignee?: unknown }
     if (input.status === 'In review') return finishedByClaude($, e, next)
     const resized = (e as { size?: unknown }).size
@@ -147,8 +157,11 @@ export const registerTools: Register = on => {
     }
     if (input.status !== 'In progress' || input.assignee !== 'me') return next(e)
     // With no ticket in hand, the shell's own repository may be taken from too: a stopped stewarding's hold does not stand in the way (as for /tick-it take).
+    // So may a repository checked out directly below a shell folder that is in no repository.
     const inHand = await read($, current)
-    const ours = sameRepository(input.repository, await repositoryHere($)) || (inHand === null && sameRepository(input.repository, await originHere($)))
+    const ours =
+      sameRepository(input.repository, await repositoryHere($)) ||
+      (inHand === null && (sameRepository(input.repository, await originHere($)) || (typeof input.repository === 'string' && (await checkoutBelow($, input.repository)) !== undefined)))
     if (typeof input.key !== 'string' || !ours || inHand === input.key.toUpperCase()) return next(e)
     const t = await take($, input.key, String(input.repository))
     const ran = await next(e)
