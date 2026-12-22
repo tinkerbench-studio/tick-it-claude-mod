@@ -6,7 +6,7 @@ import type { StopCode } from './state'
 import { callTickit, fetchInstructions, fetchModConfig, hasModLimits, madeHere, repositoryHere, reviewBudgetOf, roundLimit, actualSizeOf, checkoutDir, noCheckoutText, runThere } from './tickit'
 import { stoppedBy } from './backstops'
 import { setStatus, showStatus, statusOnTickit, refreshPullRequest, failingChecksText, servedConfig, RECHECK_LINES } from './board'
-import { report, submitPrompt, changedContent, mergeBaseOfDefault, defaultBase, releaseOtherHold, holdStewarded, moveOnFromQuestion, finish, recordPullRequest } from './work'
+import { report, submitPrompt, changedContent, mergeBaseOfDefault, defaultBase, releaseOtherHold, holdStewarded, moveOnFromQuestion, questionOpen, finish, recordPullRequest } from './work'
 import type { StopReport } from './work'
 import { queue, flush, plural } from './outbox'
 import { AREA_SKILL_DIR, AREA_NAMES, areaSkill, changesFor, parseChanges, touchedAreas, touchedLine, unknownChanges } from './security-areas'
@@ -850,6 +850,8 @@ export async function setSteward($: EngineInterface, next: Steward | null, stop?
   await update($, lastDecision, () => null)
   await saveResume($)
   await showStatus($)
+  // A prompt held for an open question leaves the session as it reported itself: waiting on the answer, not fixing (TCK-169).
+  if (stop === undefined && next?.heldAsk !== undefined && (await questionOpen($, next.ticket))) return
   if (next !== null && (await read($, startedSession))?.ticket === next.ticket) {
     const said = next.note ?? (next.phase === 'reviewing' ? `Review round ${next.round}.` : next.phase === 'fixing' ? `Fixing round ${next.round}'s findings.` : undefined)
     await report($, next.phase, said, true, stop)
@@ -989,8 +991,10 @@ async function awaitCommit($: EngineInterface, s: Steward, problem: string): Pro
  * Keeps the steward `fixing` and sends Claude a prompt whose turn must run before the next round (TCK-152): until a turn starts with the prompt's first line,
  * no turn that ran before it starts a round, whether that turn was running when the prompt was sent (`behind`) or was queued ahead of it. A prompt the gate
  * held back is waited for by nothing.
+ * While a question is open nothing is sent (TCK-169): the prompt is kept as `heldAsk` until the session no longer waits on the answer.
  */
-async function askForTurn($: EngineInterface, s: Steward, ask: string, kind: 'fix-round' | 'ticking'): Promise<void> {
+export async function askForTurn($: EngineInterface, s: Steward, ask: string, kind: 'fix-round' | 'ticking'): Promise<void> {
+  if (await questionOpen($, s.ticket)) return setSteward($, { ...s, queued: undefined, heldAsk: { text: ask, kind } })
   await setSteward($, { ...s, queued: { behind: await read($, runningTurn), line: ask.split('\n')[0] ?? ask } })
   if ((await submitPrompt($, ask, { kind, bounded: true })) === 'sent') return
   await update($, steward, v => (v === null ? v : { ...v, queued: undefined }))
@@ -1466,11 +1470,12 @@ export async function reviewAgain($: EngineInterface, byTickit = false): Promise
   const idle = parked || (s.phase !== 'fixing' && s.fixing !== true)
   const note = `Round ${s.round + 1} starts when this turn ends.`
   await update($, lastDecision, () => null)
-  await setSteward($, { ...withoutStopMarks(s), phase: 'fixing', ticking: false, maxRounds: Math.max(s.maxRounds, s.round + 1), note })
+  // With no turn running a held prompt (TCK-169) goes now; with one running it stays, and that turn's end sends it.
+  await setSteward($, { ...withoutStopMarks(s), heldAsk: idle ? undefined : s.heldAsk, phase: 'fixing', ticking: false, maxRounds: Math.max(s.maxRounds, s.round + 1), note })
   // With no fix turn running, nothing would end: a turn of nothing to fix carries the next round in.
   // Findings a stop left unsent (the CI wait's limit, TCK-157) are fixed first.
   const reports = s.unfixed === undefined ? [] : reportLines((await hereRuns($)).filter(r => r.ticket === s.ticket && r.round === s.round))
-  const ask = s.unfixed === undefined ? `tick-it: ${s.ticket} is reviewed again. There is nothing to fix; stop, and round ${s.round + 1} starts when you finish.` : [`tick-it: ${s.ticket} is reviewed again. Fix each of these blocking findings within the ticket, then stop; round ${s.round + 1} starts when you finish. ${ONE_PUSH}`, ...s.unfixed.map(line => `- ${line}`), ...reports].join('\n')
+  const ask = s.heldAsk !== undefined ? s.heldAsk.text : s.unfixed === undefined ? `tick-it: ${s.ticket} is reviewed again. There is nothing to fix; stop, and round ${s.round + 1} starts when you finish.` : [`tick-it: ${s.ticket} is reviewed again. Fix each of these blocking findings within the ticket, then stop; round ${s.round + 1} starts when you finish. ${ONE_PUSH}`, ...s.unfixed.map(line => `- ${line}`), ...reports].join('\n')
   if (idle) await submitPrompt($, ask, byTickit ? { kind: 'fix-round', bounded: true } : { kind: 'pane-r', person: true })
 
   return `tick-it: ${note}`
@@ -1486,7 +1491,7 @@ export async function stopStewarding($: EngineInterface): Promise<string> {
   // Stopped in the middle of a fix turn: that turn is still running, so r has no turn to start.
   // A person's action follows no decision of the mod's.
   await update($, lastDecision, () => null)
-  await setSteward($, { ...withoutStopMarks(s), noCheckout: undefined, round: ran, phase: 'stopped', byPerson: true, note, fixing: s.phase === 'fixing' }, { code: STOP_CODES.personStopped, round: s.round, need: { kind: 'session-stopped', note } })
+  await setSteward($, { ...withoutStopMarks(s), noCheckout: undefined, round: ran, phase: 'stopped', byPerson: true, note, fixing: s.phase === 'fixing' && (s.heldAsk === undefined || (await read($, turnRunning))) }, { code: STOP_CODES.personStopped, round: s.round, need: { kind: 'session-stopped', note } })
 
   return `tick-it: ${note}`
 }
