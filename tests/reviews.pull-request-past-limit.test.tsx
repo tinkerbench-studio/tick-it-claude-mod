@@ -77,7 +77,7 @@ test('past the round limit, a finding of a reviewer still stops with the blockin
   expect(String(needsHuman(seen)[0]?.note)).toBe('1 blocking finding still open after 2 rounds, no clean round.')
 })
 
-for (const [what, extra] of [['gives no head commit', { headSha: undefined }], ['names a head other than the checked-out commit', { headSha: OTHER }]] as const) {
+for (const [what, extra] of [['gives no head commit', { headSha: undefined }]] as const) {
   test(`CI failing while Tick-it ${what} is CI not confirmed: no fix is asked for, no blocking note, and the need names the CI`, async ($, on) => {
     const net: Net = { pullRequests: pr({}), noHeadSha: extra.headSha === undefined }
     const seen = engine(on, { lines: 10 }, true, PRINCIPAL, net)
@@ -97,3 +97,18 @@ for (const [what, extra] of [['gives no head commit', { headSha: undefined }], [
     expect(seen.ticketCalls.filter(c => c.tool === 'list_pull_requests').length).toBeGreaterThanOrEqual(3)
   })
 }
+
+test('CI failing while Tick-it names a head other than the checked-out commit: the clean answer is not recorded, and the round waits for the head with no CI fix asked for', async ($, on) => {
+  const net: Net = { pullRequests: pr({}) }
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL, net)
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  net.pullRequests = pr({ ci: 'failure', headSha: OTHER })
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  expect(seen.recorded.flatMap(r => r.args.runs).map(r => r.status)).toEqual(['failed'])
+  expect(seen.submitted).toHaveLength(1)
+  expect(seen.submitted[0]).toContain(`pull request #12 is at ${OTHER}`)
+  expect(seen.submitted[0]).not.toContain('[ci]')
+  expect(status(seen)).toBe('In review')
+})

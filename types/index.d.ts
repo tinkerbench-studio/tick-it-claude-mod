@@ -85,6 +85,8 @@ export type ReviewRun = {
   durationMs?: number
   /** Set on a reviewer skipped because no changed file matches its paths, or (from round 2) because it was clean and no file changed since its last run matches them, so its verdict carries forward: the reason, sent as `notApplicable`. */
   notApplicable?: string
+  /** Set on a failed run that answered clean, fixed or gone while the checkout was not the pull request's head or had uncommitted changes: why. Kept locally, never sent to Tick-it. */
+  voided?: string
   /** Set on a failed run of a reviewer that applied but could not be started: the refusal. */
   reason?: string
   usage?: ReviewUsage
@@ -215,6 +217,8 @@ export type Steward = {
   /** Shown as round x/y; the stop is the round limit of the change's size plus the round past it. */
   maxRounds: number
   note?: string
+  /** A fix, ticking or commit prompt was sent and its own turn has not started (TCK-152): `behind` is the id of the turn that runs ahead of it, whose end starts no round (null while none has), `line` the prompt's first line, by which its own turn is known. */
+  queued?: { behind: string | null; line: string }
   /** Stopped while a fix turn was running: that turn has not ended yet. */
   fixing?: boolean
   /** Claude has been asked, in this round's turn, to tick the acceptance checks it has met: a clean round that still has one unticked asks a person. */
@@ -292,6 +296,8 @@ declare module 'claude-code' {
       takenOnDefault: boolean
       reviews: ReviewRun[]
       steward: Steward | null
+      /** The id of the main loop's turn that is running; null between turns (TCK-152). */
+      runningTurn: string | null
       /** A ticket Claude moved to In review itself, whose review agents start when the turn ends. */
       reviewNext: string | null
       /** What Tick-it asked of the session (resolving a merge conflict), handed to Claude when the turn ends. */

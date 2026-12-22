@@ -44,7 +44,8 @@ export async function restoreResume($: EngineInterface): Promise<void> {
     if (typeof inHand === 'string') await update($, takenIn, () => ({ ticket: inHand, repository: saved.repository, ...(typeof saved.local === 'string' ? { local: saved.local } : {}) }))
     // Its reviewers belonged to the old process and no agent is left to answer: restored as fixing, one round back, so the turn's end starts that same round again (a fixing steward at round r starts round r + 1).
     const held = saved.steward
-    if (typeof held === 'object' && held !== null && (await read($, steward)) === null) await update($, steward, () => (held.phase === 'reviewing' ? { ...held, phase: 'fixing' as const, round: Math.max(0, held.round - 1) } : held) as Steward)
+    // A prompt queued in the old process is gone with it, so no turn's start would ever end the wait for it (TCK-152).
+    if (typeof held === 'object' && held !== null && (await read($, steward)) === null) await update($, steward, () => ({ ...(held.phase === 'reviewing' ? { ...held, phase: 'fixing' as const, round: Math.max(0, held.round - 1) } : held), queued: undefined }) as Steward)
   }
   const restored = mine && (typeof saved.current === 'string' || (typeof saved.steward === 'object' && saved.steward !== null) || typeof saved.reviewNext === 'string')
   await update($, resumeUntaken, () => started !== null && !restored)

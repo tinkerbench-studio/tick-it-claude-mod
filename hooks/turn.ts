@@ -4,7 +4,7 @@ import type { ReviewRun, ReviewUsage, WorkRun } from '../types'
 import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS, RERUN_TOOL, STOP_CODES } from './state'
 import { findCurrent, refreshPullRequest, statusOnTickit, showStatus } from './board'
 import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish, stopHeartbeat, parkOnQuestion, handOverQuestionAnswer, releaseHold } from './work'
-import { gaveVerdict, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere } from './reviews'
+import { gaveVerdict, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, checkoutProblem, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere } from './reviews'
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
 import { checkoutDir, runThere } from './tickit'
@@ -26,6 +26,7 @@ const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
 const lastUiRefusal = atom({ plugin: 'tick-it', key: 'lastUiRefusal' } as const, null as string | null)
 const diffLines = atom({ plugin: 'tick-it', key: 'diffLines' } as const, null)
 const turnRunning = atom({ plugin: 'tick-it', key: 'turnRunning' } as const, false)
+const runningTurn = atom({ plugin: 'tick-it', key: 'runningTurn' } as const, null as string | null)
 const pendingInstructions = atom({ plugin: 'tick-it', key: 'pendingInstructions' } as const, [] as string[])
 /** The prompt the mod submitted to start the turn now running (with the head and changed lines it began at), so the turn's end can tell a plugin prompt from one a person typed (TCK-98). */
 const pluginPrompt = atom({ plugin: 'tick-it', key: 'pluginPrompt' } as const, null as { text: string; head: string; lines: number; started?: boolean } | null)
@@ -55,6 +56,18 @@ async function unrecorded($: EngineInterface, agentId: string, ticket: string | 
 }
 
 export const registerTurn: Register = on => {
+  // The main loop's turns by id (TCK-152): a prompt of the steward's submitted during one is queued behind it, and that turn's end starts no round.
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      await update($, turnRunning, () => true)
+      await update($, runningTurn, () => e.turnId)
+      // The queued prompt's own turn is now running; another one that runs first is queued past in its turn.
+      if ((await read($, steward))?.queued !== undefined)
+        await update($, steward, v => (v?.queued === undefined ? v : { ...v, queued: e.text.includes(v.queued.line) ? undefined : { ...v.queued, behind: e.turnId } }))
+    }
+    return next(e)
+  })
+
   // A review agent's run ends here: its time and tokens, its findings, and
   // whether the round is over. The main loop's turn ending while a fix round
   // runs starts the next review round.
@@ -64,6 +77,7 @@ export const registerTurn: Register = on => {
     const done = await next(e)
     const s = await read($, steward)
     if (e.agentId === undefined) {
+      await update($, runningTurn, () => null)
       // The prompt that started this turn, if the mod submitted it: read at every main-loop turn end, so an old one is never counted later (TCK-98).
       const began = await read($, pluginPrompt)
       await update($, pluginPrompt, () => null)
@@ -248,6 +262,9 @@ export const registerTurn: Register = on => {
           await setSteward($, { ...rest, phase: 'fixing' })
           await startRound($, t, fixingNow.round + 1, fixingNow.ticking, resume)
         }
+      } else if (fixingNow?.phase === 'fixing' && fixingNow.queued?.behind === e.turnId) {
+        // The steward's prompt is still queued behind the turn that ended: no round starts before its own turn has run (TCK-152).
+        await log($, 'debug', 'round-not-started', { ticket: fixingNow.ticket, round: fixingNow.round + 1, why: 'fix-prompt-queued' })
       } else if (fixingNow?.phase === 'fixing' && suggested.length > 0) {
         // Tick-it suggests breaking the ticket down: no further fix round starts. Claude offers the breakdown to the person, and r starts the next round if they decline.
         const note = `Breakdown suggested for ${fixingNow.ticket} after ${fixingNow.round} rounds; it stays In review until you decide (r starts round ${fixingNow.round + 1}).`
@@ -339,11 +356,25 @@ export const registerTurn: Register = on => {
     const reported = readFindings(e.answer)
     // From round 2 the prompt asks for BLOCKING lines only: an OPTIONAL line written anyway is neither stored nor shown (optionalOnly still reads the whole answer).
     const found = { blocking: reported.blocking, optional: run.round >= 2 ? [] : reported.optional }
-    const verdicts = run.earlier === undefined ? [] : readVerdicts(e.answer, run.earlier)
+    let verdicts = run.earlier === undefined ? [] : readVerdicts(e.answer, run.earlier)
+    // A run that would record a clean, fixed or gone verdict over uncommitted changes or off the pull request's head records none (TCK-152), whether or not its answer counts as a review.
+    // With nothing else blocking it is failed and records no verdict, so the round waits for the commit; with blocking findings of its own, a closed finding stays open.
+    let voided: string | undefined
+    const closes = verdicts.some(v => v.verdict !== 'open')
+    if (closes || (found.blocking.length === 0 && verdicts.length === 0 && gaveVerdict(e.answer, e.reason, 0))) {
+      await refreshPullRequest($, run.ticket).catch(() => update($, pullRequestError, () => 'could not read the pull request'))
+      const problem = await checkoutProblem($, run.headSha)
+      if (problem !== undefined) {
+        if (found.blocking.length === 0 && !verdicts.some(v => v.verdict === 'open')) {
+          voided = problem
+          verdicts = []
+        } else verdicts = verdicts.map(v => (v.verdict === 'open' ? v : { ...v, verdict: 'open' as const, reason: `Not confirmed: ${problem}.`.slice(0, 500) }))
+      }
+    }
     const held = verdicts.filter(v => v.verdict === 'open')
     // A run is a review only when its turn ended with an answer that gave a verdict; otherwise it reviewed nothing and is failed (it is run again once, see below).
     const blockingCount = found.blocking.length + held.length
-    const status = gaveVerdict(e.answer, e.reason, blockingCount) ? 'done' : 'failed'
+    const status = voided === undefined && gaveVerdict(e.answer, e.reason, blockingCount) ? 'done' : 'failed'
     // A failed run is started again once in the same round. The retry is started before the failed run is saved, and both are saved together, so no moment shows the round without a running reviewer for another reviewer's end to settle on.
     let retry: ReviewRun | undefined
     // Why a run with no verdict was not run again: the log names it, as the run's end otherwise leaves no trace of the skipped retry.
@@ -352,7 +383,9 @@ export const registerTurn: Register = on => {
       const why = failure(e.answer, e.reason)
       await log($, 'info', 'run-failed', { ticket: run.ticket, round: run.round, skill: run.skill, ...why.fields, retry: run.retry === true }, { quoted: { answerEnd: why.tail } })
       const before = await read($, steward)
-      if (run.retry === true) notRetried = { why: 'already-run-again' }
+      // Another reviewer would read the same checkout.
+      if (voided !== undefined) notRetried = { why: 'checkout-not-the-head' }
+      else if (run.retry === true) notRetried = { why: 'already-run-again' }
       else if (run.prompt === undefined) notRetried = { why: 'no-saved-prompt' }
       else if (before === null || before.ticket !== run.ticket || before.round !== run.round || before.phase !== 'reviewing') notRetried = { why: 'steward-not-reviewing', steward: before === null ? 'none' : `${before.ticket}:round-${before.round}:${before.phase}` }
       // With no checkout to run it in, a second reviewer would read whatever folder the shell is in.
@@ -380,6 +413,7 @@ export const registerTurn: Register = on => {
               ...r,
               model,
               status,
+              ...(voided === undefined ? {} : { voided }),
               ...(status === 'failed' ? { failure: failureOf(e.answer, e.reason), tail: tailOf(e.answer) } : {}),
               durationMs: e.durationMs,
               usage,
