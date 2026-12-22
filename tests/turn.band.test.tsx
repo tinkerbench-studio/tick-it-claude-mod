@@ -23,8 +23,8 @@ test('taking a ticket puts its brief in the system prompt and the band', async (
   expect(brief?.text).toContain('(epic: One-page checkout)')
 
   for (const surface of ['terminal', 'desktop'] as const) {
-    const ui = await $.ui.mount({ plugin: 'tick-it', surface, ...BAND })
-    expect(await ui.find({ type: 'Text', text: '12 lines · est. XS' })).toBeDefined()
+    const ui = await $.ui.mount({ plugin: 'tick-it', surface, ...BAND, props: { ...BAND.props, isWorking: true } })
+    expect(await ui.find({ type: 'Text', text: 'Persist checkout step in session · 12 lines · est. XS' })).toBeDefined()
     await ui.unmount()
   }
 })
@@ -68,7 +68,7 @@ test('the band stays empty with no ticket taken', async ($, on) => {
   await ui.unmount()
 })
 
-test('the band is the key, title, status, diff and Board, and the key opens the ticket pane', async ($, on) => {
+test('the band is the key, the step, title, diff and Board, and the key opens the ticket pane', async ($, on) => {
   const net: Net = {
     pullRequests: [{ number: 12, state: 'open', draft: false, ci: 'success', mergeQueue: { position: 1 } }],
     milestones: [{ title: 'Checkout launch before the holiday freeze', dueOn: null, epics: [{ id: 'e-checkout', title: 'One-page checkout', tickets: 2, done: 0 }], tickets: 2, done: 0 }],
@@ -79,8 +79,9 @@ test('the band is the key, title, status, diff and Board, and the key opens the 
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
   await $.turn.complete({ turnId: 't1', reason: 'answer', answer: 'ok', durationMs: 1 } as never)
 
-  const band = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...BAND })
-  expect(await band.find({ type: 'Text', text: '12 lines · est. XS' })).toBeDefined()
+  const band = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...BAND, props: { ...BAND.props, isWorking: true } })
+  expect(await band.find({ type: 'Text', text: 'Building' })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: 'Persist checkout step in session · 12 lines · est. XS' })).toBeDefined()
   expect(await band.find({ key: 'board' })).toBeDefined()
   expect(await band.find({ key: 'done' })).toBeUndefined()
   expect(await band.find({ key: 'pull-request' })).toBeUndefined()

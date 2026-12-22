@@ -344,8 +344,8 @@ export async function refreshBoard($: EngineInterface): Promise<void> {
  * Reads the ticket's newest pull request from Tick-it for the pane. On failure
  * the last one stays and pullRequestError says why; a ticket with none clears it.
  */
-export async function refreshPullRequest($: EngineInterface, id: string): Promise<void> {
-  const repository = await repositoryHere($)
+export async function refreshPullRequest($: EngineInterface, id: string, of?: string): Promise<void> {
+  const repository = of ?? (await repositoryHere($))
   if (repository === undefined) {
     await update($, pullRequestError, () => 'this folder has no GitHub origin remote, so tick-it does not know which repository it is')
     return
@@ -367,7 +367,8 @@ export async function refreshPullRequest($: EngineInterface, id: string): Promis
     const settings = await callTickit($, 'get_repository_settings', { repository }).catch(() => undefined)
     view.queueOn = settings?.ok === true && typeof settings.value.mergeQueue === 'boolean' ? settings.value.mergeQueue : null
   }
-  await update($, pullRequest, () => view)
+  const readAt = await $.clock.now()
+  await update($, pullRequest, () => (view === null ? null : { ...view, readAt }))
   await update($, pullRequestError, () => null)
   // CI turning failing is said once, with the pane opened; it speaks again only after CI has left failing.
   if (view === null || view.ci !== 'failure') {
