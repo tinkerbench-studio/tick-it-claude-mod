@@ -165,6 +165,13 @@ export async function checkoutBeside($: EngineInterface, repository: string): Pr
   return undefined
 }
 
+/** Whether the shell's folder is in no repository and a checkout of `repository` is directly below it, as in a cloud session with several repositories: a ticket of it may be taken from there (TCK-160). */
+export async function isAboveCheckout($: EngineInterface, repository: string): Promise<boolean> {
+  const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'])
+  if (top.exitCode === 0 && top.stdout.trim() !== '') return false
+  return (await checkoutBeside($, repository)) !== undefined
+}
+
 /** The repository the ticket in hand was taken in; undefined with no ticket, or once its stewarding is done. It holds wherever the shell goes. */
 async function heldRepository($: EngineInterface): Promise<string | undefined> {
   const held = await read($, takenIn)

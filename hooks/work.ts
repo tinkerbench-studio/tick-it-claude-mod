@@ -5,7 +5,7 @@ import { patchFiles } from './security-areas'
 import type { ChangedFile } from './security-areas'
 import { STARTED_KEY, REPORT_EVERY_MS, answeredIds, REPORT_TOOL, APPROVAL_MESSAGE, QUESTION_ANSWER, SKILLS_DIR, EMPTY_TREE, UNLINKED_KEY, STOPS_KEY, FILE_TYPES, MAX_ATTACH_BYTES, MAX_FILES, MAX_PATH, MAX_FILE_LINES, STOP_CODES } from './state'
 import type { StopCode } from './state'
-import { sendTickit, callTickit, repositoryHere, originHere, sameRepository, checkoutDir, noCheckoutText, pathThere, runThere } from './tickit'
+import { sendTickit, callTickit, repositoryHere, originHere, sameRepository, checkoutDir, isAboveCheckout, noCheckoutText, pathThere, runThere } from './tickit'
 import type { Called } from './tickit'
 import { findCurrent, changeTicket, showStatus, save, fromRemote, readTicket, heldUntil } from './board'
 import type { RemoteTicket } from './board'
@@ -824,6 +824,8 @@ export async function take($: EngineInterface, id: string, meant?: string): Prom
   const held = await read($, takenIn)
   const fresh = (await read($, current)) === null
   if (fresh && !sameRepository(held?.repository, meant)) await update($, takenIn, () => null)
+  // A shell in no repository names none: the one meant is held from the start when it is checked out directly below (TCK-160).
+  if (fresh && meant !== undefined && (await isAboveCheckout($, meant))) await update($, takenIn, () => ({ ticket: id.toUpperCase(), repository: meant }))
   const taken = await takeHere($, id)
   if (!fresh) return taken
   if (typeof taken === 'string') {

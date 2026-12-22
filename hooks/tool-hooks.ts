@@ -5,7 +5,7 @@ import { SIZES, REQUEST_REVIEW_TOOL, ASK_TOOL, STOP_CODES } from './state'
 import { areaNudge, touchedAreas } from './security-areas'
 import { ruleFor } from './rules'
 import { log } from './log'
-import { repositoryHere, originHere, freshBriefOf, sameRepository, runThere, resultText } from './tickit'
+import { repositoryHere, originHere, freshBriefOf, isAboveCheckout, sameRepository, runThere, resultText } from './tickit'
 import { findCurrent, save, showStatus } from './board'
 import { setSteward } from './reviews'
 import { heardSessionStopped, refreshDiff, take, finishedByClaude, report, noteQuestion } from './work'
@@ -146,9 +146,9 @@ export const registerTools: Register = on => {
       return ran
     }
     if (input.status !== 'In progress' || input.assignee !== 'me') return next(e)
-    // With no ticket in hand, the shell's own repository may be taken from too: a stopped stewarding's hold does not stand in the way (as for /tick-it take).
+    // With no ticket in hand, the shell's own repository may be taken from too, and one checked out directly below a shell in no repository: a stopped stewarding's hold does not stand in the way (as for /tick-it take).
     const inHand = await read($, current)
-    const ours = sameRepository(input.repository, await repositoryHere($)) || (inHand === null && sameRepository(input.repository, await originHere($)))
+    const ours = sameRepository(input.repository, await repositoryHere($)) || (inHand === null && (sameRepository(input.repository, await originHere($)) || (typeof input.repository === 'string' && (await isAboveCheckout($, input.repository)))))
     if (typeof input.key !== 'string' || !ours || inHand === input.key.toUpperCase()) return next(e)
     const t = await take($, input.key, String(input.repository))
     const ran = await next(e)
