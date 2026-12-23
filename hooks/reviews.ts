@@ -1095,7 +1095,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   // Runs this session has not yet got to Tick-it (the outbox holds them) are not in the timeline: never go back to a round number the session already used.
   const ranHere = (await hereRuns($)).filter(r => r.ticket === t.id).reduce((most, r) => Math.max(most, r.round), 0)
   const carried = Math.max(recorded === undefined ? 0 : lastRecordedRound(recorded), ranHere)
-  const round = first ? carried + 1 : fromRound
+  let round = first ? carried + 1 : fromRound
   // The size of the change now, from its changed lines (TCK-135), reread each round: the ceiling, the budget and the reviewers follow it, not the size the ticket declares.
   const size = await actualSizeOf($, t)
   const limit = await roundLimit($, size, t.id, t.size)
@@ -1115,6 +1115,8 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     await setSteward($, { ticket: t.id, round: ran, phase: 'stopped', maxRounds: Math.max(limit, ran), note: gate.stop, fixing: false })
     return gate.stop
   }
+  // A round run again (a resumed session) on a head that moved since its first start takes the next number: Tick-it refuses a run whose head differs from the round's other runs, and the runs on the old head are not this round's to settle on (TCK-183).
+  if (!first) round = await freeRound($, t.id, round, recorded ?? (await recordedReviews($, t.id)))
   // The fix that followed a round blocked by the pull request alone, with no budget for a reviewer round: no review agent starts, the pull request is read again and settles the round.
   if (trigger === 'after-fix' && (await read($, steward))?.pullRequestOnly === true && (round > limit || (await read($, steward))?.afterStop === true || (await budgetStop($, t.id, await reviewedRounds($, t.id), size, t.size)) !== undefined)) {
     // The stop button pressed while the spend was read: that round does not start.
@@ -1684,6 +1686,19 @@ export async function recordedReviews($: EngineInterface, ticket: string): Promi
     rounds.push({ round: e.round, agents })
   }
   return rounds
+}
+
+/** The first round number from `from` with no run on a head other than the checked-out one, neither recorded in Tick-it nor finished in this session. A head that cannot be read leaves `from`. */
+async function freeRound($: EngineInterface, ticket: string, from: number, recorded: RecordedRound[] | undefined): Promise<number> {
+  const head = (await runThere($, ['git', 'rev-parse', 'HEAD'])).stdout.trim()
+  if (head === '') return from
+  const elsewhere = [
+    ...(recorded ?? []).flatMap(r => r.agents.map(a => ({ round: r.round, headSha: a.headSha }))),
+    ...(await hereRuns($)).filter(r => r.ticket === ticket && r.status !== 'running'),
+  ].filter(r => r.headSha !== undefined && r.headSha !== head)
+  let round = from
+  while (elsewhere.some(r => r.round === round)) round += 1
+  return round
 }
 
 /** The ticket's latest recorded round (TCK-75): Tick-it refuses a duplicate round number, so a round is numbered after the highest one recorded, whichever session recorded it. */
