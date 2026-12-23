@@ -36,6 +36,11 @@ const sent = (seen: Seen) => seen.submitted.slice(1)
 const runs = (seen: Seen) => seen.recorded.flatMap(r => r.args.runs)
 const doneRuns = (seen: Seen) => seen.ticketCalls.filter(c => c.tool === 'update_ticket' && c.args.status === 'Done')
 const said = (seen: Seen) => seen.toasts.filter(t => t.includes('had already ended'))
+/** What reaches Claude of the report not recorded, with a person's next prompt: a stopped session's turn end hands nothing over. */
+const told = async ($: Ctx, seen: Seen) => {
+  await $.prompt.submit(typed('carry on'))
+  return seen.contexts.filter(c => c.includes('had already ended'))
+}
 
 test('a clean late report is recorded and settles the round with the last reviewer', async ($, on) => {
   const { seen, pass } = await begin($, on, SLOW_SECOND)
@@ -127,6 +132,19 @@ test('a clean late report during a fix that has moved the head is recorded as do
   expect(runs(seen).find(r => r.skill === 'security')).toMatchObject({ status: 'done', headSha: HEAD })
 })
 
+test('a late report during a fix that has moved the head closes no earlier blocker', async ($, on) => {
+  const moved = { lines: 10, headNow: undefined as string | undefined }
+  const { seen, pass } = await begin($, on, TWO, {}, moved)
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: hooks/a.ts:1 wrong'))
+  await $.turn.complete(finishTurn('agent-2', 'BLOCKING: hooks/b.ts:2 also wrong'))
+  await $.turn.complete(finishTurn(undefined, 'Fixed.'))
+  await $.turn.complete(finishTurn('agent-3', 'BLOCKING: hooks/c.ts:3 new'))
+  await pass(11 * 60_000)
+  moved.headNow = 'cd34'.repeat(10)
+  await $.turn.complete(finishTurn('agent-4', 'FINDING: 1 fixed it is\nVERDICT: clean'))
+  expect(runs(seen).find(r => r.skill === 'security' && r.round === 2)).toMatchObject({ status: 'done', verdicts: [{ verdict: 'open', reason: expect.stringContaining('Not confirmed') }] })
+})
+
 test('a late answer with no VERDICT is left alone', async ($, on) => {
   const { seen, pass } = await begin($, on)
   await pass(11 * 60_000)
@@ -156,6 +174,9 @@ test('a late report for an older head is not recorded, and Claude is told so', a
   expect(said(seen)).toHaveLength(1)
   expect(doneRuns(seen)).toEqual([])
   expect(stops(seen)).toHaveLength(1)
+  const prompts = await told($, seen)
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]).toContain('agent-1')
 })
 
 test('a late report for a round this session has moved past is not recorded, and Claude is told so', async ($, on) => {
@@ -168,6 +189,9 @@ test('a late report for a round this session has moved past is not recorded, and
   await $.turn.complete(finishTurn('agent-2', 'VERDICT: clean'))
   expect(runs(seen)).toHaveLength(before)
   expect(said(seen)).toHaveLength(1)
+  const prompts = await told($, seen)
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]).toContain('agent-2')
 })
 
 test('a late report after a stop of another kind is recorded and the session stays stopped', async ($, on) => {
@@ -180,6 +204,27 @@ test('a late report after a stop of another kind is recorded and the session sta
   expect(runs(seen).find(r => r.skill === 'security')).toMatchObject({ status: 'done' })
   expect(stops(seen)).toHaveLength(1)
   expect(reports(seen).at(-1)?.status).toBe('stopped')
+})
+
+test('a late report after a later stop of another kind, over a reviewer-no-verdict one, does not reopen it', async ($, on) => {
+  const net: Net = {}
+  const { seen, pass } = await begin($, on, PRINCIPAL, net)
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  const unseen = { instructions: ['head 1234567 is one no review has seen. Run the review skills on it and record the round with record_runs.'] }
+  net.reportAnswers = [unseen, {}]
+  await $.turn.complete(finishTurn(undefined, 'Pushed.'))
+  await pass(11 * 60_000)
+  expect(stops(seen).at(-1)).toMatchObject({ stop: { code: 'reviewer-no-verdict' } })
+  // The same answer for the same head again stops the session for that instead.
+  // Only a report that is not `stopped` judges it: the approval's answer, taken at this turn's end, sends one.
+  net.reportAnswers = [{ instructions: ['Approval request ar_1 (Saved card picker) was answered: confirmed'] }, unseen, {}]
+  await $.prompt.submit(typed('carry on'))
+  await $.turn.complete(finishTurn(undefined, 'Nothing changed.'))
+  expect(stops(seen).at(-1)).toMatchObject({ stop: { code: 'unseen-head-repeated' } })
+  const reported = reports(seen).length
+  await $.turn.complete(finishTurn('agent-2', 'VERDICT: clean'))
+  expect(runs(seen).at(-1)).toMatchObject({ round: 2, status: 'done' })
+  expect(reports(seen)).toHaveLength(reported)
 })
 
 test('a late report after a backstop stopped the session is recorded and the session stays stopped', async ($, on) => {
@@ -203,6 +248,9 @@ test('a late report for an earlier round is not recorded, and Claude is told so'
   expect(runs(seen)).toEqual([])
   expect(said(seen)).toHaveLength(1)
   expect(doneRuns(seen)).toEqual([])
+  const prompts = await told($, seen)
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]).toContain('agent-1')
 })
 
 test('a late report of a reviewer started again in the round is not recorded, and the newer run decides', async ($, on) => {

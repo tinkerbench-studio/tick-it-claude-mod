@@ -398,12 +398,12 @@ export const registerTurn: Register = on => {
     // With nothing else blocking it is failed and records no verdict, so the round waits for the commit; with blocking findings of its own, a closed finding stays open.
     let voided: string | undefined
     const closes = verdicts.some(v => v.verdict !== 'open')
-    // A late answer during a fix is judged on the round's head, which the fix has moved the checkout from.
-    if (late !== 'under-fix' && (closes || (found.blocking.length === 0 && verdicts.length === 0 && gaveVerdict(e.answer, e.reason, 0)))) {
+    // A late answer during a fix is judged on the round's head, which the fix may have moved the checkout from: it is never failed for that, but closes no earlier blocker from a changed checkout.
+    if (closes || (found.blocking.length === 0 && verdicts.length === 0 && gaveVerdict(e.answer, e.reason, 0))) {
       await refreshPullRequest($, run.ticket).catch(() => update($, pullRequestError, () => 'could not read the pull request'))
       const problem = await checkoutProblem($, run.headSha)
       if (problem !== undefined) {
-        if (found.blocking.length === 0 && !verdicts.some(v => v.verdict === 'open')) {
+        if (late !== 'under-fix' && found.blocking.length === 0 && !verdicts.some(v => v.verdict === 'open')) {
           voided = problem
           verdicts = []
         } else verdicts = verdicts.map(v => (v.verdict === 'open' ? v : { ...v, verdict: 'open' as const, reason: `Not confirmed: ${problem}.`.slice(0, 500) }))

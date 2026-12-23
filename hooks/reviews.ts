@@ -842,7 +842,9 @@ export const withoutStopMarks = (s: Steward): Steward => {
 export async function setSteward($: EngineInterface, next: Steward | null, stop?: StopReport) {
   const from = await read($, steward)
   // A rerun's mark outlives every steward of its ticket, whatever stopped it or kept a round from starting: only one that says `rerun` itself changes or clears it.
-  const marked = next !== null && from?.ticket === next.ticket && from.rerun !== undefined && !('rerun' in next) ? { ...next, rerun: from.rerun } : next
+  const carried = next !== null && from?.ticket === next.ticket && from.rerun !== undefined && !('rerun' in next) ? { ...next, rerun: from.rerun } : next
+  // A new stop of another kind is not the one a late verdict may settle again (TCK-175).
+  const marked = carried !== null && stop !== undefined && stop.code !== STOP_CODES.reviewerNoVerdict ? { ...carried, noVerdict: undefined } : carried
   await update($, steward, () => marked)
   // TCK-111: each change of phase, round or status, caused by the round decision logged just before it.
   if (next !== null && (from?.phase !== next.phase || from?.round !== next.round)) {
