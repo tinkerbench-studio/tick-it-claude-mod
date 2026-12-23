@@ -81,8 +81,23 @@ test('a finding marked in one round and unmarked in another counts as one for fi
   }
 })
 
-test('a blocker held with a marker by an older run or by Tick-it is carried without it, and is one with its unmarked form', () => {
+test('a blocker held with a marker by an older run is carried without it, and is one with its unmarked form', () => {
   const runs = [run(1, { items: [{ severity: 'blocking', text: 'Bug [low impact]' }] }), run(2, { items: [], verdicts: [{ text: 'Bug', verdict: 'open', reason: 'still' }] })]
   expect(earlierBlockers(runs, 'TCK-1', 'principal', 3)).toEqual([{ text: 'Bug' }])
   expect(withTickit(earlierBlockers(runs, 'TCK-1', 'principal', 3), [{ id: 'f1', text: 'Bug' }])).toEqual([{ id: 'f1', text: 'Bug' }])
+})
+
+test('a blocker Tick-it holds with a marker is given to the reviewer, recorded and carried into the fix round without it', async ($, on) => {
+  const held = { id: 'f1', skill: 'principal', file: 'api/a.ts', line: 4, text: 'no test for expiry [low impact]', required: true, fixed: false }
+  const seen = engine(on, { lines: 10 }, true, SKILLS, { timeline: [], findings: [held] })
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  expect(seen.spawned[0]?.prompt).toContain('1. api/a.ts:4 no test for expiry')
+  expect(seen.spawned[0]?.prompt).not.toContain('[low impact]')
+  await $.turn.complete(finishTurn('agent-1', 'FINDING: 1 open still missing\nVERDICT: changes'))
+  await $.turn.complete(finishTurn('agent-2', 'VERDICT: clean', 'claude-sonnet-5-5'))
+  expect(sentRun(seen, 'agent-1').verdicts).toMatchObject([{ finding: 'f1', text: 'no test for expiry' }])
+  expect(seen.submitted.at(-1)).toContain('[principal] BLOCKING: api/a.ts no test for expiry (still open: still missing)')
+  expect(seen.submitted.at(-1)).not.toContain('[low impact]')
 })
