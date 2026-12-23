@@ -77,9 +77,12 @@ test('a session in a repository with tickets opens the board pane unasked', asyn
   expect(seen.opened).toContain(PANE.requestId)
 })
 
-test('a session in a folder with no GitHub origin opens no pane, though a board is cached', async ($, on) => {
-  const seen = engine(on, { lines: 0, origin: null, stored: { tickets: [{ id: 'TCK-143' }], 'tickets-repository': 'acme/web-app' } })
+test('a resumed started session in a folder with no GitHub origin opens no pane, though its board is read', async ($, on) => {
+  // The saved session gives the folder its repository, so the board read succeeds: only the missing origin holds the pane back.
+  const started = { id: 's_abc12345', repository: 'acme/web-app', ticket: 'TCK-151', status: 'working', reportedAt: 0, claudeSession: 'session-1' }
+  const seen = engine(on, { lines: 0, origin: null, stored: { 'started-session': started } })
   await start($)
+  expect(seen.ticketCalls.map(c => c.tool)).toContain('list_tickets')
   expect(seen.opened).toEqual([])
 })
 

@@ -109,7 +109,8 @@ export const registerSession: Register = on => {
     const started = await next(e)
     await refreshBoard($).catch(() => undefined)
     // A repository with tickets on Tick-it gets the board pane unasked; one whose board could not be read, or is empty, does not.
-    if ((await read($, boardError)) === null && (await read($, tickets)).length > 0) await $.ui.open({ id: PANE, title: 'Tick-it' }).catch(() => undefined)
+    // Nor does a folder with no GitHub origin, where repositoryHere may still find a repository (a resumed session Tick-it started).
+    if ((await read($, boardError)) === null && (await read($, tickets)).length > 0 && (await originHere($).catch(() => null))) await $.ui.open({ id: PANE, title: 'Tick-it' }).catch(() => undefined)
     await flush($).catch(() => undefined)
     await reportAgents($).catch(() => undefined)
 
