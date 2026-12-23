@@ -5,10 +5,10 @@ import { SIZES, REQUEST_REVIEW_TOOL, ASK_TOOL, STOP_CODES } from './state'
 import { areaNudge, touchedAreas } from './security-areas'
 import { ruleFor } from './rules'
 import { log } from './log'
-import { repositoryHere, originHere, checkoutBelow, freshBriefOf, sameRepository, runThere, resultText } from './tickit'
+import { repositoryHere, originHere, checkoutBelow, freshBriefOf, sameRepository, runThere, resultText, callTickit } from './tickit'
 import { findCurrent, save, showStatus } from './board'
 import { setSteward } from './reviews'
-import { heardSessionStopped, refreshDiff, take, finishedByClaude, report, noteQuestion, noteFailedQuestion } from './work'
+import { heardSessionStopped, refreshDiff, take, finishedByClaude, report, noteQuestion, noteFailedQuestion, takeSession, noteTakeSession } from './work'
 import { isTickitTool, onAnyServer } from './tickit-tools'
 
 /** Whether ask_question's result says the person filled its form, so the answer came back in the call (`form: 'answered'`). */
@@ -51,6 +51,12 @@ const wrote = atom({ plugin: 'tick-it', key: 'wrote' } as const, false)
 /** What the turn running has done since the last heartbeat (TCK-136): read and sent by work.ts. */
 const askingCalls = atom({ plugin: 'tick-it', key: 'askingCalls' } as const, 0)
 const heartbeat = atom({ plugin: 'tick-it', key: 'heartbeat' } as const, { toolCalls: 0, filesWritten: 0, commands: 0, sentAt: 0, refused: false })
+
+/** Whether Tick-it has the ticket In progress; false when it cannot say. */
+async function inProgress($: EngineInterface, repository: string, key: string) {
+  const got = await callTickit($, 'get_ticket', { repository, key, include: [] }).catch(() => undefined)
+  return got?.ok === true && (got.value.ticket as { status?: unknown } | undefined)?.status === 'In progress'
+}
 
 export const registerTools: Register = on => {
   // Edit tracking: an edit is never refused or delayed for the ticket's size (TCK-133). The size is an estimate.
@@ -144,9 +150,25 @@ export const registerTools: Register = on => {
     if (!(await isTickitTool($, e.tool))) return next(e)
     const input = e as { key?: unknown; repository?: unknown; status?: unknown; assignee?: unknown }
     if (input.status === 'In review') return finishedByClaude($, e, next)
+    // A take (TCK-182): assignee me on a ticket that is or becomes In progress. It goes on naming this session's Tick-it session.
+    const { key, repository } = input
+    const takes =
+      input.assignee === 'me' && typeof key === 'string' && typeof repository === 'string' && (input.status === 'In progress' || (input.status === undefined && (await inProgress($, repository, key))))
+    const send = async () => {
+      if (!takes) return next(e)
+      const ran = await next({ ...e, session: await takeSession($, repository, key) } as typeof e)
+      if (!('result' in ran) || ran.isError === true) return ran
+      try {
+        const { session } = JSON.parse(resultText(ran.result)) as { session?: unknown }
+        if (typeof session === 'string') await noteTakeSession($, repository, key, session)
+      } catch {
+        // An answer that is not JSON names no session.
+      }
+      return ran
+    }
     const resized = (e as { size?: unknown }).size
     if (typeof input.key === 'string' && typeof resized === 'string' && (SIZES as string[]).includes(resized) && sameRepository(input.repository, await repositoryHere($)) && (await read($, current)) === input.key.toUpperCase()) {
-      const ran = await next(e)
+      const ran = await send()
       if (!('result' in ran) || ran.isError === true) return ran
       await save(
         $,
@@ -155,16 +177,16 @@ export const registerTools: Register = on => {
       await showStatus($)
       return ran
     }
-    if (input.status !== 'In progress' || input.assignee !== 'me') return next(e)
+    if (input.status !== 'In progress' || input.assignee !== 'me') return send()
     // With no ticket in hand, the shell's own repository may be taken from too: a stopped stewarding's hold does not stand in the way (as for /tick-it take).
     // So may a repository checked out directly below a shell folder that is in no repository.
     const inHand = await read($, current)
     const ours =
       sameRepository(input.repository, await repositoryHere($)) ||
       (inHand === null && (sameRepository(input.repository, await originHere($)) || (typeof input.repository === 'string' && (await checkoutBelow($, input.repository)) !== undefined)))
-    if (typeof input.key !== 'string' || !ours || inHand === input.key.toUpperCase()) return next(e)
+    if (typeof input.key !== 'string' || !ours || inHand === input.key.toUpperCase()) return send()
     const t = await take($, input.key, String(input.repository))
-    const ran = await next(e)
+    const ran = await send()
     if (typeof t === 'string' || !('result' in ran) || ran.isError === true) return ran
     await showStatus($)
     return { ...ran, context: [...(ran.context ?? []), `tick-it: ${t.id} is yours.`, await freshBriefOf($, t)] }

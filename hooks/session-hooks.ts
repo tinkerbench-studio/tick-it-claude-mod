@@ -5,7 +5,7 @@ import { APPROVAL_MESSAGE, answeredIds, STORE_KEY, STORE_REPOSITORY_KEY, STARTED
 import { callTickit, originHere, checkoutBeside, freshBriefOf, repositoryHere, sameRepository } from './tickit'
 import { isTickitTool } from './tickit-tools'
 import { refreshBoard, showStatus } from './board'
-import { reportsForItself, instructionsOf, take, resume, report, stopWatching, watchApproval, startHeartbeat } from './work'
+import { reportsForItself, instructionsOf, take, resume, noteTakeSession, report, stopWatching, watchApproval, startHeartbeat } from './work'
 import { reportAgents, flush } from './outbox'
 import { failRuns, rerunReviewer } from './reviews'
 import { log, takeTurn } from './log'
@@ -214,6 +214,8 @@ export const registerSession: Register = on => {
       if (held === null || held.id !== id || held.ticket !== ticket.toUpperCase()) await log($, 'debug', 'start-line-ignored', { ticket, why: held !== null ? 'session-started' : 'ticket-taken' })
       return next(e)
     }
+    // Before the take, which names it: a take Tick-it cannot match to its own session is refused as held.
+    await noteTakeSession($, repository, ticket, id)
     const origin = await originHere($)
     if (origin !== null && !sameRepository(origin, repository)) {
       const checkout = await checkoutBeside($, repository)

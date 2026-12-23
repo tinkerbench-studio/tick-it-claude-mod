@@ -317,6 +317,8 @@ declare module 'claude-code' {
       pullRequestError: string | null
       /** The session Tick-it started this one as, if it did. */
       started: StartedSession | null
+      /** The Tick-it session this Claude Code session has per ticket (`owner/name#KEY`, owner/name in lower case): what a take of it names. */
+      takeSessions: Record<string, string>
       /** The commit the current ticket was taken at; null when not known. */
       baseCommit: string | null
       /** Whether the current ticket was taken with the default branch checked out. */
