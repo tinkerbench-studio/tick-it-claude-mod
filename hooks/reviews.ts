@@ -1546,7 +1546,7 @@ async function heldAfterClean($: EngineInterface, id: string, round: number): Pr
   let refused: string | undefined
   const sayDone = async () => {
     const sent = await report($, 'done', `Review round ${round} ended; checking whether Tick-it holds ${id} back.`, true)
-    if (sent !== undefined && !sent.ok && sent.refused === true) refused = sent.why.replace(/[\p{Cc}\s]+/gu, ' ').trim().slice(0, 300)
+    if (sent?.doneRefused !== undefined) refused = sent.doneRefused.replace(/[\p{Cc}\s]+/gu, ' ').trim().slice(0, 300)
     hold = await readHold($, id)
   }
   if (session !== undefined && hold.heldBack?.includes(`(${session})`) === true) await sayDone()

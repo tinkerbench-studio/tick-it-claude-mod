@@ -569,7 +569,7 @@ export async function submitPrompt($: EngineInterface, text: string, opts: { kin
  * cannot be sent is not retried, since the next one says the same and more; a stop is the exception:
  * it carries the need, so one that cannot be sent is kept and sent again with the outbox.
  */
-export async function report($: EngineInterface, status: StartedSession['status'], summary?: string, force = false, stop?: StopReport): Promise<Called | undefined> {
+export async function report($: EngineInterface, status: StartedSession['status'], summary?: string, force = false, stop?: StopReport): Promise<(Called & { doneRefused?: string }) | undefined> {
   const s = await read($, startedSession)
   if (s === null) return undefined
   // Stopped by a backstop (TCK-99): the stop report itself goes, nothing after it until a person types.
@@ -643,7 +643,8 @@ export async function report($: EngineInterface, status: StartedSession['status'
     if (fresh) await update($, pendingInstructions, pending => (pending.includes(text) ? pending : [...pending, text]))
   }
 
-  return sent
+  // With a question open a refused done goes again as waiting, so the answer alone does not show the refusal.
+  return doneRefused === undefined ? sent : { ...sent, doneRefused: doneRefused.why }
 }
 
 /** The timer that asks for the approval answer while the session is idle (TCK-95): one at a time, cancelled when the session stops waiting or ends. */

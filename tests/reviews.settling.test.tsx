@@ -86,6 +86,25 @@ test('a done Tick-it refuses is sent once, and the round stops with the refusal 
   expect(reports(seen).at(-1)?.summary).toBe(`Not clean: Tick-it holds TCK-143 back: it refused the done report: ${refusal}`)
 })
 
+test('with a question open, a refused done that goes as waiting still stops a clean round with the refusal', async ($, on) => {
+  const refusal = 'The pull request is behind its base.'
+  on('clock.every', () => new Promise<{ value: undefined }>(() => undefined) as never)
+  const sent: string[] = []
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL_ONLY, {
+    doneRefusal: refusal,
+    during: (tool, args) => void (tool === 'report_session' && sent.push(String(args.status))),
+  })
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  Object.defineProperty(seen.server.find(t => t.key === 'TCK-143') ?? {}, 'reviewState', { enumerable: true, get: () => ({ heldBack: ownHold('s_taken12345', sent.includes('waiting') ? 'waiting' : 'reviewing') }) })
+  await $.tool.call({ tool: 'mcp__plugin_tick-it_tickit__ask_question', tool_use_id: 'tu-ask', repository: 'acme/web-app', key: 'TCK-143', session: 's_taken12345', text: 'Which one?' } as never)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  expect(sent).toContain('waiting')
+  expect(movedDone(seen)).toBe(false)
+  expect(reports(seen).some(r => String(r.summary) === `Not clean: Tick-it holds TCK-143 back: it refused the done report: ${refusal}`)).toBe(true)
+})
+
 for (const [why, hold] of [
   ['an open blocking finding', 'A reviewer’s latest run did not finish or found something required.'],
   ['an unticked criterion', '1 acceptance criterion is not ticked.'],
