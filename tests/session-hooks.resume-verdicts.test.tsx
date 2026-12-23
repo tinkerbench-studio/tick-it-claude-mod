@@ -142,6 +142,12 @@ test('a refusal from before the resume says nothing once the reviewer starts', a
   expect(status(seen)).toBe('Done')
 })
 
+test('a resumed round 1 that reviews after a stop keeps its number and leaves out the recorded reviewer', async ($, on) => {
+  const { seen } = await resume($, on, { steward: { afterStop: true } })
+  await carryOn($)
+  expect(skills(seen)).toEqual(['tests, round 1'])
+})
+
 test('a resumed round that waited for the checkout still leaves out the recorded reviewer', async ($, on) => {
   const shell: Workspace = { cwd: '/work/web', root: '/work', checkouts: { '/work/web': { origin: 'https://github.com/acme/web-app', head: HEAD, changed: ['app/cards.ts'], skills: BOTH } } }
   const { seen } = await resume($, on, { diff: { workspace: shell } })
@@ -153,7 +159,7 @@ test('a resumed round that waited for the checkout still leaves out the recorded
   expect(skills(seen)).toEqual(['tests, round 1'])
 })
 
-test('a round after the resumed one starts every reviewer with work again: the mark does not outlast it', async ($, on) => {
+test('the resumed mark does not outlast the round it starts', async ($, on) => {
   const { seen, map } = await resume($, on)
   await carryOn($)
   expect((map.get('resume-state') as { steward: { resumed?: boolean } }).steward.resumed).toBeUndefined()

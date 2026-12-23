@@ -1101,7 +1101,10 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     return `Stopped; round ${fromRound} of ${t.id} did not start.`
   }
   // The first round of a session (not the review of a fix) continues from the rounds Tick-it has recorded for the ticket, whichever session ran them. Unreadable, it is round 1 as before.
-  const first = fromRound === 1 && trigger !== 'after-fix'
+  // A round a resume cut short (restoreResume) keeps its number, so its recorded verdicts are found (TCK-180).
+  const cut = await read($, steward)
+  const resumed = cut?.ticket === t.id && cut.resumed === true
+  const first = fromRound === 1 && trigger !== 'after-fix' && !resumed
   // The turn that ticks the acceptance checks of a round settled without reviewers ends in this start too: the head it finds is as reviewed as before.
   const afterTicking = trigger === 'after-fix' && ticking === true
   const recorded = first || afterTicking ? await recordedReviews($, t.id) : undefined
@@ -1219,8 +1222,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   const sinceOwnRun = (folder: string) => changedFrom.get(lastRun(folder)?.headSha ?? '') ?? null
   const mine = await read($, steward)
   const mark = mine?.ticket === t.id ? mine.rerun : undefined
-  // A round a resume cut short (restoreResume): the old process's reviewers are gone, so those still running are given up, and only a reviewer with no verdict on this head starts.
-  const resumed = mine?.ticket === t.id && mine.resumed === true
+  // In a resumed round the old process's reviewers are gone, so those still running are given up, and only a reviewer with no verdict on this head starts.
   if (resumed) await failRuns($, r => r.ticket === t.id && r.round === round)
   const kept = resumed ? await keptVerdicts($, t.id, round, await checkedOut($)) : new Set<string>()
   // Carry forward only from a skill whose newest real run finished (a failed or stopped one reviewed nothing); its open blockers are checked apart, through earlierBlockers.
