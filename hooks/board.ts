@@ -3,8 +3,8 @@ import type { EngineInterface } from 'claude-code'
 import { withUiEvidence } from './ui-evidence'
 import { SECURE_CODING_LINE } from './security-areas'
 import type { Design } from './ui-evidence'
-import type { Approval, AttachmentRef, MemoryRef, MilestoneView, PullRequestView, Ticket, TicketSize, TicketStatus } from '../types'
-import { PANE, STORE_KEY, STORE_REPOSITORY_KEY, MONTHS } from './state'
+import type { AcceptanceItem, Approval, AttachmentRef, MemoryRef, MilestoneView, PullRequestView, Ticket, TicketSize, TicketStatus } from '../types'
+import { PANE, TICKET_PANE, STORE_KEY, STORE_REPOSITORY_KEY, MONTHS } from './state'
 import { callTickit, repositoryHere, runThere } from './tickit'
 import { submitPrompt } from './work'
 
@@ -20,6 +20,8 @@ const pullRequest = atom({ plugin: 'tick-it', key: 'pullRequest' } as const, nul
 const pullRequestError = atom({ plugin: 'tick-it', key: 'pullRequestError' } as const, null)
 /** The pull request whose failing CI the mod has already told about ("TCK-34#12"), so it speaks once per failure. */
 const ciNoticed = atom({ plugin: 'tick-it', key: 'ciNoticed' } as const, null)
+/** The ticket the ticket pane shows, by key; the taken ticket when it is null or no longer on the board. */
+const viewed = atom({ plugin: 'tick-it', key: 'viewed' } as const, null as string | null)
 /** What get_mod_config last served: the size budgets (no longer used to limit anything, TCK-133) and the brief lines for the ticket it was asked about. Until it answers, the mod's own copies below are used. */
 export type BriefLines = { memories: string; memoryTools: string; deferredTools: string; done: string; branch: string; addToTicket: string[]; beforeReview?: string[]; afterFix?: string; wake?: string }
 export type Served = { sizeBudgets: Record<TicketSize, number>; ticket: string; briefLines: BriefLines }
@@ -242,7 +244,17 @@ export async function save($: EngineInterface, list: Ticket[]) {
 }
 
 /** A ticket as Tick-it's tools spell it. */
-export type RemoteTicket = { key: string; title: string; epic: string | null; epicId?: string | null; size: TicketSize; status: TicketStatus; description?: string | null; acceptance?: string[]; blockedBy?: string[]; blocks?: string[]; labels?: string[]; url?: string; notBefore?: string | null; approvals?: Approval[] }
+export type RemoteTicket = { key: string; title: string; epic: string | null; epicId?: string | null; size: TicketSize; status: TicketStatus; description?: string | null; acceptance?: string[]; acceptanceItems?: unknown; blockedBy?: string[]; blocks?: string[]; labels?: string[]; url?: string; notBefore?: string | null; approvals?: Approval[] }
+/** The checks of get_ticket's acceptanceItems; undefined when it sent none, or none of them reads as a check. */
+const itemsOf = (items: unknown): AcceptanceItem[] | undefined => {
+  if (!Array.isArray(items)) return undefined
+  const read = items.flatMap(i => {
+    const { id, text, checked } = (i ?? {}) as { id?: unknown; text?: unknown; checked?: unknown }
+    return typeof id === 'string' && typeof text === 'string' ? [{ id, text, checked: checked === true }] : []
+  })
+  return read.length === 0 ? undefined : read
+}
+
 export const fromRemote = (r: RemoteTicket): Ticket => ({
   id: r.key,
   title: r.title,
@@ -252,6 +264,7 @@ export const fromRemote = (r: RemoteTicket): Ticket => ({
   status: r.status,
   ...(r.description ? { description: r.description } : {}),
   acceptance: r.acceptance ?? [],
+  ...(itemsOf(r.acceptanceItems) === undefined ? {} : { acceptanceItems: itemsOf(r.acceptanceItems) }),
   blockedBy: r.blockedBy ?? [],
   blocks: r.blocks ?? [],
   ...(r.labels === undefined ? {} : { labels: r.labels }),
@@ -265,7 +278,7 @@ export const fromRemote = (r: RemoteTicket): Ticket => ({
 /** A slim board row, keeping what a ticket already read whole holds that the row lacks (description, acceptance, links, url). */
 export const withKnown = (row: Ticket, known: Ticket | undefined): Ticket =>
   known?.whole === true && !row.whole
-    ? { ...row, ...(known.description === undefined ? {} : { description: known.description }), acceptance: known.acceptance, blockedBy: known.blockedBy ?? [], blocks: known.blocks ?? [], ...(known.labels === undefined ? {} : { labels: known.labels }), ...(known.url === undefined ? {} : { url: known.url }), ...(known.approvals === undefined ? {} : { approvals: known.approvals }), whole: true }
+    ? { ...row, ...(known.description === undefined ? {} : { description: known.description }), acceptance: known.acceptance, ...(known.acceptanceItems === undefined ? {} : { acceptanceItems: known.acceptanceItems }), blockedBy: known.blockedBy ?? [], blocks: known.blocks ?? [], ...(known.labels === undefined ? {} : { labels: known.labels }), ...(known.url === undefined ? {} : { url: known.url }), ...(known.approvals === undefined ? {} : { approvals: known.approvals }), whole: true }
     : row
 
 /** Reads the one ticket by its key with get_ticket (the core and the approvals part) and puts it in the cache: its reason when Tick-it cannot say. */
@@ -370,14 +383,29 @@ export async function refreshPullRequest($: EngineInterface, id: string, of?: st
   const readAt = await $.clock.now()
   await update($, pullRequest, () => (view === null ? null : { ...view, ticket: id, readAt }))
   await update($, pullRequestError, () => null)
-  // CI turning failing is said once, with the pane opened; it speaks again only after CI has left failing.
+  // CI turning failing is said once, with the ticket pane opened on its ticket; it speaks again only after CI has left failing.
   if (view === null || view.ci !== 'failure') {
     await update($, ciNoticed, () => null)
   } else if ((await read($, ciNoticed)) !== `${id}#${view.number}`) {
     await update($, ciNoticed, () => `${id}#${view.number}`)
     $.ui.toast(`tick-it: CI is failing on ${pullRequestLine(view).replace(' · CI failing', '')} for ${id}.`)
-    await $.ui.open({ id: PANE, title: 'Tick-it' })
+    await openFailing($, id, repository)
   }
+}
+
+/**
+ * Opens the ticket pane on the ticket whose CI started failing, whatever was last viewed there, its checks read again.
+ * A ticket of another repository than the shell's is not on this board, so the board pane opens for it.
+ */
+async function openFailing($: EngineInterface, id: string, repository: string): Promise<void> {
+  if (repository !== (await repositoryHere($))) {
+    await $.ui.open({ id: PANE, title: 'Tick-it' })
+    return
+  }
+  // A read Tick-it cannot answer leaves the ticket as the board has it.
+  await readTicket($, id).catch(() => undefined)
+  await update($, viewed, () => id)
+  await $.ui.open({ id: TICKET_PANE, title: id })
 }
 
 const MAX_CHECKS = 10
@@ -533,7 +561,7 @@ export async function changeTicket($: EngineInterface, id: string, changes: Reco
   const withdrawn = ticket.status === 'Ready' || ticket.status === 'Backlog' || ticket.status === 'Dropped'
   await save(
     $,
-    (await read($, tickets)).map(t => (t.id === ticket.id ? { ...ticket, ...(t.approvals === undefined ? {} : { approvals: withdrawn ? t.approvals.filter(a => a.state !== 'open') : t.approvals }) } : t)),
+    (await read($, tickets)).map(t => (t.id === ticket.id ? { ...ticket, ...(ticket.acceptanceItems === undefined && t.acceptanceItems !== undefined && ticket.acceptance.join('\n') === t.acceptance.join('\n') ? { acceptanceItems: t.acceptanceItems } : {}), ...(t.approvals === undefined ? {} : { approvals: withdrawn ? t.approvals.filter(a => a.state !== 'open') : t.approvals }) } : t)),
   )
   return undefined
 }
