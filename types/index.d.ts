@@ -226,6 +226,8 @@ export type Steward = {
   /** Shown as round x/y; the stop is the round limit of the change's size plus the round past it. */
   maxRounds: number
   note?: string
+  /** After a stop at the review budget or round ceiling, Tick-it's reviewRecommendation as one line (hooks/notice.ts); the pane shows it. */
+  recommendation?: string
   /** A fix, ticking or commit prompt was sent and its own turn has not started (TCK-152): `behind` is the id of the turn that runs ahead of it, whose end starts no round (null while none has), `line` the prompt's first line, by which its own turn is known. */
   queued?: { behind: string | null; line: string }
   /** A fix, ticking or commit prompt not sent because a question was open (TCK-169): the first turn's end that finds the session no longer waiting on it sends it, and so does `r` with no turn running. */

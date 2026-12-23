@@ -125,6 +125,8 @@ export type Net = {
   modConfig?: Record<string, unknown> | 'unreachable'
   /** The reviewSpend get_ticket answers with (null when costs cannot be seen); absent leaves it out of the ticket. */
   reviewSpend?: Record<string, unknown> | null
+  /** The reviewRecommendation get_ticket answers with once a stop has been reported, as Tick-it recommends only for an ended review; absent leaves it out. 'unreadable' fails the first get_ticket after the stop, the read of it. */
+  reviewRecommendation?: Record<string, unknown> | null | 'unreadable'
   /** What get_ticket_timeline answers (its review entries); 'unreachable' makes the call fail, and absent leaves it unanswered. */
   timeline?: Record<string, unknown>[] | 'unreachable'
   /** What list_sessions answers; absent leaves it unanswered. */
@@ -265,7 +267,13 @@ export const engine = (
         if (seen.failTicketReads === true) return refuse('Tick-it is down')
         if (net.ticketNoResult === true) return { value: { isError: false, content: [{ type: 'text', text: 'Tick-it is busy, try again later. ' + 'x'.repeat(200) }, { type: 'image' }] } }
         const ticket = seen.server.find(t => t.key === a.key)
-        return ticket === undefined ? refuse(`No ticket ${String(a.key)} in acme/web-app.`) : answer({ ticket: { ...ticket, ...(net.acceptanceItems === true ? { acceptanceItems: ticket.acceptance.map((text, i) => ({ id: `c${i}`, text, checked: false, afterDeploy: false })) } : {}), ...(net.reviewSpend === undefined ? {} : { reviewSpend: net.reviewSpend }), ...(net.links === undefined ? {} : { links: net.links }), ...(net.findings === undefined || !Array.isArray(a.include) || !a.include.includes('findings') ? {} : { findings: net.findings }) } })
+        const stopped = seen.ticketCalls.some(c => c.tool === 'set_needs_human' || (c.tool === 'report_session' && c.args.status === 'stopped'))
+        const recommended = stopped ? net.reviewRecommendation : undefined
+        if (recommended === 'unreadable') {
+          net.reviewRecommendation = undefined
+          return refuse('Tick-it is down')
+        }
+        return ticket === undefined ? refuse(`No ticket ${String(a.key)} in acme/web-app.`) : answer({ ticket: { ...ticket, ...(recommended === undefined ? {} : { reviewRecommendation: recommended }), ...(net.acceptanceItems === true ? { acceptanceItems: ticket.acceptance.map((text, i) => ({ id: `c${i}`, text, checked: false, afterDeploy: false })) } : {}), ...(net.reviewSpend === undefined ? {} : { reviewSpend: net.reviewSpend }), ...(net.links === undefined ? {} : { links: net.links }), ...(net.findings === undefined || !Array.isArray(a.include) || !a.include.includes('findings') ? {} : { findings: net.findings }) } })
       }
       if (e.tool === 'get_ticket_timeline') return net.timeline === undefined || net.timeline === 'unreachable' ? refuse('Tick-it is down') : answer({ timeline: net.timeline })
       if (e.tool === 'list_sessions') return net.sessions === undefined ? refuse('Tick-it is down') : answer({ sessions: net.sessions })
