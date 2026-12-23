@@ -14,7 +14,7 @@ import type { Changes, Touched } from './security-areas'
 import { log, quote, redact } from './log'
 import { uploadReports } from './upload-reports'
 import { saveResume } from './resume'
-import { postNotice, stopTodo } from './notice'
+import { postNotice, recommendationLine, stopTodo } from './notice'
 import { preReviewLines } from './pre-checks'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
@@ -852,7 +852,9 @@ export async function setSteward($: EngineInterface, next: Steward | null, stop?
   const carried = next !== null && from?.ticket === next.ticket && from.rerun !== undefined && !('rerun' in next) ? { ...next, rerun: from.rerun } : next
   // A new stop of another kind is not the one a late verdict may settle again (TCK-175).
   const marked = carried !== null && stop !== undefined && stop.code !== STOP_CODES.reviewerNoVerdict ? { ...carried, noVerdict: undefined } : carried
-  await update($, steward, () => marked)
+  // A recommendation belongs to the stop it was read after: a new stop, or any other phase, drops it.
+  const stored = marked !== null && (stop !== undefined || marked.phase !== 'stopped') ? { ...marked, recommendation: undefined } : marked
+  await update($, steward, () => stored)
   // TCK-111: each change of phase, round or status, caused by the round decision logged just before it.
   if (next !== null && (from?.phase !== next.phase || from?.round !== next.round)) {
     // Only a decision made while the steward stood where it stood before this change is a cause: a change a person made, or one that follows no decision, has none.
@@ -872,6 +874,13 @@ export async function setSteward($: EngineInterface, next: Steward | null, stop?
     const repository = await repositoryHere($)
     if (repository !== undefined) await callTickit($, 'set_needs_human', { repository, key: next.ticket, kind: stop.need.kind, note: stop.need.note.slice(0, 200) }).catch(() => undefined)
   }
+  // Tick-it recommends only once it has been told the review ended at its budget or round ceiling, so this is read after the report.
+  const recommendation = next !== null && (stop?.code === STOP_CODES.budget || stop?.code === STOP_CODES.roundsExhausted) ? await readRecommendation($, next.ticket) : undefined
+  if (next !== null && recommendation !== undefined) {
+    // A steward that moved on while Tick-it was read keeps none of it.
+    await update($, steward, v => (v !== null && v.ticket === next.ticket && v.phase === 'stopped' && v.round === next.round && v.note === next.note ? { ...v, recommendation } : v))
+    await saveResume($)
+  }
   // Stewarding ended with no Tick-it session whose report would upload (TCK-167).
   if ((next?.phase === 'done' || next?.phase === 'stopped') && (await read($, startedSession))?.ticket !== next.ticket) await uploadReports($, next.ticket)
   // TCK-164: each stop and each finish adds its notice to the chat, once: the same steward written again adds none.
@@ -879,16 +888,24 @@ export async function setSteward($: EngineInterface, next: Steward | null, stop?
   if (from !== null && from.ticket === next.ticket && from.phase === next.phase && from.round === next.round && from.note === next.note) return
   const outcome = next.phase === 'stopped' ? 'stopped' : next.unticked === true ? 'clean, but not reviewed' : next.unreviewed === true ? 'done without review' : 'clean'
   const todo = said.todo ?? (next.noCheckout === true ? 'check out the ticket’s repository in this session; the review starts when a turn ends with it found' : next.phase === 'stopped' ? stopTodo(next.ticket, stop?.code, stop?.need?.kind) : undefined)
-  await tellRound($, next.ticket, next.round, outcome, { blocking: said.blocking, detail: said.detail ?? next.note, todo })
+  await tellRound($, next.ticket, next.round, outcome, { blocking: said.blocking, detail: said.detail ?? next.note, recommendation, todo })
 }
 
 /** The chat's notice of how a round ended (TCK-164), with the spend Tick-it gives now; without `blocking`, the count of the round's own reviewers. */
-async function tellRound($: EngineInterface, ticket: string, round: number, outcome: string, said: { blocking?: number; detail?: string; todo?: string }): Promise<void> {
+async function tellRound($: EngineInterface, ticket: string, round: number, outcome: string, said: { blocking?: number; detail?: string; recommendation?: string; todo?: string }): Promise<void> {
   const blocking = said.blocking ?? (await hereRuns($)).filter(r => r.ticket === ticket && r.round === round).reduce((n, r) => n + (r.blocking ?? 0), 0)
   const t = (await read($, tickets)).find(one => one.id === ticket)
   const size = t === undefined ? undefined : await actualSizeOf($, t)
   const spend = (await readSpend($, ticket, size, t?.size).catch(() => undefined)) ?? null
-  await postNotice($, { ticket, round, outcome, blocking, spend, ...(said.detail === undefined ? {} : { detail: said.detail }), ...(said.todo === undefined ? {} : { todo: said.todo }) })
+  await postNotice($, { ticket, round, outcome, blocking, spend, ...(said.detail === undefined ? {} : { detail: said.detail }), ...(said.recommendation === undefined ? {} : { recommendation: said.recommendation }), ...(said.todo === undefined ? {} : { todo: said.todo }) })
+}
+
+/** What Tick-it recommends after a stop at the budget or round ceiling (get_ticket's reviewRecommendation), as one line; undefined when it recommends nothing or cannot be read. */
+async function readRecommendation($: EngineInterface, ticket: string): Promise<string | undefined> {
+  const repository = await repositoryHere($)
+  if (repository === undefined) return undefined
+  const got = await callTickit($, 'get_ticket', { repository, key: ticket, include: [] }).catch(() => undefined)
+  return got?.ok === true ? recommendationLine((got.value.ticket as { reviewRecommendation?: unknown } | undefined)?.reviewRecommendation) : undefined
 }
 
 /** The notice of a ticket no review skill applies to, worded from what Tick-it answered the move to Done with (`why`, its refusal). */

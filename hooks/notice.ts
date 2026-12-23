@@ -15,6 +15,8 @@ export type RoundNotice = {
   /** Null when Tick-it cannot say (or the person cannot see costs); `budget` null when the ticket has none. */
   spend: { costUsd: number; budget: number | null } | null
   detail?: string
+  /** After a stop at the review budget or round ceiling, what Tick-it recommends (recommendationLine). */
+  recommendation?: string
   /** What the person needs to do: every stop says. */
   todo?: string
 }
@@ -23,11 +25,20 @@ const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD',
 const oneLine = (text: string, max: number) => text.replace(/[\p{Cc}\s]+/gu, ' ').trim().slice(0, max)
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`)
 
+/** get_ticket's reviewRecommendation as one line, its words kept to one line and length; undefined when there is none. An estimate that is null (Tick-it cannot make it) is left out. */
+export const recommendationLine = (value: unknown): string | undefined => {
+  const r = value as { action?: unknown; reason?: unknown; finishUsd?: unknown; splitUsd?: unknown; raiseToUsd?: unknown } | null | undefined
+  if (typeof r?.action !== 'string' || typeof r.reason !== 'string') return undefined
+  const estimates = ([['finish', r.finishUsd], ['split', r.splitUsd], ['raise to', r.raiseToUsd]] as const).flatMap(([name, amount]) => (typeof amount === 'number' ? [`${name} ${usd.format(amount)}`] : []))
+  return `Tick-it recommends ${oneLine(r.action, 40)}: ${sentence(oneLine(r.reason, 300))}${estimates.length === 0 ? '' : ` Estimates: ${estimates.join(', ')}.`}`
+}
+
 export const noticeText = (n: RoundNotice): string => {
   const spend = n.spend === null ? 'unknown' : n.spend.budget === null ? `${usd.format(n.spend.costUsd)}, no budget set` : `${usd.format(n.spend.costUsd)} of ${usd.format(n.spend.budget)}`
   const detail = n.detail === undefined ? '' : ` ${sentence(oneLine(n.detail, 500))}`
+  const recommendation = n.recommendation === undefined ? '' : ` ${n.recommendation}`
   const todo = n.todo === undefined ? '' : ` What you need to do: ${sentence(oneLine(n.todo, 300))}`
-  return `tick-it: ${n.ticket} ${n.round === 0 ? 'review, before round 1' : `review round ${n.round}`}: ${n.outcome}. Blocking findings: ${n.blocking}. Review spend: ${spend}.${detail}${todo}`
+  return `tick-it: ${n.ticket} ${n.round === 0 ? 'review, before round 1' : `review round ${n.round}`}: ${n.outcome}. Blocking findings: ${n.blocking}. Review spend: ${spend}.${detail}${recommendation}${todo}`
 }
 
 /** What a person does about a stop, by why the mod stopped. */

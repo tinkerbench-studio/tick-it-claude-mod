@@ -121,8 +121,9 @@ export type ReviewRun = {
 }
 
 /**
- * A main-loop turn spent on a ticket: building it (the ticket taken) or fixing
- * a review round's findings. Sent to Tick-it beside the review runs.
+ * A main-loop turn spent on a ticket: building it (the ticket taken), fixing
+ * a review round's findings, or woken by a reviewer's report or a notification
+ * while the ticket is under review. Sent to Tick-it beside the review runs.
  */
 export type WorkRun = {
   /** turn-<the turn's id>. */
@@ -130,7 +131,7 @@ export type WorkRun = {
   /** The repository (owner/name) the run was made in; see ReviewRun. */
   repository?: string
   ticket: string
-  kind: 'build' | 'fix'
+  kind: 'build' | 'fix' | 'wake'
   round?: number
   model: string
   status: 'done' | 'failed'
@@ -225,6 +226,8 @@ export type Steward = {
   /** Shown as round x/y; the stop is the round limit of the change's size plus the round past it. */
   maxRounds: number
   note?: string
+  /** After a stop at the review budget or round ceiling, Tick-it's reviewRecommendation as one line (hooks/notice.ts); the pane shows it. */
+  recommendation?: string
   /** A fix, ticking or commit prompt was sent and its own turn has not started (TCK-152): `behind` is the id of the turn that runs ahead of it, whose end starts no round (null while none has), `line` the prompt's first line, by which its own turn is known. */
   queued?: { behind: string | null; line: string }
   /** A fix, ticking or commit prompt not sent because a question was open (TCK-169): the first turn's end that finds the session no longer waiting on it sends it, and so does `r` with no turn running. */
@@ -327,6 +330,10 @@ declare module 'claude-code' {
       steward: Steward | null
       /** The id of the main loop's turn that is running; null between turns (TCK-152). */
       runningTurn: string | null
+      /** The prompt about to start a turn came from a peer message or a task notification (TCK-168). */
+      wakePrompt: boolean
+      /** The id of the main-loop turn such a prompt started; null for any other turn (TCK-168). */
+      wakeTurn: string | null
       /** A ticket Claude moved to In review itself, whose review agents start when the turn ends. */
       reviewNext: string | null
       /** With steward.quiet, the reviewers that have reported once, so a later report of one is delivered. */

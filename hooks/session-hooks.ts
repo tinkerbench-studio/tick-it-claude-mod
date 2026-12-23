@@ -27,6 +27,8 @@ const dropped = atom({ plugin: 'tick-it', key: 'dropped' } as const, [])
 const unlinked = atom({ plugin: 'tick-it', key: 'unlinked' } as const, [])
 /** Whether a turn is running: set when a prompt is submitted, cleared when the main loop's turn ends. */
 const turnRunning = atom({ plugin: 'tick-it', key: 'turnRunning' } as const, false)
+/** The prompt about to start a turn came from a peer message or a task notification (TCK-168): read at that turn's start. */
+const wakePrompt = atom({ plugin: 'tick-it', key: 'wakePrompt' } as const, false)
 /** The prompt the mod submitted to start the turn now running (with the head and changed lines it began at), so the turn's end can tell a plugin prompt from one a person typed (TCK-98). */
 const pluginPrompt = atom({ plugin: 'tick-it', key: 'pluginPrompt' } as const, null as { text: string; head: string; lines: number } | null)
 /** The head and changed lines when a peer's message or a task notification started a turn: that turn's end leaves the loop count unless it changed them or wrote (TCK-188). */
@@ -162,17 +164,25 @@ export const registerSession: Register = on => {
     if (e.command === undefined) {
       // What a command, the pane or a poll noted since the last turn end belongs to no turn: this turn's end starts from nothing (TCK-112).
       await takeTurn($)
+      const message = e.origin?.kind === 'peer' || e.origin?.kind === 'task-notification'
+      // A message that arrives while a turn runs leaves what that turn wrote; one queued for a turn of its own starts from nothing at turn.start (TCK-188).
+      const midTurn = message && (await read($, turnRunning))
       await update($, turnRunning, () => true)
       await startHeartbeat($).catch(() => undefined)
-      await update($, wrote, () => false)
+      if (!midTurn) await update($, wrote, () => false)
+      // One delivered into a running turn (turnId) starts no turn of its own.
+      if (e.turnId === undefined) await update($, wakePrompt, () => e.origin.kind === 'peer' || e.origin.kind === 'task-notification')
       // A prompt the mod did not submit is a person's: the plugin-prompt loop count starts again, and prompts may follow (TCK-98). A peer's message and a task notification are not a person's (TCK-188).
       // The mod's own prompt matches once: the same text typed again in that turn is a person's.
       const mine = await read($, pluginPrompt)
       if (mine !== null && mine.text === e.text && mine.started !== true) await update($, pluginPrompt, () => ({ ...mine, started: true }))
-      else if (e.origin?.kind === 'peer' || e.origin?.kind === 'task-notification') {
-        const head = (await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
-        const lines = await read($, diffLines)
-        await update($, messageTurn, () => ({ head, lines }))
+      else if (message) {
+        // Delivered into a running turn, it starts none, so it marks none.
+        if (e.turnId === undefined) {
+          const head = (await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
+          const lines = await read($, diffLines)
+          await update($, messageTurn, () => ({ head, lines }))
+        }
         await startClock($)
       } else {
         await update($, pluginPrompt, () => null)

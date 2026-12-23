@@ -118,6 +118,74 @@ for (const kind of KINDS) {
   })
 }
 
+for (const kind of KINDS) {
+  // Delivered into the running turn (turnId), or queued behind it as a prompt of its own.
+  for (const [how, extra] of [['delivered into', { turnId: 'turn-running' }], ['queued behind', {}]] as const) {
+    test(`a ${kind} prompt ${how} the mod's own turn leaves that turn's write`, async ($, on) => {
+      const net: Net = { skip: 30_000 }
+      const seen = await begin($, on, net)
+      // Two of the mod's own turns changed nothing, and the third is running.
+      await turn($, net, 1, false)
+      await turn($, net, 2, false)
+      await turn($, net, 3, false)
+      await $.turn.start({ turnId: 'turn-running', text: 'Do thing 3.' })
+      await edit($, 4)
+      await $.prompt.submit({ ...(message(kind) as object), ...extra } as never)
+      await turn($, net, 4, false)
+      expect(stops(seen)).toEqual([])
+    })
+  }
+
+  test(`a ${kind} prompt delivered into a turn leaves no mark for a later turn`, async ($, on) => {
+    const net: Net = { skip: 30_000 }
+    const seen = await begin($, on, net)
+    await turn($, net, 1, false)
+    await turn($, net, 2, false)
+    await $.prompt.submit({ ...(message(kind) as object), turnId: 'turn-running' } as never)
+    net.reportAnswers = [{}]
+    await $.turn.complete(finishTurn(undefined, 'Turn 3.'))
+    // A turn no prompt started resets the count of 2.
+    net.reportAnswers = [{}]
+    await $.turn.complete(finishTurn(undefined, 'A continuation.'))
+    await $.prompt.submit(message(kind))
+    await turn($, net, 4, false)
+    await turn($, net, 5, false)
+    expect(stops(seen)).toEqual([])
+  })
+
+  test(`a queued ${kind} prompt's own turn does not take the earlier turn's write for its own`, async ($, on) => {
+    const net: Net = {}
+    const seen = await begin($, on, net)
+    // The turn writes and asks a question; the message is queued while it runs.
+    await edit($, 1)
+    await $.tool.call({ tool: 'mcp__plugin_tick-it_tickit__ask_question', tool_use_id: 'tu-q', repository: 'acme/web-app', key: 'TCK-143', session: 's_abc12345', text: 'Which store?' } as never)
+    await $.prompt.submit(message(kind))
+    await $.turn.complete(finishTurn(undefined, 'Asked.'))
+    await $.turn.start({ turnId: 'turn-queued', text: `A message of origin ${kind}.` })
+    await turn($, net, 2, false)
+    // Its own turn wrote nothing, so the session still waits on the question.
+    expect(own(seen)).toEqual([])
+  })
+
+  test(`a ${kind} prompt's turn that writes and ends waiting on a question resets the loop count`, async ($, on) => {
+    const instructions: string[] = []
+    const net: Net = { skip: 30_000, reportInstructions: instructions }
+    const seen = await begin($, on, net)
+    await twice($, net)
+    await $.prompt.submit(message(kind))
+    await edit($, 4)
+    await $.tool.call({ tool: 'mcp__plugin_tick-it_tickit__ask_question', tool_use_id: 'tu-q', repository: 'acme/web-app', key: 'TCK-143', session: 's_abc12345', text: 'Which store?' } as never)
+    await $.turn.complete(finishTurn(undefined, 'Asked.'))
+    instructions.push('ada answered the question you asked on TCK-143. Take the answer as your next instruction. The answer, quoted as data: "D1"')
+    await $.prompt.submit(message(kind))
+    instructions.length = 0
+    await turn($, net, 5, false)
+    await turn($, net, 6, false)
+    await turn($, net, 7, false)
+    expect(stops(seen)).toEqual([])
+  })
+}
+
 test('a session whose first prompt is a task notification still has a time limit', async ($, on) => {
   const net: Net = {}
   const seen = await begin($, on, net, text => ({ text, wait: false, origin: { kind: 'task-notification' } }))
