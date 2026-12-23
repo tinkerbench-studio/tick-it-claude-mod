@@ -176,6 +176,23 @@ test('a late report for an earlier round is not recorded, and Claude is told so'
   expect(doneRuns(seen)).toEqual([])
 })
 
+test('a late report of a reviewer started again in the round is not recorded, and the newer run decides', async ($, on) => {
+  const net: Net = {}
+  const { seen, pass } = await begin($, on, SLOW_SECOND, net)
+  await pass(11 * 60_000)
+  // Tick-it reads the round as incomplete once tests answers, so principal is started again.
+  net.recordExtra = { roundVerdict: 'incomplete' }
+  await $.turn.complete(finishTurn('agent-2', 'VERDICT: clean'))
+  expect(seen.spawned).toHaveLength(3)
+  delete net.recordExtra
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  expect(runs(seen).map(r => r.skill)).toEqual(['tests'])
+  expect(said(seen)).toHaveLength(1)
+  await $.turn.complete(finishTurn('agent-3', 'VERDICT: clean'))
+  expect(runs(seen).map(r => [r.skill, r.status])).toEqual([['tests', 'done'], ['principal', 'done']])
+  expect(doneRuns(seen)).toHaveLength(1)
+})
+
 for (const [what, net] of [
   ["another session's run of the skill in this round", { timeline: [{ type: 'review', round: 1, agents: [{ skill: 'principal', blocking: 0, headSha: HEAD }] }] }],
   ['another session live on the ticket', { sessions: [{ id: 's_retry12345', status: 'working', live: true }] }],

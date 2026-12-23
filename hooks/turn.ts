@@ -58,7 +58,7 @@ async function unrecorded($: EngineInterface, agentId: string, ticket: string | 
 
 /**
  * Whether the VERDICT of a time-boxed run is still recorded (TCK-175): its round is the ticket's current one, Tick-it has no later round and no run of this
- * skill in this round, no other session is live on the ticket, and the checkout is at the run's head. `under-fix`: a fix for the round may have moved the
+ * skill in this round, the skill was not started again after it, no other session is live on the ticket, and the checkout is at the run's head. `under-fix`: a fix for the round may have moved the
  * head since. Undefined for a run that is not recorded.
  */
 async function lateReport($: EngineInterface, run: ReviewRun, answer: string, reason: string): Promise<'record' | 'under-fix' | undefined> {
@@ -67,6 +67,9 @@ async function lateReport($: EngineInterface, run: ReviewRun, answer: string, re
   if (!gaveVerdict(answer, reason, readFindings(answer).blocking.length + open)) return undefined
   const s = await read($, steward)
   if (s === null || s.ticket !== run.ticket || s.round !== run.round) return undefined
+  // A reviewer started again after this run (an `incomplete` round) answers for the skill in its place: two runs of one skill would be sent, and the newer one decides the round.
+  const all = await read($, reviews)
+  if (all.slice(all.findIndex(r => r.agentId === run.agentId) + 1).some(r => r.ticket === run.ticket && r.round === run.round && r.skill === run.skill)) return undefined
   // A time-boxed run is never sent, so a run of this skill in this round on Tick-it is another session's, and Tick-it would refuse this one. Unreadable, Tick-it judges the run itself.
   const recorded = await recordedReviews($, run.ticket)
   if (recorded !== undefined && (lastRecordedRound(recorded) > run.round || recorded.some(r => r.round === run.round && r.agents.some(a => a.skill === run.skill)))) return undefined
