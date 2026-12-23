@@ -259,6 +259,8 @@ export type Steward = {
   tickitStopped?: string
   /** The round holds `held` reviewers back until CI finishes on `head` (TCK-157), since `since`; the round settles only once they have started. */
   ciWait?: { head: string; pullRequest: number; since: number; held: { skill: string; model?: string; prompt: string; description: string; earlier?: ReviewRun['earlier']; limitMs?: number }[] }
+  /** Restored from a round a resume cut short (TCK-180): when that round starts again, a reviewer with a recorded verdict on the head is not started. */
+  resumed?: true
   /** Blocking findings raised in a round the CI wait's limit stopped (TCK-157): `r`, or Tick-it's resume, sends them to be fixed. */
   unfixed?: string[]
   /** For a blocking finding (skill, file and text) a person decided (decide_finding), the round the mod first saw the decision in: appearances up to it no longer count towards the two-fix-round limit (TCK-80). */
