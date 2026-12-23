@@ -63,6 +63,18 @@ test('a take Claude makes itself carries the started session’s id, whatever it
   expect(takes(seen)).toHaveLength(1)
 })
 
+test('once a later take is answered another session, takes name that one, not the started one', async ($, on) => {
+  const calls = claudeCalls(on, 's_newer12345')
+  const seen = engine(on, { lines: 0 })
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+  await claudeTakes($ as never, 'TCK-151')
+  await claudeTakes($ as never, 'TCK-151')
+  expect(calls.map(c => c.session)).toEqual(['s_abc12345', 's_newer12345'])
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-151' })
+  expect(takes(seen).at(-1)).toMatchObject({ session: 's_newer12345' })
+})
+
 test('a take Claude makes with no Tick-it session carries null, and one after the mod’s take carries the id that take was answered', async ($, on) => {
   const calls = claudeCalls(on)
   const seen = engine(on, { lines: 0 })

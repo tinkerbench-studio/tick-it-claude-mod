@@ -903,12 +903,14 @@ export async function noteTakeSession($: EngineInterface, repository: string, ti
 
 /**
  * What a take sends as `session` (TCK-182): this session's Tick-it session for the ticket, or null when it has none. Tick-it
- * refuses a take while a live session other than the one named holds the ticket. The started session covers a resume.
+ * refuses a take while a live session other than the one named holds the ticket. The id noted last wins: a later take may be
+ * answered a new session. The started session is the fallback after a resume, when nothing is noted.
  */
 export async function takeSession($: EngineInterface, repository: string, ticket: string): Promise<string | null> {
+  const noted = (await read($, takeSessions))[takeSlot(repository, ticket)]
+  if (noted !== undefined) return noted
   const s = await read($, startedSession)
-  if (s !== null && s.ticket === ticket.toUpperCase() && sameRepository(s.repository, repository)) return s.id
-  return (await read($, takeSessions))[takeSlot(repository, ticket)] ?? null
+  return s !== null && s.ticket === ticket.toUpperCase() && sameRepository(s.repository, repository) ? s.id : null
 }
 
 /** Takes a ticket whose key is known: it is read with get_ticket, never by reading the whole board (list_tickets is for the board command and pane). */
