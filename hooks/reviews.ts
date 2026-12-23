@@ -1534,7 +1534,7 @@ const ownUnfinished = (hold: string | undefined, session: string) => hold !== un
 /**
  * Tick-it's hold on a ticket whose round is clean, read before the mod calls it clean or done; undefined when there is none (queueHold is only logged: a pull request waits out of the queue for ordinary reasons).
  * While this session has not reported done, the hold names it (`(s_…)`) and hides any other: the session then reports done with no claim of a clean round, and the ticket is read again.
- * A hold still saying only that this session is not done is reported done and read once more, and after that is no hold: the mod does not stop a clean round on its own status (TCK-181).
+ * A hold still saying only that this session is not done is reported done and read once more, and after that is no hold: the mod does not stop a clean round on its own status (TCK-181). A done Tick-it refuses is the hold instead.
  * The round is settling from here until the caller clears `settling`, so no other report says the session is at work.
  */
 async function heldAfterClean($: EngineInterface, id: string, round: number): Promise<string | undefined> {
@@ -1542,15 +1542,20 @@ async function heldAfterClean($: EngineInterface, id: string, round: number): Pr
   let hold = await readHold($, id)
   const started = await read($, startedSession)
   const session = started !== null && started.ticket === id ? started.id : undefined
+  // A done Tick-it refuses is not sent again: a repeat of the refusal stops the session.
+  let refused: string | undefined
   const sayDone = async () => {
-    await report($, 'done', `Review round ${round} ended; checking whether Tick-it holds ${id} back.`, true)
+    const sent = await report($, 'done', `Review round ${round} ended; checking whether Tick-it holds ${id} back.`, true)
+    if (sent !== undefined && !sent.ok && sent.refused === true) refused = sent.why.replace(/[\p{Cc}\s]+/gu, ' ').trim().slice(0, 300)
     hold = await readHold($, id)
   }
   if (session !== undefined && hold.heldBack?.includes(`(${session})`) === true) await sayDone()
-  if (session !== undefined && ownUnfinished(hold.heldBack, session)) await sayDone()
+  if (refused === undefined && session !== undefined && ownUnfinished(hold.heldBack, session)) await sayDone()
   const reason = hold.heldBack ?? hold.queueHold
   if (reason !== undefined) await log($, 'warn', 'held-back-after-clean', { ticket: id, round, reason: reason.replace(/[^A-Za-z0-9_.:#/,-]+/g, '-').slice(0, 100) })
-  return session !== undefined && ownUnfinished(hold.heldBack, session) ? undefined : hold.heldBack
+  if (session === undefined || !ownUnfinished(hold.heldBack, session)) return hold.heldBack
+  // The own status stands because Tick-it would not take the done: that refusal is why the round stops.
+  return refused === undefined ? undefined : `it refused the done report: ${refused}`
 }
 
 /** Runs what settles a round, then lets the session report as usual again, however it ended. */

@@ -20,10 +20,11 @@ const holdFrom = (seen: Seen, key: string, sent: string[], session: string, afte
   })
 
 /** A clean round on the taken TCK-143. `during` sees each call, with the statuses reported so far. */
-const cleanRound = async ($: $, on: On, during?: (tool: string, sent: string[]) => Promise<unknown> | undefined, after?: () => string | undefined) => {
+const cleanRound = async ($: $, on: On, during?: (tool: string, sent: string[]) => Promise<unknown> | undefined, after?: () => string | undefined, extra: Net = {}) => {
   on('clock.every', () => new Promise<{ value: undefined }>(() => undefined) as never)
   const sent: string[] = []
   const net: Net = {
+    ...extra,
     during: (tool, args) => {
       if (tool === 'report_session') sent.push(String(args.status))
       return during?.(tool, sent)
@@ -68,6 +69,22 @@ for (const [when, reads] of [['clears after a second done', 1], ['still names on
     expect(String(reports(seen).at(-1)?.summary)).toContain('Clean after 1 round')
   })
 }
+
+for (const status of ['starting', 'working', 'fixing', 'waiting']) {
+  test(`a hold saying only that this session is ${status} does not stop a clean round`, async ($, on) => {
+    const { seen } = await cleanRound($, on, undefined, () => ownHold('s_taken12345', status))
+    expect(movedDone(seen)).toBe(true)
+  })
+}
+
+test('a done Tick-it refuses is sent once, and the round stops with the refusal as its reason', async ($, on) => {
+  const refusal = 'The pull request is behind its base.'
+  const { seen } = await cleanRound($, on, undefined, () => ownHold('s_taken12345', 'reviewing'), { doneRefusal: refusal })
+  expect(movedDone(seen)).toBe(false)
+  expect(reports(seen).filter(r => r.status === 'done')).toHaveLength(1)
+  expect(reports(seen).at(-1)?.status).toBe('stopped')
+  expect(reports(seen).at(-1)?.summary).toBe(`Not clean: Tick-it holds TCK-143 back: it refused the done report: ${refusal}`)
+})
 
 for (const [why, hold] of [
   ['an open blocking finding', 'A reviewer’s latest run did not finish or found something required.'],
