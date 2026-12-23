@@ -184,6 +184,7 @@ export const registerUi: Register = on => {
               </Text>
             ))}
             {s.note !== undefined && <Text color={COLOR.dim}>{s.note}</Text>}
+            {s.recommendation !== undefined && <Text key="recommendation">{s.recommendation}</Text>}
             {s.tickitStopped !== undefined && <Text color={COLOR.warn}>{s.tickitStopped}</Text>}
             {s.waitingOn !== undefined && <Text color={COLOR.dim}>{`Tick-it: waiting on ${s.waitingOn}.`}</Text>}
             {s.carriedOver !== undefined && <Text color={COLOR.dim}>{s.carriedOver}</Text>}
