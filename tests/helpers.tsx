@@ -307,7 +307,7 @@ export const engine = (
         if (a.status !== undefined) ticket.status = String(a.status)
         if (a.assignee !== undefined) ticket.assignee = a.assignee === 'me' ? 'maddiecs84' : null
         // Taking it, Tick-it answers the session it keeps for it.
-        return answer(a.status === 'In progress' && net.noSession !== true ? { ticket, session: 's_taken12345' } : { ticket })
+        return answer(a.status === 'In progress' && net.noSession !== true ? { ticket, session: typeof a.session === 'string' ? a.session : 's_taken12345' } : { ticket })
       }
       if (e.tool === 'set_criterion_checked') return answer({ ticket: seen.server.find(t => t.key === a.key) })
       return refuse(`no tool ${e.tool}`)

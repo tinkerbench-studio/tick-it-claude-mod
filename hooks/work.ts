@@ -28,6 +28,8 @@ const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
 const diffLines = atom({ plugin: 'tick-it', key: 'diffLines' } as const, null)
 /** The session Tick-it started this one as: set by its first message, reported to as the work goes on. */
 const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null)
+/** The Tick-it session this Claude Code session has per ticket, by takeSlot: from a start or continue line, and from each take Tick-it answered. */
+const takeSessions = atom({ plugin: 'tick-it', key: 'takeSessions' } as const, {} as Record<string, string>)
 const breakdownSession = atom({ plugin: 'tick-it', key: 'breakdown' } as const, null)
 /** The commit the current ticket was taken at; what measureBase makes of it is where the change starts. */
 const baseCommit = atom({ plugin: 'tick-it', key: 'baseCommit' } as const, null)
@@ -893,6 +895,22 @@ export const firstLine = (answer: string) =>
     .find(line => line !== '')
     ?.slice(0, 300)
 
+const takeSlot = (repository: string, ticket: string) => `${repository.toLowerCase()}#${ticket.toUpperCase()}`
+
+export async function noteTakeSession($: EngineInterface, repository: string, ticket: string, session: string) {
+  await update($, takeSessions, held => ({ ...held, [takeSlot(repository, ticket)]: session }))
+}
+
+/**
+ * What a take sends as `session` (TCK-182): this session's Tick-it session for the ticket, or null when it has none. Tick-it
+ * refuses a take while a live session other than the one named holds the ticket. The started session covers a resume.
+ */
+export async function takeSession($: EngineInterface, repository: string, ticket: string): Promise<string | null> {
+  const s = await read($, startedSession)
+  if (s !== null && s.ticket === ticket.toUpperCase() && sameRepository(s.repository, repository)) return s.id
+  return (await read($, takeSessions))[takeSlot(repository, ticket)] ?? null
+}
+
 /** Takes a ticket whose key is known: it is read with get_ticket, never by reading the whole board (list_tickets is for the board command and pane). */
 export async function take($: EngineInterface, id: string, meant?: string): Promise<Ticket | string> {
   // With no ticket taken, the folder the shell is in names the repository of this one, unless the caller named the held one. A take that fails leaves the ticket in hand where it was.
@@ -940,13 +958,16 @@ async function takeHere($: EngineInterface, id: string): Promise<Ticket | string
   const adopt = async (session: string) => {
     const repository = await repositoryHere($)
     const s = await read($, startedSession)
-    if (repository === undefined || (s !== null && s.id === session)) return
+    if (repository === undefined) return
+    await noteTakeSession($, repository, wanted, session)
+    if (s !== null && s.id === session) return
     // Its first latest word goes at once: Tick-it already has it as working.
     const next: StartedSession = { id: session, repository, ticket: wanted, status: 'working', reportedAt: (await $.clock.now()) - REPORT_EVERY_MS, claudeSession: await $.session.id() }
     await update($, startedSession, () => next)
     await $.store.set(STARTED_KEY, next)
   }
-  const why = await changeTicket($, wanted, { status: 'In progress', assignee: 'me' }, adopt)
+  const named = await takeSession($, (await repositoryHere($)) ?? '', wanted)
+  const why = await changeTicket($, wanted, { status: 'In progress', assignee: 'me', session: named }, adopt)
   if (why !== undefined) return `Could not take ${wanted}: ${why}.`
   const was = await read($, current)
   if (was !== null && was !== wanted) await changeTicket($, was, { status: 'Ready', assignee: null })
