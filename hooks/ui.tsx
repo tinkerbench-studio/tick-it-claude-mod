@@ -86,19 +86,31 @@ export const registerUi: Register = on => {
     const p = await progressNow($, e.props.isWorking)
     if (p === undefined) return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
+    // One row however narrow: only the detail gives way, and the button keeps its place on the right.
     return (
       <Box flexDirection="row" gap={1}>
-        <Box flexDirection="row" gap={1} flexWrap="wrap" flexGrow={1} flexShrink={1}>
-          <Text color={COLOR[p.tone]}>{p.mark}</Text>
-          <Button key="ticket" plain onPress={() => void viewTicket($, p.ticket)}>
-            <Text bold>{p.ticket}</Text>
-          </Button>
-          <Text bold color={COLOR[p.tone]}>{p.step}</Text>
-          <Text color={COLOR.dim}>{p.detail}</Text>
+        <Box flexDirection="row" gap={1} flexGrow={1} flexShrink={1} minWidth={0}>
+          <Box flexDirection="row" gap={1} flexShrink={0}>
+            <Text color={COLOR[p.tone]}>{p.mark}</Text>
+            <Button key="ticket" plain onPress={() => void viewTicket($, p.ticket)}>
+              <Text bold>{p.ticket}</Text>
+            </Button>
+            <Text bold color={COLOR[p.tone]}>{p.step}</Text>
+          </Box>
+          <Box flexShrink={1} minWidth={0}>
+            <Text color={COLOR.dim} wrap="truncate-end">{p.detail}</Text>
+          </Box>
+          {p.keep !== undefined && (
+            <Box flexShrink={0}>
+              <Text color={COLOR.dim}>{`· ${p.keep}`}</Text>
+            </Box>
+          )}
         </Box>
-        {p.button === 'board' && <Button key="board" label="Board" onPress={() => void $.ui.open({ id: PANE, title: 'Tick-it' })} />}
-        {p.button === 'ticket' && <Button key="open-ticket" label="Open ticket" onPress={() => void viewTicket($, p.ticket)} />}
-        {p.button === 'review' && <Button key="review-again" label="Review again" onPress={async () => void $.ui.toast(await reviewAgain($))} />}
+        <Box flexShrink={0}>
+          {p.button === 'board' && <Button key="board" label="Board" onPress={() => void $.ui.open({ id: PANE, title: 'Tick-it' })} />}
+          {p.button === 'ticket' && <Button key="open-ticket" label="Open ticket" onPress={() => void viewTicket($, p.ticket)} />}
+          {p.button === 'review' && <Button key="review-again" label="Review again" onPress={async () => void $.ui.toast(await reviewAgain($))} />}
+        </Box>
       </Box>
     )
   })

@@ -38,8 +38,21 @@ test('building: the title and changed lines while a turn runs, and your turn whe
   const seen = engine(on, { lines: 12 })
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
-  await shows($, seen, 'Building', 'Persist checkout step in session · 12 lines · est. XS', 'board', true)
+  await shows($, seen, 'Building', 'Persist checkout step in session', 'board', true)
   await shows($, seen, 'Your turn', 'building is paused until you send a message', 'board')
+})
+
+test('a narrow band cuts the title short and nothing else, with the button still beside it', async ($, on) => {
+  engine(on, { lines: 12 })
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const band = await $.ui.mount({ plugin: 'tick-it', surface, ...BAND, props: { ...BAND.props, isWorking: true } })
+    expect((await band.find({ type: 'Text', text: 'Persist checkout step in session' }))?.props.wrap).toBe('truncate-end')
+    expect((await band.find({ type: 'Text', text: '· 12 lines · est. XS' }))?.props.wrap).toBeUndefined()
+    for (const box of await band.findAll({ type: 'Box' })) expect(box.props.flexWrap).toBeUndefined()
+    await band.unmount()
+  }
 })
 
 test('waiting on you: an approval Claude asked for', async ($, on) => {
@@ -116,7 +129,7 @@ const run = (skill: string, over: Partial<ReviewRun> = {}) => ({ agentId: skill,
 const pr = (over: Partial<PullRequestView> = {}): PullRequestView => ({ number: 7, state: 'open', draft: false, ci: 'success', behind: false, conflicting: false, queued: false, ciInstructed: false, ...over })
 const line = (over: Partial<ProgressFacts>) => {
   const p = progressOf({ steward: null, reviewNext: null, started: null, runs: [], pullRequest: null, lines: null, isWorking: false, ...over })
-  return p === undefined ? undefined : `${p.step} | ${p.detail} | ${p.button}`
+  return p === undefined ? undefined : `${p.step} | ${[p.detail, p.keep].filter(part => part !== undefined).join(' · ')} | ${p.button}`
 }
 const done = (over: Partial<ProgressFacts>, s: Partial<Steward> = {}) => line({ steward: S({ phase: 'done', ...s }), runs: [run('tests')], ...over })
 const ticket = (status: Ticket['status']) => ({ id: 'TCK-9', title: 'A', epic: '', size: 'S', status, acceptance: [] }) as Ticket
