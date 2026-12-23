@@ -29,7 +29,9 @@ test('taking a ticket asks Tick-it for get_mod_config and the brief uses what it
   })
   expect(seen.ticketCalls.some(c => c.tool === 'get_mod_config' && c.args.key === 'TCK-143' && c.args.modVersion === MOD_VERSION)).toBe(true)
   const text = JSON.stringify(took.context)
-  for (const line of ['SERVED memories line.', 'SERVED memory tools line.', 'SERVED done line.', 'SERVED branch line.', 'SERVED add-to-ticket line.']) expect(text).toContain(line)
+  // The memories line is the mod's own (TCM-197): the served one asks for a report_session call the mod refuses.
+  expect(text).not.toContain('SERVED memories line.')
+  for (const line of ['SERVED memory tools line.', 'SERVED done line.', 'SERVED branch line.', 'SERVED add-to-ticket line.']) expect(text).toContain(line)
   expect(text).not.toContain('Finish by moving the ticket to In review')
 })
 

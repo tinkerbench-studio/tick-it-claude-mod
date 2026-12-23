@@ -86,6 +86,8 @@ export const OUTBOX_KEY = 'outbox'
 export const DROPPED_KEY = 'dropped'
 export const UNLINKED_KEY = 'unlinked'
 export const STOPS_KEY = 'unsent-stops'
+/** The store key of the memories a Tick-it session named; one per session, so a parallel session's are left alone. */
+export const memoriesKey = (session: string) => `memories-used:${session}`
 export const KEEP_DROPPED = 100
 /** Runs to a record_runs call: Tick-it takes at most 500, and a call over it is refused whole. */
 export const BATCH_SIZE = 100
@@ -143,6 +145,10 @@ export const RECORD_TOOL = 'record_runs'
 
 /** The mod's own tool that runs one reviewer again (hooks/session-hooks.ts registers and answers it), by the name Claude calls it. */
 export const RERUN_TOOL = 'mcp__tick-it__rerun_reviewer'
+/** How a taken session names the recalled memories it relied on (TCM-197): it may not call report_session, so the mod sends them as memoriesUsed on its own reports. */
+export const NAME_MEMORIES_TOOL = 'mcp__tick-it__name_memories'
+/** The most ids report_session takes as memoriesUsed. */
+export const MAX_MEMORIES_USED = 50
 export const AGENTS_TOOL = 'report_review_agents'
 
 /** API list prices in US dollars per million tokens: input, output, cache read, cache write (5 minutes). */

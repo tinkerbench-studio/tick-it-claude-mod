@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { brief } from '../hooks/register'
-import { PREFLIGHT_LINES } from '../hooks/board'
+import { MEMORIES_LINE, PREFLIGHT_LINES } from '../hooks/board'
 import { RUN, COMPOSE, DESIGN_CHECKLIST, engine, start, reports } from './helpers'
 import type { Net } from './helpers'
 
@@ -67,10 +67,16 @@ test('the brief adds the checklist to a ticket that names one of the UI paths, a
   for (const acceptance of [['The matching page in docs/ is updated', 'get_board returns the milestone'], ['Retry board sync in apps/mcp/src/store.ts']]) expect(brief({ ...t, acceptance }, [], '', [], [], null, design)).not.toContain('UI evidence')
 })
 
-test('the brief asks Claude to name the memories it relied on when it reports, with the same words as the start message', () => {
-  // apps/mcp/test/sessions.test.ts asserts the same words against the start message (MEMORIES_LINE in apps/mcp/src/sessions.ts).
-  const text = brief({ id: 'TCK-2', title: 'Two', epic: 'E', size: 'XS' as const, status: 'Ready' as const, acceptance: ['a'] })
-  for (const word of ['report_session', 'memoriesUsed', 'M-ids', 'relied on']) expect(text.includes(word), `the brief (mod/hooks/board.ts) no longer says "${word}"; MEMORIES_LINE in apps/mcp/src/sessions.ts uses it, so change both together`).toBe(true)
+test('the brief asks a taken session to name the memories it relied on with the mod’s tool, never with report_session, whatever is served (TCM-197)', () => {
+  const t = { id: 'TCK-2', title: 'Two', epic: 'E', size: 'XS' as const, status: 'Ready' as const, acceptance: ['a'] }
+  const served = { sizeBudgets: { XS: 1, S: 1, M: 1, L: 1 }, ticket: t.id, briefLines: { memories: 'When you report with report_session, name in memoriesUsed.', memoryTools: 'M.', deferredTools: 'D.', done: 'Done.', branch: 'Branch.', addToTicket: ['Add.'] } }
+  for (const from of [null, served]) {
+    const text = brief(t, [], '', [], [], from)
+    expect(text).toContain(MEMORIES_LINE)
+    expect(text).not.toContain('When you report with report_session')
+  }
+  for (const word of ['mcp__tick-it__name_memories', 'M-ids', 'relied on', 'memoriesUsed']) expect(MEMORIES_LINE).toContain(word)
+  expect(MEMORIES_LINE).not.toContain('report_session')
 })
 
 test('the brief tells Claude how to add a finding or follow-up to the ticket, signed with its session, with the same words as the start message', () => {

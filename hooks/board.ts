@@ -4,7 +4,7 @@ import { withUiEvidence } from './ui-evidence'
 import { SECURE_CODING_LINE } from './security-areas'
 import type { Design } from './ui-evidence'
 import type { AcceptanceItem, Approval, AttachmentRef, MemoryRef, MilestoneView, PullRequestView, Ticket, TicketSize, TicketStatus } from '../types'
-import { PANE, TICKET_PANE, STORE_KEY, STORE_REPOSITORY_KEY, MONTHS } from './state'
+import { PANE, TICKET_PANE, STORE_KEY, STORE_REPOSITORY_KEY, MONTHS, NAME_MEMORIES_TOOL } from './state'
 import { callTickit, repositoryHere, runThere } from './tickit'
 import { submitPrompt } from './work'
 
@@ -23,7 +23,7 @@ const ciNoticed = atom({ plugin: 'tick-it', key: 'ciNoticed' } as const, null)
 /** The ticket the ticket pane shows, by key; the taken ticket when it is null or no longer on the board. */
 const viewed = atom({ plugin: 'tick-it', key: 'viewed' } as const, null as string | null)
 /** What get_mod_config last served: the size budgets (no longer used to limit anything, TCK-133) and the brief lines for the ticket it was asked about. Until it answers, the mod's own copies below are used. */
-export type BriefLines = { memories: string; memoryTools: string; deferredTools: string; done: string; branch: string; addToTicket: string[]; beforeReview?: string[]; afterFix?: string; wake?: string }
+export type BriefLines = { memoryTools: string; deferredTools: string; done: string; branch: string; addToTicket: string[]; beforeReview?: string[]; afterFix?: string; wake?: string }
 export type Served = { sizeBudgets: Record<TicketSize, number>; ticket: string; briefLines: BriefLines }
 const served = atom({ plugin: 'tick-it', key: 'served' } as const, null as Served | null)
 const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
@@ -194,6 +194,9 @@ export const PREFLIGHT_LINES: readonly string[] = [
 /** How a session asks a person anything: the one route that reaches Tick-it. The cloud start message (tinkerbench-studio/tick-it apps/mcp/src/sessions.ts) words the route the same but still says to report stopped, which withdraws the question there. */
 export const ASK_LINE = 'To ask a person a question (a decision, a missing fact, a choice between options), call ask_question with the repository, the ticket key, your session (s_…), the question as the text and the options as choices. When the call returns an answer (the person filled its form in your session), carry on with it. Otherwise end your turn and do not call report_session (the mod reports the session, and a session reported stopped loses its open question): the question shows on the ticket, Tick-it tells the person and hands the answer back to this session. Never ask only in chat, and never only with set_needs_human: neither creates a question anyone can answer in Tick-it. A chat reply is not an answer.'
 
+/** How a taken ticket's session names the memories it relied on (TCM-197). The mod's own words, not the served briefLines.memories: that line asks for a report_session call, which the mod refuses here. */
+export const MEMORIES_LINE = `When your plan or change relied on recalled memories, name their M-ids with the ${NAME_MEMORIES_TOOL} tool (memories, such as ["M-3"]) before you move the ticket to In review: tick-it sends them to Tick-it as memoriesUsed with its own reports. Leave it uncalled if none did.`
+
 export const brief = (t: Ticket, board: Ticket[] = [], instructions = '', files: AttachmentRef[] = [], memories: MemoryRef[] = [], from: Served | null = null, design: Design | null = null, reviewBudget: number | null = null, reviewRounds = 0, rules: string[] = []): string => {
   const lines = from !== null && from.ticket === t.id ? from.briefLines : null
   return [
@@ -226,8 +229,7 @@ export const brief = (t: Ticket, board: Ticket[] = [], instructions = '', files:
     ...memoryLines(memories),
     lines?.memoryTools ??
       'Call recall before guessing at a convention or decision, and call remember when you learn something a later session would need. To read a recalled memory in full, call get_memory with repository and memory (the M-n id), for example get_memory with repository <owner/name> (the repository you work in) and memory M-3; not id.',
-    lines?.memories ??
-      'When you report with report_session, name in memoriesUsed the M-ids of the recalled memories your plan or change relied on; leave it out if none did.',
+    MEMORIES_LINE,
     ...(instructions.trim() === '' ? [] : ['Instructions for every brief in this repository:', instructions.trim()]),
   ].join('\n')
 }
