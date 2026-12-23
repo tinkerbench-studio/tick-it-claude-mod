@@ -371,7 +371,7 @@ export const registerUi: Register = on => {
         {failing.length > 0 &&
           section(
             'FAILING CHECKS',
-            <Box key="failing-checks" flexDirection="column" gap={1}>
+            <Box key="failing-checks" flexDirection="column" gap={inTerminal ? 0 : 1}>
               {failing.map((check, i) => (
                 <Box key={`check-${i}`} flexDirection="column">
                   <Text bold color={inTerminal ? COLOR.over : FAILING_TEXT} wrap="wrap">
