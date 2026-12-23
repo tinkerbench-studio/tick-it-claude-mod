@@ -50,11 +50,25 @@ test('a stopped turn that something will wake says there is nothing to do, and C
   const stop = (tasks: { id: string; type: string; status: string; description: string }[]) => $.classic.Stop({ stop_hook_active: false, background_tasks: tasks, session_crons: [] })
   await stop([{ id: 'b1', type: 'shell', status: 'running', description: 'Run the full test suite' }])
   await shows($, seen, 'Waiting', 'nothing to do, Claude carries on after: Run the full test suite', 'board')
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [], session_crons: [{ id: 'c1', schedule: '*/5 * * * *', recurring: false, prompt: 'check CI' }] })
+  await shows($, seen, 'Waiting', 'nothing to do, Claude carries on after: a scheduled wake-up', 'board')
   await stop([])
   const band = await $.ui.mount({ plugin: 'tick-it', surface: 'desktop', ...BAND, props: { ...BAND.props, isWorking: false } })
   await band.press({ key: 'continue' })
   expect(seen.submitted).toEqual(['Carry on with TCK-143.'])
   await band.unmount()
+})
+
+test('subscribing to a pull request with CI running is waited for, and unsubscribing hands the turn back', async ($, on) => {
+  const seen = engine(on, { lines: 12 }, true, {}, { pullRequests: [PR12({ ci: 'pending' })] })
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.turn.complete(main('Pushed.'))
+  const activity = (tool: string) => $.tool.call({ tool: `mcp__claude-code-remote__${tool}`, tool_use_id: `tu-${tool}`, owner: 'acme', repo: 'web-app', pullNumber: 12 } as never)
+  await activity('subscribe_pr_activity')
+  await shows($, seen, 'Waiting for CI', 'nothing to do, Claude carries on when PR #12 reports', 'board')
+  await activity('unsubscribe_pr_activity')
+  await shows($, seen, 'Your turn', 'Claude stopped: press Continue, or type what to do next', 'continue')
 })
 
 test('a watched pull request with CI running is waited for, not handed to the person', () => {
@@ -63,6 +77,7 @@ test('a watched pull request with CI running is waited for, not handed to the pe
   expect(progressOf({ ...facts, watched: 12 })?.step).toBe('Waiting for CI')
   expect(progressOf(facts)?.step).toBe('Your turn')
   expect(progressOf({ ...facts, watched: 11 })?.step).toBe('Your turn')
+  for (const ci of ['success', 'failure', null]) expect(progressOf({ ...facts, watched: 12, pullRequest: { number: 12, state: 'open', ci } as PullRequestView })?.step).toBe('Your turn')
 })
 
 test('a narrow band cuts the title short while building, and the words after the step otherwise, with the button still beside it', async ($, on) => {
