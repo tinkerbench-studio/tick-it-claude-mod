@@ -3,7 +3,7 @@ import type { EngineInterface, ToolCallInput, ToolCallResult } from 'claude-code
 import type { PendingLink, PendingStop, StartedSession, Ticket, TicketStatus } from '../types'
 import { patchFiles } from './security-areas'
 import type { ChangedFile } from './security-areas'
-import { STARTED_KEY, REPORT_EVERY_MS, answeredIds, REPORT_TOOL, APPROVAL_MESSAGE, QUESTION_ANSWER, SKILLS_DIR, EMPTY_TREE, UNLINKED_KEY, STOPS_KEY, FILE_TYPES, MAX_FILES, MAX_PATH, MAX_FILE_LINES, STOP_CODES } from './state'
+import { STARTED_KEY, REPORT_EVERY_MS, answeredIds, REPORT_TOOL, APPROVAL_MESSAGE, QUESTION_ANSWER, SKILLS_DIR, EMPTY_TREE, UNLINKED_KEY, STOPS_KEY, FILE_TYPES, MAX_FILES, MAX_PATH, MAX_FILE_LINES, STOP_CODES, MAX_MEMORIES_USED, memoriesKey } from './state'
 import type { StopCode } from './state'
 import { sendTickit, callTickit, repositoryHere, originHere, checkoutBelow, sameRepository, checkoutDir, noCheckoutText, pathThere, runThere } from './tickit'
 import type { Called } from './tickit'
@@ -566,6 +566,34 @@ export async function submitPrompt($: EngineInterface, text: string, opts: { kin
   return 'sent'
 }
 
+/** The memory ids a Tick-it session named with the name_memories tool, kept in the store so a resumed session still sends them. */
+async function memoriesNamed($: EngineInterface, session: string): Promise<string[]> {
+  const kept = await $.store.get(memoriesKey(session))
+  return Array.isArray(kept) ? kept.filter((k): k is string => typeof k === 'string') : []
+}
+
+/**
+ * Keeps the recalled memories a session says it relied on, added to those named before: report() sends them all as memoriesUsed on every
+ * report from then on, so one that does not get through loses none. What Claude is told.
+ */
+export async function nameMemories($: EngineInterface, named: unknown): Promise<string> {
+  const given = Array.isArray(named) ? named.map(k => (typeof k === 'string' ? k.trim().toUpperCase() : String(k))) : []
+  const keys = given.filter(k => /^M-[1-9]\d*$/.test(k))
+  if (keys.length === 0) return 'Nothing kept: give memories as a list of M-ids, such as ["M-3"].'
+  const s = await read($, startedSession)
+  if (s === null) return 'Nothing kept: this Claude session has no Tick-it session, so the mod sends no report to carry them.'
+  const all = [...new Set([...(await memoriesNamed($, s.id)), ...keys])]
+  const kept = all.slice(0, MAX_MEMORIES_USED)
+  await $.store.set(memoriesKey(s.id), kept)
+  const bad = given.filter(k => !keys.includes(k))
+  const over = all.slice(MAX_MEMORIES_USED)
+  return [
+    `Kept: tick-it sends ${kept.join(', ')} as memoriesUsed with its next report of ${s.id}.`,
+    ...(bad.length === 0 ? [] : [`Left out, not an M-id: ${bad.join(', ').slice(0, 200)}.`]),
+    ...(over.length === 0 ? [] : [`Left out, over ${MAX_MEMORIES_USED}: ${over.join(', ').slice(0, 200)}.`]),
+  ].join(' ')
+}
+
 /**
  * Tells Tick-it how the session it started is going. Best effort: a report that
  * cannot be sent is not retried, since the next one says the same and more; a stop is the exception:
@@ -583,10 +611,12 @@ export async function report($: EngineInterface, status: StartedSession['status'
   }
   const now = await $.clock.now()
   if (!force && s.status === status && now - s.reportedAt < REPORT_EVERY_MS) return void (await noteTurn($, { report: 'skipped', reportWhy: 'throttled', status }, true))
+  const memoriesUsed = await memoriesNamed($, s.id)
   let args: Record<string, unknown> = {
     repository: s.repository,
     session: s.id,
     status,
+    ...(memoriesUsed.length === 0 ? {} : { memoriesUsed }),
     ...changedLinesOf(await read($, diffLines)),
     ...(summary === undefined ? {} : { summary: summary.slice(0, 500) }),
     ...(stop === undefined ? {} : { stop: { code: stop.code, ...(stop.skills === undefined ? {} : { skills: stop.skills }), ...(stop.round === undefined ? {} : { round: stop.round }), ...(stop.head === undefined ? {} : { head: stop.head }), ...(stop.failure === undefined ? {} : { failure: stop.failure }) }, ...(stop.need === undefined ? {} : { needsHuman: { kind: stop.need.kind, note: stop.need.note.slice(0, 200) } }) }),
