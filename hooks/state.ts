@@ -104,6 +104,7 @@ export const USAGE = [
   '/tick-it done                       move the current ticket to In review and steward it',
   '/tick-it steward [id]               run the review agents on a ticket again',
   '/tick-it reviews [id]               time, tokens and cost of the review agents',
+  '/tick-it budget [<dollars> <reason>]  show the review spend and suggested budget, or raise it',
   '/tick-it sync                       send waiting review runs to Tick-it (its MCP server)',
   '/tick-it drop                       put the current ticket back in Ready, or let go of a stopped review',
   '/tick-it add <size> <title>         add a ticket (size XS, S, M or L)',
