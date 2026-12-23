@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { SKILLS, engine, finishTurn, start } from './helpers'
+import { RUN, SKILLS, engine, finishTurn, start } from './helpers'
 import type { Net, Workspace } from './helpers'
 
 // A session resumed mid-round starts only the reviewers with no recorded verdict on the head (TCK-180).
@@ -146,6 +146,13 @@ test('a resumed round 1 that reviews after a stop keeps its number and leaves ou
   const { seen } = await resume($, on, { steward: { afterStop: true } })
   await carryOn($)
   expect(skills(seen)).toEqual(['tests, round 1'])
+})
+
+test('a command that starts stewarding over a resumed round 2 takes the next round, not round 1', async ($, on) => {
+  const rounds = [...timeline(listed('principal')), { type: 'review', round: 2, agents: [listed('principal')] }]
+  const { seen } = await resume($, on, { steward: { round: 2 }, runs: [run('principal', { agentId: 'round-2', round: 2 })], net: { timeline: rounds } })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'steward TCK-143' })
+  expect(skills(seen)).toEqual(['principal, round 3', 'tests, round 3'])
 })
 
 test('a resumed round that waited for the checkout still leaves out the recorded reviewer', async ($, on) => {

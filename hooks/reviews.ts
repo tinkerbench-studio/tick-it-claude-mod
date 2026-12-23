@@ -1103,7 +1103,8 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   // The first round of a session (not the review of a fix) continues from the rounds Tick-it has recorded for the ticket, whichever session ran them. Unreadable, it is round 1 as before.
   // A round a resume cut short (restoreResume) keeps its number, so its recorded verdicts are found (TCK-180).
   const cut = await read($, steward)
-  const resumed = cut?.ticket === t.id && cut.resumed === true
+  // Only when that very round is the one asked for: a command's round 1 over a later resumed round is numbered as any other.
+  const resumed = cut?.ticket === t.id && cut.resumed === true && fromRound === cut.round + 1
   const first = fromRound === 1 && trigger !== 'after-fix' && !resumed
   // The turn that ticks the acceptance checks of a round settled without reviewers ends in this start too: the head it finds is as reviewed as before.
   const afterTicking = trigger === 'after-fix' && ticking === true
