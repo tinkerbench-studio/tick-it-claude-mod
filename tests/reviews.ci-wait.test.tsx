@@ -231,6 +231,9 @@ test('a finding raised before the limit is sent to be fixed by r after the ci-pe
   await pass()
   expect(needs(seen)).toHaveLength(1)
   expect(String(needs(seen)[0]?.note)).toContain('1 blocking finding')
+  // The chat's record counts the finding still unfixed (TCK-164).
+  expect(seen.notices).toHaveLength(1)
+  expect(seen.notices[0]?.content[0]?.text).toContain('stopped. Blocking findings: 1.')
   expect(seen.submitted).toEqual([])
   const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
   await ui.press({ key: 'review-again' })

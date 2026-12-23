@@ -152,6 +152,14 @@ test('a stop with the branch not confirmed asks to check it, not to wait', async
   expect(texts(seen)[1]).toContain('What you need to do: check CI on pull request #12 and whether its branch is behind its base, then run /tick-it steward TCK-143.')
 })
 
+test('a stop with CI failing for no confirmed commit asks to check the head, not to wait', async ($, on) => {
+  const { seen, net, pr } = await failingPullRequest($, on)
+  net.pullRequests = pr('failure').map(p => ({ ...p, headSha: '' }))
+  await $.turn.complete(finishTurn(undefined, 'Pushed the fix.'))
+  expect(texts(seen)).toHaveLength(2)
+  expect(texts(seen)[1]).toContain('What you need to do: check that the checked-out commit is the head of pull request #12 and that CI ran on it, then run /tick-it steward TCK-143.')
+})
+
 test('a stop for a pull request still blocking after the fix says to fix the pull request', async ($, on) => {
   const { seen } = await failingPullRequest($, on)
   await $.turn.complete(finishTurn(undefined, 'Tried.'))
@@ -180,6 +188,9 @@ test('a round that cannot start adds a notice saying why', async ($, on) => {
   expect(texts(seen)[0]).toContain('TCK-143 review, before round 1: stopped. Blocking findings: 0.')
   expect(texts(seen)[0]).toContain('uncommitted changes')
   expect(texts(seen)[0]).toContain('What you need to do: put right what is said above, then run /tick-it steward TCK-143.')
+  // Tried again with the tree still dirty, the same stop is written again: it was already told.
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'steward TCK-143' })
+  expect(texts(seen)).toHaveLength(1)
 })
 
 test('a recommendation to accept a finding stops with the decision to make', async ($, on) => {
@@ -204,7 +215,7 @@ test('a stop for a hold Tick-it names says so', async ($, on) => {
   expect(texts(seen)[0]).toContain('What you need to do: put right what is said above, then run /tick-it steward TCK-143.')
 })
 
-test('the stop button adds one notice, and pressed again adds none', async ($, on) => {
+test('the stop button adds one notice', async ($, on) => {
   const seen = await reviewing($, on)
   await $.turn.complete(finishTurn('agent-1', 'BLOCKING: still wrong'))
   const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
