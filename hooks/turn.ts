@@ -34,6 +34,8 @@ const pendingInstructions = atom({ plugin: 'tick-it', key: 'pendingInstructions'
 const pluginPrompt = atom({ plugin: 'tick-it', key: 'pluginPrompt' } as const, null as { text: string; head: string; lines: number; started?: boolean } | null)
 /** Consecutive plugin-prompt turns that changed nothing, and whether the loop breaker has stopped the prompts until a person types or Tick-it asks to resume. */
 const promptLoop = atom({ plugin: 'tick-it', key: 'promptLoop' } as const, { count: 0, stopped: false })
+/** The head and changed lines when a peer's message or a task notification started a turn (hooks/session-hooks.ts, TCK-188). */
+const messageTurn = atom({ plugin: 'tick-it', key: 'messageTurn' } as const, null as { head: string; lines: number } | null)
 /** The head and changed lines at the last turn-end working report: a turn that leaves both as they were, and wrote nothing, sends none (TCK-98). */
 const workingMark = atom({ plugin: 'tick-it', key: 'workingMark' } as const, null as { head: string; lines: number } | null)
 /** A tool that writes ran in the turn now running. */
@@ -169,6 +171,8 @@ export const registerTurn: Register = on => {
   // runs starts the next review round.
   on('turn.complete', async ($, e, next) => {
     let counted = false
+    // Whether a message started this turn, not the mod or a person: it leaves the loop count as it was (TCK-188).
+    let fromMessage = false
     try {
     const done = await next(e)
     const s = await read($, steward)
@@ -177,6 +181,10 @@ export const registerTurn: Register = on => {
       // The prompt that started this turn, if the mod submitted it: read at every main-loop turn end, so an old one is never counted later (TCK-98).
       const began = await read($, pluginPrompt)
       await update($, pluginPrompt, () => null)
+      // A message that arrived during the mod's own turn keeps its mark for the turn of its own.
+      const heard = began === null ? await read($, messageTurn) : null
+      fromMessage = heard !== null
+      if (fromMessage) await update($, messageTurn, () => null)
       // The pane's pull request and CI are read again at the end of each turn.
       const taken = await findCurrent($)
       if (taken !== undefined) {
@@ -385,11 +393,13 @@ export const registerTurn: Register = on => {
         const checked = await checkBeforeIdle($)
         if (checked === undefined) return done
         // The plugin-prompt loop breaker (TCK-98): a plugin prompt's turn that changed nothing counts; three in a row stop the prompts.
-        if (began !== null) await refreshDiff($).catch(() => undefined)
+        const from = began ?? heard
+        if (from !== null) await refreshDiff($).catch(() => undefined)
         const headNow = (await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
-        const unchanged = began !== null && !(await read($, wrote)) && began.head === headNow && began.lines === (await read($, diffLines))
+        const unchanged = from !== null && !(await read($, wrote)) && from.head === headNow && from.lines === (await read($, diffLines))
         counted = true
-        await update($, promptLoop, v => ({ ...v, count: unchanged ? v.count + 1 : 0 }))
+        // A message's turn that changed nothing neither adds to the count nor resets it.
+        await update($, promptLoop, v => ({ ...v, count: !unchanged ? 0 : fromMessage ? v.count : v.count + 1 }))
         const loop = await read($, promptLoop)
         if (loop.count >= LOOP_AT && !loop.stopped) {
           await update($, promptLoop, v => ({ ...v, stopped: true }))
@@ -550,7 +560,7 @@ export const registerTurn: Register = on => {
         await update($, turnRunning, () => false)
         stopHeartbeat()
         // A turn end that ended in another branch (a review round, a fix, a merge-only end) is not a plugin prompt's idle turn: the count starts again.
-        if (!counted) await update($, promptLoop, v => ({ ...v, count: 0 }))
+        if (!counted && !fromMessage) await update($, promptLoop, v => ({ ...v, count: 0 }))
       }
     }
   })
