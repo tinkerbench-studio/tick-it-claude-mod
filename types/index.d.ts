@@ -314,6 +314,8 @@ declare module 'claude-code' {
       sessionLink: { ticket: string; href: string } | null
       /** The ticket's changed lines; null when they have not been, or cannot be, counted. */
       diffLines: number | null
+      wakes: string | null
+      watchedPullRequest: number | null
       /** The current ticket's newest pull request; the last one read stays when a read fails. */
       pullRequest: PullRequestView | null
       /** Why the pull request could not be read from Tick-it; null once it is read. */

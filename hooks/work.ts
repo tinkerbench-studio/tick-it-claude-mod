@@ -513,7 +513,7 @@ export async function heardSessionStopped($: EngineInterface, value: unknown): P
 }
 
 /** What a prompt of the mod's own is for (TCK-112): the audit trail names it, never the text. */
-export type PromptKind = 'turn-end' | 'fix-round' | 'ticking' | 'approval' | 'breakdown' | 'pane-r' | 'pane-f' | 'no-checkout'
+export type PromptKind = 'turn-end' | 'fix-round' | 'ticking' | 'approval' | 'breakdown' | 'pane-r' | 'pane-f' | 'band-continue' | 'no-checkout'
 
 /** A prompt the gate held back: logged with its kind and why, and noted for the turn end's entry. */
 async function holdPrompt($: EngineInterface, kind: PromptKind, why: string): Promise<void> {
@@ -522,7 +522,7 @@ async function holdPrompt($: EngineInterface, kind: PromptKind, why: string): Pr
 }
 
 /**
- * The one way the mod submits a prompt of its own (TCK-98): every other call of `$.prompt.submit` is a test failure (checks/submit-gate.test.mjs). It submits nothing while the session is stopped (the loop breaker, or any stopped report) until a person types or Tick-it asks to resume, and nothing identical to the last prompt while the head and the changed lines are as they were. A prompt for something a person did (`person`, a pane key) is always submitted and ends the stop. Returns whether it was submitted, or why not.
+ * The one way the mod submits a prompt of its own (TCK-98): every other call of `$.prompt.submit` is a test failure (checks/submit-gate.test.mjs). It submits nothing while the session is stopped (the loop breaker, or any stopped report) until a person types or Tick-it asks to resume, and nothing identical to the last prompt while the head and the changed lines are as they were. A prompt for something a person did (`person`: a pane key or the band's Continue button) is always submitted and ends the stop. Returns whether it was submitted, or why not.
  */
 export async function submitPrompt($: EngineInterface, text: string, opts: { kind: PromptKind; person?: boolean; allowStopped?: boolean; bounded?: boolean }): Promise<'sent' | 'held' | 'repeated' | 'waits'> {
   const head = (await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
