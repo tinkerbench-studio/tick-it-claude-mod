@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import type { ReviewRun, ReviewUsage, WorkRun } from '../types'
-import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS, RERUN_TOOL, STOP_CODES } from './state'
+import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS, RERUN_TOOL, STOP_CODES, KEEP_REVIEWS } from './state'
 import { findCurrent, refreshPullRequest, statusOnTickit, showStatus } from './board'
 import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish, stopHeartbeat, parkOnQuestion, handOverQuestionAnswer, releaseHold } from './work'
 import { gaveVerdict, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, checkoutProblem, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere, askForTurn, recordedReviews, lastRecordedRound, otherReviewingSession } from './reviews'
@@ -11,6 +11,7 @@ import { checkoutDir, runThere } from './tickit'
 import { log, noteTurn, saveReport, takeTurn } from './log'
 import { addSpend, stoppedBy } from './backstops'
 import { saveResume } from './resume'
+import { stewardSetting } from './upload-reports'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
@@ -42,6 +43,8 @@ const resumeAsked = atom({ plugin: 'tick-it', key: 'resumeAsked' } as const, fal
 const approvalsTaken = atom({ plugin: 'tick-it', key: 'approvalsTaken' } as const, [] as string[])
 /** A ticket Claude moved to In review itself: its review agents start when the turn ends. */
 const reviewNext = atom({ plugin: 'tick-it', key: 'reviewNext' } as const, null)
+/** The mod's reviewers that have reported once: a later report of one (a person or Claude resumed it) answers whoever asked, so it is delivered. */
+const reportedRuns = atom({ plugin: 'tick-it', key: 'reportedRuns' } as const, [] as string[])
 
 /** Plugin-prompt turns in a row that change nothing before the mod stops submitting (TCK-98). */
 const LOOP_AT = 3
@@ -79,7 +82,76 @@ async function lateReport($: EngineInterface, run: ReviewRun, answer: string, re
   return (await checkoutProblem($, run.headSha)) === undefined ? 'record' : undefined
 }
 
+/**
+ * Before the session goes idle: what the reports brought are handed over last (handOverPending), and first, on a ticket In review, it reports and reads whose
+ * move it is, so Tick-it's next step is submitted, or a resume starts the next round. Undefined when a round was started instead.
+ */
+async function checkBeforeIdle($: EngineInterface): Promise<CheckIn | undefined> {
+  const resumeWas = await read($, resumeAsked)
+  const checked = await checkIn($).catch(() => ({}) as CheckIn)
+  if (resumeWas || checked.resumeAsked === true) await update($, promptLoop, () => ({ count: 0, stopped: false }))
+  if (checked.resumed === true) return undefined
+  // Tick-it says the head is one no review has seen, on a ticket already In review: the mod starts the round itself (the reviews are the mod's to record), instead of handing the session an instruction it cannot meet.
+  if (await takeUnseenHead($)) {
+    const mine = await read($, steward)
+    const t = mine === null ? undefined : (await read($, tickets)).find(one => one.id === mine.ticket)
+    if (t !== undefined && mine?.phase !== 'reviewing') {
+      await startRound($, t, 1, undefined, 'head-unseen').catch(error => report($, 'stopped', `Could not start the review: ${error instanceof Error ? error.message : String(error)}`.slice(0, 450), true))
+      return undefined
+    }
+    await log($, 'debug', 'round-not-started', { ticket: mine?.ticket ?? 'none', round: mine?.round ?? 0, why: mine === null ? 'no-steward' : t === undefined ? 'not-on-board' : 'already-reviewing' })
+  }
+  return checked
+}
+
+/** Submits the instructions held for Claude, with Tick-it's next step; while a review round runs they wait for the next turn's end. */
+async function handOverPending($: EngineInterface, checked: CheckIn): Promise<void> {
+  let pending = (await read($, steward))?.phase === 'reviewing' ? [] : await read($, pendingInstructions)
+  // An answer handed over this way ends the waiting: the session is working on it.
+  if (pending.some(i => APPROVAL_MESSAGE.test(i))) {
+    await update($, approvalsTaken, taken => [...taken, ...answeredIds(pending)])
+    await report($, 'working', 'The approval was answered; continuing.', true)
+    pending = await read($, pendingInstructions)
+  }
+  if ((await read($, promptLoop)).stopped) return
+  if (pending.length > 0 || checked.next !== undefined) {
+    const sent = await submitPrompt($, [...pending, ...(checked.next === undefined ? [] : [checked.next])].join('\n\n'), { kind: 'turn-end' })
+    // Held (stopped): the instructions wait. Repeated: they were handed over for this head already.
+    if ((sent === 'sent' || sent === 'repeated') && pending.length > 0) await update($, pendingInstructions, () => [])
+    // Waiting out the gap: Tick-it's next is kept with the instructions for the next turn end.
+    if (sent === 'waits' && checked.next !== undefined) await update($, pendingInstructions, kept => (kept.includes(checked.next ?? '') ? kept : [...kept, checked.next ?? '']))
+  }
+}
+
+/**
+ * A consumed report (steward.quiet) starts no turn, so once its round is over, what that turn's end would have done is done here.
+ * While a round runs, a fix is asked for or a turn is running, the end of that turn does it.
+ */
+async function idleWithoutTurn($: EngineInterface): Promise<void> {
+  const s = await read($, steward)
+  if ((s?.phase !== 'done' && s?.phase !== 'stopped') || (await read($, turnRunning))) return
+  if (await parkOnQuestion($, false)) return void (await handOverQuestionAnswer($))
+  const checked = await checkBeforeIdle($)
+  if (checked !== undefined) await handOverPending($, checked)
+}
+
 export const registerTurn: Register = on => {
+  // With steward.quiet, a report of one of the mod's own reviewers is taken: the main session gets no notice and starts no turn, as the mod has the review from
+  // the reviewer's turn.complete. One that auto mode did not pass is delivered, so its warning is seen.
+  on('agent.report', async ($, e, next) => {
+    const delivered = await next(e)
+    // Only the main conversation's: one another agent also waits for is left to reach it.
+    if (e.parentAgentId !== undefined || e.copiedTo !== undefined) return delivered
+    const run = (await read($, reviews)).find(r => r.agentId === e.agentId)
+    if (run?.repository === undefined || (await read($, reportedRuns)).includes(e.agentId) || !(await stewardSetting($, run.repository, 'quiet'))) return delivered
+    await update($, reportedRuns, ids => [...ids, e.agentId].slice(-KEEP_REVIEWS))
+    if (delivered.review !== 'cleared' && delivered.review !== 'none' && delivered.review !== 'off') return delivered
+    await log($, 'debug', 'report-consumed', { ticket: run.ticket, round: run.round, skill: run.skill, review: delivered.review })
+    // After the hook has answered: the engine refuses a prompt submitted from inside it.
+    $.clock.after(0, () => idleWithoutTurn($).catch(error => log($, 'warn', 'quiet-hand-over-failed', { ticket: run.ticket }, { quoted: { why: error instanceof Error ? error.message : String(error) } })))
+    return { consumed: 'tick-it has this review from the reviewer itself (steward.quiet)' }
+  })
+
   // The main loop's turns by id (TCK-152): a prompt of the steward's submitted during one is queued behind it, and that turn's end starts no round.
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
@@ -310,22 +382,8 @@ export const registerTurn: Register = on => {
         const t = (await read($, tickets)).find(one => one.id === fixingNow.ticket)
         if (t !== undefined) await startRound($, t, fixingNow.round + 1, fixingNow.ticking, fixingNow.afterStop === true ? 'after-stop' : 'after-fix')
       } else {
-        // What the reports above brought are handed over last, with the session idle; while a review round runs they wait for the next turn's end.
-        // Before the session goes idle on a ticket In review it reports and reads whose move it is: Tick-it's next step is submitted, or a resume starts the next round.
-        const resumeWas = await read($, resumeAsked)
-        const checked = await checkIn($).catch(() => ({}) as CheckIn)
-        if (resumeWas || checked.resumeAsked === true) await update($, promptLoop, () => ({ count: 0, stopped: false }))
-        if (checked.resumed === true) return done
-        // Tick-it says the head is one no review has seen, on a ticket already In review: the mod starts the round itself (the reviews are the mod's to record), instead of handing the session an instruction it cannot meet.
-        if (await takeUnseenHead($)) {
-          const mine = await read($, steward)
-          const t = mine === null ? undefined : (await read($, tickets)).find(one => one.id === mine.ticket)
-          if (t !== undefined && mine?.phase !== 'reviewing') {
-            await startRound($, t, 1, undefined, 'head-unseen').catch(error => report($, 'stopped', `Could not start the review: ${error instanceof Error ? error.message : String(error)}`.slice(0, 450), true))
-            return done
-          }
-          await log($, 'debug', 'round-not-started', { ticket: mine?.ticket ?? 'none', round: mine?.round ?? 0, why: mine === null ? 'no-steward' : t === undefined ? 'not-on-board' : 'already-reviewing' })
-        }
+        const checked = await checkBeforeIdle($)
+        if (checked === undefined) return done
         // The plugin-prompt loop breaker (TCK-98): a plugin prompt's turn that changed nothing counts; three in a row stop the prompts.
         if (began !== null) await refreshDiff($).catch(() => undefined)
         const headNow = (await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
@@ -338,21 +396,7 @@ export const registerTurn: Register = on => {
           const note = `The mod submitted the same kind of prompt ${loop.count} turns in a row and nothing changed (${(began?.text ?? '').split('\n')[0]?.slice(0, 100)}), so it submits no more until a person types a prompt or Tick-it asks to resume.`
           await report($, 'stopped', note, true, { code: STOP_CODES.promptLoop, ...(headNow === '' ? {} : { head: headNow }), need: { kind: 'session-stopped', note } })
         }
-        let pending = (await read($, steward))?.phase === 'reviewing' ? [] : await read($, pendingInstructions)
-        // An answer handed over this way ends the waiting: the session is working on it.
-        if (pending.some(i => APPROVAL_MESSAGE.test(i))) {
-          await update($, approvalsTaken, taken => [...taken, ...answeredIds(pending)])
-          await report($, 'working', 'The approval was answered; continuing.', true)
-          pending = await read($, pendingInstructions)
-        }
-        if ((await read($, promptLoop)).stopped) return done
-        if (pending.length > 0 || checked.next !== undefined) {
-          const sent = await submitPrompt($, [...pending, ...(checked.next === undefined ? [] : [checked.next])].join('\n\n'), { kind: 'turn-end' })
-          // Held (stopped): the instructions wait. Repeated: they were handed over for this head already.
-          if ((sent === 'sent' || sent === 'repeated') && pending.length > 0) await update($, pendingInstructions, () => [])
-          // Waiting out the gap: Tick-it's next is kept with the instructions for the next turn end.
-          if (sent === 'waits' && checked.next !== undefined) await update($, pendingInstructions, kept => (kept.includes(checked.next ?? '') ? kept : [...kept, checked.next ?? '']))
-        }
+        await handOverPending($, checked)
       }
       return done
     }
@@ -492,6 +536,8 @@ export const registerTurn: Register = on => {
       await setSteward($, reopened)
       await settleRound($, reopened)
     }
+    // A report can come before this turn.complete (a hand-back): the round it settles here then has no turn's end to hand things over at.
+    if ((await read($, reportedRuns)).includes(run.agentId)) await idleWithoutTurn($)
 
     return done
     } finally {

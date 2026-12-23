@@ -34,14 +34,14 @@ async function repositoryOfTicket($: EngineInterface, ticket: string): Promise<s
   return started?.ticket === ticket ? started.repository : repositoryHere($)
 }
 
-/** Whether `steward.uploadReports` is true in .tick-it/config.json of the ticket's checkout (not of its base branch). Off when there is no checkout, no file, or it is not JSON. */
-async function uploadsReports($: EngineInterface, repository: string): Promise<boolean> {
+/** Whether `steward.<key>` is true in .tick-it/config.json of the ticket's checkout (not of its base branch). Off when there is no checkout, no file, or it is not JSON. */
+export async function stewardSetting($: EngineInterface, repository: string, key: 'uploadReports' | 'quiet'): Promise<boolean> {
   try {
     const top = (await $.process.run(['git', 'rev-parse', '--show-toplevel'])).stdout.trim()
     const root = sameRepository(await originHere($), repository) ? top : ((await checkoutBeside($, repository)) ?? (await read($, takenIn))?.local)
     if (root === undefined || root === '') return false
-    const config = JSON.parse(await $.fs.read(`${root}/.tick-it/config.json`)) as { steward?: { uploadReports?: unknown } } | null
-    return config?.steward?.uploadReports === true
+    const config = JSON.parse(await $.fs.read(`${root}/.tick-it/config.json`)) as { steward?: Record<string, unknown> } | null
+    return config?.steward?.[key] === true
   } catch {
     return false
   }
@@ -86,7 +86,7 @@ function named(name: string, content: string): { name: string; replaces: (other:
  */
 async function upload($: EngineInterface, ticket: string): Promise<void> {
   const repository = await repositoryOfTicket($, ticket)
-  if (repository === undefined || !(await uploadsReports($, repository))) return
+  if (repository === undefined || !(await stewardSetting($, repository, 'uploadReports'))) return
   const session = await $.session.id()
   const files = await sessionFiles($, repository, ticket)
   if (files.length === 0) return
