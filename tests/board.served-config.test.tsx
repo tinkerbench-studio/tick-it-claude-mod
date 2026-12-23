@@ -33,6 +33,19 @@ test('taking a ticket asks Tick-it for get_mod_config and the brief uses what it
   expect(text).not.toContain('Finish by moving the ticket to In review')
 })
 
+test("the mod's own tool-loading line stands in for the one Tick-it serves", async ($, on) => {
+  const addToTicket = ['SERVED add-to-ticket line.', 'Load with ToolSearch (select:mcp__Tick-It__report_session,mcp__Tick-It__record_runs), then call them.']
+  engine(on, { lines: 10 }, true, {}, { modConfig: { ...served, briefLines: { ...served.briefLines, addToTicket } } })
+  await start($)
+  const took = await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  const loading = (took.context?.[0] ?? '').split('\n').filter(l => l.includes('ToolSearch'))
+  expect(loading).toHaveLength(1)
+  expect(loading[0]).toContain('select:mcp__Tick-It__get_ticket,mcp__Tick-It__recall')
+  expect(loading[0]).not.toContain('report_session')
+  expect(loading[0]).not.toContain('record_runs')
+  expect(took.context?.[0]).toContain('SERVED add-to-ticket line.')
+})
+
 test('taking a ticket shows its size as an estimate, whatever budget Tick-it still serves', async ($, on) => {
   const net: Net = {
     modConfig: { ...served, sizeBudgets: { XS: 5, S: 5, M: 5, L: 5 } },
