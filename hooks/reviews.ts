@@ -656,13 +656,16 @@ export async function failRuns($: EngineInterface, pick: (r: ReviewRun) => boole
   return n
 }
 
+/** Whether an agent listed with this status has more to do: a loop between turns, as one waiting for its own background command, is `waiting`, not ended. */
+export const stillWorking = (status: string): boolean => status !== 'completed' && status !== 'failed' && status !== 'killed'
+
 /** A run is running only while its agent can still answer: a ticket's running run whose agent is not listed, or is listed finished, is failed. Unreadable list: nothing changes. */
 export async function failLostRuns($: EngineInterface, ticket: string): Promise<number> {
   if (!(await hereRuns($)).some(r => r.ticket === ticket && r.status === 'running')) return 0
   const boxed = await failTimeBoxed($, ticket)
   const listed = await $.agent.list().catch(() => undefined)
   if (listed === undefined) return 0
-  const live = new Set(listed.filter(a => a.status === 'running').map(a => a.id))
+  const live = new Set(listed.filter(a => stillWorking(a.status)).map(a => a.id))
   return boxed + (await failRuns($, r => r.ticket === ticket && !live.has(r.agentId), { failure: 'run-failed' }))
 }
 
