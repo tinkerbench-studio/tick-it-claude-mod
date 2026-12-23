@@ -14,7 +14,7 @@
             "kind": "ticket",
             "repository": "tinkerbench-studio/marketplace",
             "title": "Pin tick-it to {tag}",
-            "description": "The tick-it mod released {tag} ({url}). Move the `tick-it` entry of `.claude-plugin/marketplace.json` to this tag, as the marketplace README's \"How a pin lands\" says: run `pin.yml` with `plugin` `tick-it` and `ref` `{tag}`.",
+            "description": "The tick-it mod released {tag} ({url}). Move the `tick-it` entry of `.claude-plugin/marketplace.json` to this tag, as the marketplace README's \"How a pin lands\" says: in the marketplace checkout, run `node scripts/pin.mjs tick-it {tag}`.",
             "size": "XS",
             "status": "Ready",
             "acceptance": [

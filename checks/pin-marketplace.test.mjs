@@ -19,7 +19,7 @@ test('a published release asks for its pin: one rule on release.published with o
   assert.equal(step.status, 'Ready')
   assert.equal(step.title, 'Pin tick-it to {tag}')
   assert.ok(step.acceptance.some(line => line.includes('{tag}')), 'an acceptance line names the tag')
-  assert.ok(step.description.includes('`ref` `{tag}`'), 'the description gives pin.yml its ref')
+  assert.ok(step.description.includes('`node scripts/pin.mjs tick-it {tag}`'), 'the description gives the pin command')
 })
 
 test('the README says a release asks for its pin and where a failed ticket step shows and is retried', () => {

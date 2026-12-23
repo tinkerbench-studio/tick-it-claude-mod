@@ -4,7 +4,7 @@ import type { ReviewRun, ReviewUsage, WorkRun } from '../types'
 import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS, RERUN_TOOL, STOP_CODES, KEEP_REVIEWS } from './state'
 import { findCurrent, refreshPullRequest, statusOnTickit, showStatus } from './board'
 import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish, stopHeartbeat, parkOnQuestion, handOverQuestionAnswer, releaseHold } from './work'
-import { gaveVerdict, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, checkoutProblem, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere, askForTurn, recordedReviews, lastRecordedRound, otherReviewingSession } from './reviews'
+import { gaveVerdict, stillWorking, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, checkoutProblem, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere, askForTurn, recordedReviews, lastRecordedRound, otherReviewingSession } from './reviews'
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
 import { checkoutDir, runThere } from './tickit'
@@ -47,6 +47,16 @@ const approvalsTaken = atom({ plugin: 'tick-it', key: 'approvalsTaken' } as cons
 const reviewNext = atom({ plugin: 'tick-it', key: 'reviewNext' } as const, null)
 /** The mod's reviewers that have reported once: a later report of one (a person or Claude resumed it) answers whoever asked, so it is delivered. */
 const reportedRuns = atom({ plugin: 'tick-it', key: 'reportedRuns' } as const, [] as string[])
+/** What each subagent sent with SubagentHandback, by agent id, until its turn ends: read there when the turn's own answer is empty. */
+const handedBack = atom({ plugin: 'tick-it', key: 'handedBack' } as const, {} as Record<string, string>)
+
+/** A turn's tokens as a run holds them. */
+const usageOf = (u: { input_tokens: number; output_tokens: number; cache_read_input_tokens: number; cache_creation_input_tokens: number } | undefined): ReviewUsage | undefined =>
+  u === undefined ? undefined : { input: u.input_tokens, output: u.output_tokens, cacheRead: u.cache_read_input_tokens, cacheWrite: u.cache_creation_input_tokens }
+
+/** Two turns' tokens together; either may be unknown. */
+const addUsage = (a: ReviewUsage | undefined, b: ReviewUsage | undefined): ReviewUsage | undefined =>
+  a === undefined ? b : b === undefined ? a : { input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite }
 
 /** Plugin-prompt turns in a row that change nothing before the mod stops submitting (TCK-98). */
 const LOOP_AT = 3
@@ -59,6 +69,19 @@ async function unrecorded($: EngineInterface, agentId: string, ticket: string | 
   await update($, pendingInstructions, pending => (pending.includes(text) ? pending : [...pending, text]))
   $.ui.toast(`tick-it: a review${ticket === undefined ? '' : ` of ${ticket}`} ${whose} was not recorded.`)
   await log($, 'warn', 'review-not-recorded', { ticket: ticket ?? 'none', agentId })
+}
+
+/**
+ * The end of a turn that is not a reviewer's report yet: it ran a command in the background and waits to be woken, so its turn holds no verdict and no
+ * finding, nothing was handed back and its agent is still working. Read after next(e): only then does the agent list say a finished agent completed.
+ * A list that cannot be read, or does not name the agent, leaves the turn's answer as the report.
+ */
+async function interimTurn($: EngineInterface, agentId: string, answer: string, reason: string): Promise<boolean> {
+  if (reason !== 'answer' || readVerdict(answer) !== undefined) return false
+  const found = readFindings(answer)
+  if (found.blocking.length + found.optional.length > 0) return false
+  const listed = await $.agent.list().catch(() => undefined)
+  return listed?.some(a => a.id === agentId && stillWorking(a.status)) === true
 }
 
 /**
@@ -165,6 +188,14 @@ export const registerTurn: Register = on => {
     }
     return next(e)
   })
+
+  // A subagent on a Claude Code that offers it sends its report as this call's message and ends: the message is kept for its turn's end, once the call went through.
+  on('tool.call', { tool: 'SubagentHandback' }, async ($, e, next) => {
+    const ran = await next(e)
+    const { agentId, message } = e as { agentId?: unknown; message?: unknown }
+    if (typeof agentId === 'string' && typeof message === 'string' && 'result' in ran && ran.isError !== true) await update($, handedBack, held => ({ ...held, [agentId]: message }))
+    return ran
+  }).catch(($, e, next) => next(e))
 
   // A review agent's run ends here: its time and tokens, its findings, and
   // whether the round is over. The main loop's turn ending while a fix round
@@ -410,10 +441,17 @@ export const registerTurn: Register = on => {
       }
       return done
     }
+    const handed = (await read($, handedBack))[e.agentId]
+    if (handed !== undefined) {
+      const id = e.agentId
+      await update($, handedBack, ({ [id]: _read, ...rest }) => rest)
+    }
+    // The report: the turn's answer, and what was handed back when that is empty.
+    const answer = e.answer.trim() === '' ? (handed ?? '') : e.answer
     const run = (await read($, reviews)).find(r => r.agentId === e.agentId)
     if (run === undefined) {
       // A review report from an agent the mod did not start (Claude's own Agent call) is not recorded: Claude is told so, with what to do.
-      if (e.reason !== 'answer' || readVerdict(e.answer) === undefined) return done
+      if (e.reason !== 'answer' || readVerdict(answer) === undefined) return done
       const ticket = await ticketHere($)
       // One of the mod's own reviewers that ended before it was saved is not Claude's.
       if ((await $.agent.list()).find(a => a.id === e.agentId)?.description?.startsWith('tick-it review:') === true) return done
@@ -423,37 +461,39 @@ export const registerTurn: Register = on => {
       await unrecorded($, e.agentId, ticket, 'by an agent tick-it did not start', found)
       return done
     }
+    // A turn that only waits (on a background command, say) is not the run's end: the report comes in a later turn. Its time and tokens are kept for that one.
+    if (run.status === 'running' && handed === undefined && (await interimTurn($, e.agentId, answer, e.reason))) {
+      const spent = usageOf(e.usage)
+      if (spent !== undefined) await addSpend($, costOf(e.usage?.model ?? run.model, spent))
+      await saveReviews($, list => list.map(r => (r.agentId === e.agentId ? { ...r, durationMs: (r.durationMs ?? 0) + e.durationMs, usage: addUsage(r.usage, spent) } : r)))
+      await log($, 'debug', 'run-waiting', { ticket: run.ticket, round: run.round, skill: run.skill })
+      return done
+    }
     // A run already ended (a lost agent, or an answer taken before) takes no other answer; a time-boxed one's verdict is taken while its round and head still stand (TCK-175).
-    const late = run.status === 'running' ? undefined : await lateReport($, run, e.answer, e.reason)
+    const late = run.status === 'running' ? undefined : await lateReport($, run, answer, e.reason)
     if (run.status !== 'running' && late === undefined) {
-      if (e.answer.trim() !== '') await saveReport($, run, e.answer)
-      if (e.reason === 'answer' && readVerdict(e.answer) !== undefined) await unrecorded($, e.agentId, run.ticket, `by a ${run.skill} run that had already ended`, [run.skill])
+      if (answer.trim() !== '') await saveReport($, run, answer)
+      if (e.reason === 'answer' && readVerdict(answer) !== undefined) await unrecorded($, e.agentId, run.ticket, `by a ${run.skill} run that had already ended`, [run.skill])
       return done
     }
     // The whole answer is kept in a file, whatever it says (TCK-163): the findings below are only part of it.
-    const reportFile = e.answer.trim() === '' ? undefined : await saveReport($, run, e.answer)
-    const usage: ReviewUsage | undefined =
-      e.usage === undefined
-        ? undefined
-        : {
-            input: e.usage.input_tokens,
-            output: e.usage.output_tokens,
-            cacheRead: e.usage.cache_read_input_tokens,
-            cacheWrite: e.usage.cache_creation_input_tokens,
-          }
+    const reportFile = answer.trim() === '' ? undefined : await saveReport($, run, answer)
+    const usage = usageOf(e.usage)
     const model = e.usage?.model ?? run.model
-    // A review run counts toward the unattended spend (TCK-99).
+    // A review run counts toward the unattended spend (TCK-99). The turns it waited in were counted as they ended.
     if (usage !== undefined) await addSpend($, costOf(model, usage))
-    const reported = readFindings(e.answer)
+    const total = addUsage(run.usage, usage)
+    const durationMs = (run.durationMs ?? 0) + e.durationMs
+    const reported = readFindings(answer)
     // From round 2 the prompt asks for BLOCKING lines only: an OPTIONAL line written anyway is neither stored nor shown (optionalOnly still reads the whole answer).
     const found = { blocking: reported.blocking, optional: run.round >= 2 ? [] : reported.optional }
-    let verdicts = run.earlier === undefined ? [] : readVerdicts(e.answer, run.earlier)
+    let verdicts = run.earlier === undefined ? [] : readVerdicts(answer, run.earlier)
     // A run that would record a clean, fixed or gone verdict over uncommitted changes or off the pull request's head records none (TCK-152), whether or not its answer counts as a review.
     // With nothing else blocking it is failed and records no verdict, so the round waits for the commit; with blocking findings of its own, a closed finding stays open.
     let voided: string | undefined
     const closes = verdicts.some(v => v.verdict !== 'open')
     // A late answer during a fix is judged on the round's head, which the fix may have moved the checkout from: it is never failed for that, but closes no earlier blocker from a changed checkout.
-    if (closes || (found.blocking.length === 0 && verdicts.length === 0 && gaveVerdict(e.answer, e.reason, 0))) {
+    if (closes || (found.blocking.length === 0 && verdicts.length === 0 && gaveVerdict(answer, e.reason, 0))) {
       await refreshPullRequest($, run.ticket).catch(() => update($, pullRequestError, () => 'could not read the pull request'))
       const problem = await checkoutProblem($, run.headSha)
       if (problem !== undefined) {
@@ -466,13 +506,13 @@ export const registerTurn: Register = on => {
     const held = verdicts.filter(v => v.verdict === 'open')
     // A run is a review only when its turn ended with an answer that gave a verdict; otherwise it reviewed nothing and is failed (it is run again once, see below).
     const blockingCount = found.blocking.length + held.length
-    const status = voided === undefined && gaveVerdict(e.answer, e.reason, blockingCount) ? 'done' : 'failed'
+    const status = voided === undefined && gaveVerdict(answer, e.reason, blockingCount) ? 'done' : 'failed'
     // A failed run is started again once in the same round. The retry is started before the failed run is saved, and both are saved together, so no moment shows the round without a running reviewer for another reviewer's end to settle on.
     let retry: ReviewRun | undefined
     // Why a run with no verdict was not run again: the log names it, as the run's end otherwise leaves no trace of the skipped retry.
     let notRetried: Record<string, unknown> | undefined
     if (status === 'failed') {
-      const why = failure(e.answer, e.reason)
+      const why = failure(answer, e.reason)
       await log($, 'info', 'run-failed', { ticket: run.ticket, round: run.round, skill: run.skill, ...why.fields, retry: run.retry === true }, { quoted: { answerEnd: why.tail } })
       const before = await read($, steward)
       // Another reviewer would read the same checkout.
@@ -486,9 +526,9 @@ export const registerTurn: Register = on => {
         const started = await $.clock.now()
         const description = run.description ?? `tick-it review: ${run.skill} on ${run.ticket}, round ${run.round}`
         // An answer with no VERDICT line is first asked once for that line alone; a run that was itself that ask, or gives none after it, is run again in full.
-        const ask = run.asked !== true && missingVerdict(e.answer, e.reason)
+        const ask = run.asked !== true && missingVerdict(answer, e.reason)
         const checkout = await checkoutDir($)
-        const spawned = await $.agent.spawn({ ...(typeof checkout === 'string' ? { cwd: checkout } : {}), prompt: ask ? askVerdict(e.answer) : optionalOnly(e.answer, e.reason, blockingCount) ? correction(run.prompt) : run.prompt, description, subagentType: 'general-purpose', model: run.model }).catch(error => ({ deny: error instanceof Error ? error.message : String(error) }) as { deny?: string; agentId?: string; model?: string })
+        const spawned = await $.agent.spawn({ ...(typeof checkout === 'string' ? { cwd: checkout } : {}), prompt: ask ? askVerdict(answer) : optionalOnly(answer, e.reason, blockingCount) ? correction(run.prompt) : run.prompt, description, subagentType: 'general-purpose', model: run.model }).catch(error => ({ deny: error instanceof Error ? error.message : String(error) }) as { deny?: string; agentId?: string; model?: string })
         // Every run of this ticket has the same description, so the agent found by it is one no saved run has.
         const known = new Set((await read($, reviews)).map(r => r.agentId))
         const agentId = spawned.deny === undefined ? (spawned.agentId ?? (await $.agent.list()).find(a => a.description === description && !known.has(a.id))?.id) : undefined
@@ -509,10 +549,10 @@ export const registerTurn: Register = on => {
               ...(voided === undefined ? {} : { voided }),
               // A run asked only for its verdict line keeps the first answer's file, the full report; its own answer is saved beside it.
               ...(reportFile === undefined || r.report !== undefined ? {} : { report: reportFile }),
-              ...(status === 'failed' ? { failure: failureOf(e.answer, e.reason), tail: tailOf(e.answer) } : {}),
-              durationMs: e.durationMs,
-              usage,
-              costUsd: usage === undefined ? undefined : costOf(model, usage),
+              ...(status === 'failed' ? { failure: failureOf(answer, e.reason), tail: tailOf(answer) } : {}),
+              durationMs,
+              usage: total,
+              costUsd: total === undefined ? undefined : costOf(model, total),
               // An earlier blocker the reviewer verified still open is blocking in this round too: the pane counts and lists it, it goes to the fix, and it keeps the round from reading clean. Tick-it adds it to the count itself, so the outbox leaves it out of what it sends.
               blocking: found.blocking.length + held.length,
               optional: found.optional.length,
