@@ -104,6 +104,7 @@ export const USAGE = [
   '/tick-it done                       move the current ticket to In review and steward it',
   '/tick-it steward [id]               run the review agents on a ticket again',
   '/tick-it reviews [id]               time, tokens and cost of the review agents',
+  '/tick-it budget [<dollars> <reason>]  show the review spend and suggested budget, or raise it',
   '/tick-it sync                       send waiting review runs to Tick-it (its MCP server)',
   '/tick-it drop                       put the current ticket back in Ready, or let go of a stopped review',
   '/tick-it add <size> <title>         add a ticket (size XS, S, M or L)',
@@ -160,7 +161,7 @@ export const MAX_FINDINGS = 200
 // ---- Tick-it, the server -----------------------------------------------------
 
 /** This mod's version, sent with get_mod_config (the server requires it). Kept equal to `version` in .claude-plugin/plugin.json: checks/contract-fixtures.test.mjs fails when they differ. */
-export const MOD_VERSION = '0.50.63'
+export const MOD_VERSION = '0.50.66'
 
 /** Store key a test sets to run the hook as another release (tests/prerelease-version.test.tsx); nothing in the mod writes it, so a real session sends MOD_VERSION. */
 export const MOD_VERSION_TEST_KEY = 'mod-version-for-test'

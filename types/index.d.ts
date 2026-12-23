@@ -99,7 +99,7 @@ export type ReviewRun = {
   /** The BLOCKING lines, handed to the fix round. */
   findings?: string[]
   /** Every BLOCKING and OPTIONAL line as a finding, sent to Tick-it as the run's findings. */
-  items?: { severity: 'blocking' | 'optional'; file?: string; line?: number; text: string; /** An earlier blocker the reviewer verified still open: counted and listed in the pane, not sent as a finding. */ open?: true }[]
+  items?: { severity: 'blocking' | 'optional'; file?: string; line?: number; text: string; /** From the reviewer's `[low impact]` or `[impacting]` marker on a BLOCKING line, which is left out of `text`. */ impact?: 'low' | 'impacting'; /** An earlier blocker the reviewer verified still open: counted and listed in the pane, not sent as a finding. */ open?: true }[]
   /** The open blocking findings of earlier rounds this reviewer was given, numbered from 1 in this order. */
   earlier?: { id?: string; file?: string; line?: number; text: string }[]
   /** The prompt and description the reviewer was spawned with: a run that failed or gave no verdict is started again with them. Kept locally, never sent to Tick-it. */
@@ -117,7 +117,7 @@ export type ReviewRun = {
   /** The last 3 lines of a failed run's answer, clipped and with credential-shaped words left out: the stop's note says them. */
   tail?: string
   /** The reviewer's verdict on each of those, sent to Tick-it as the run's verdicts. */
-  verdicts?: { /** The Tick-it id of the finding, when it came from Tick-it: Tick-it closes that finding on a fixed or gone verdict. */ finding?: string; file?: string; text: string; verdict: 'fixed' | 'open' | 'gone'; reason: string }[]
+  verdicts?: { /** The Tick-it id of the finding, when it came from Tick-it: Tick-it closes that finding on a fixed or gone verdict. */ finding?: string; file?: string; text: string; verdict: 'fixed' | 'open' | 'gone'; reason: string; /** From the marker on the FINDING line, which is left out of `reason`. */ impact?: 'low' | 'impacting' }[]
 }
 
 /**
@@ -338,8 +338,10 @@ declare module 'claude-code' {
       wakeTurn: string | null
       /** A ticket Claude moved to In review itself, whose review agents start when the turn ends. */
       reviewNext: string | null
-      /** With steward.quiet, the reviewers that have reported once, so a later report of one is delivered. */
+      /** With steward.quiet, the reviewers whose report was taken (a waiting note aside), so a later report of one is delivered. */
       reportedRuns: string[]
+      /** The reviewers whose last turn ended with the agent still working: the report that follows is a waiting note, consumed without counting as their one report. */
+      noteDue: string[]
       /** What each subagent sent with SubagentHandback, by agent id, until its turn ends. */
       handedBack: Record<string, string>
       /** What Tick-it asked of the session (resolving a merge conflict), handed to Claude when the turn ends. */

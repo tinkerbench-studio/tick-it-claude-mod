@@ -40,6 +40,12 @@ export async function typedPrompt($: EngineInterface): Promise<void> {
   await update($, state, () => ({ ...FRESH, since: now }))
 }
 
+/** A peer's message or a task notification restarts nothing (TCK-188); it only starts the clock of a session where none runs yet, so the time limit still applies to one that no person typed into. */
+export async function startClock($: EngineInterface): Promise<void> {
+  const now = await $.clock.now()
+  await update($, state, v => (v.since === null ? { ...v, since: now } : v))
+}
+
 /** The code a backstop stopped the session with; null while none has. */
 export async function stoppedBy($: EngineInterface): Promise<string | null> {
   return (await read($, state)).stop

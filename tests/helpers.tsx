@@ -127,6 +127,10 @@ export type Net = {
   reviewSpend?: Record<string, unknown> | null
   /** The reviewRecommendation get_ticket answers with once a stop has been reported, as Tick-it recommends only for an ended review; absent leaves it out. 'unreadable' fails the first get_ticket after the stop, the read of it. */
   reviewRecommendation?: Record<string, unknown> | null | 'unreadable'
+  /** get_ticket answers reviewRecommendation without a stop first: the review had already ended. */
+  reviewEnded?: boolean
+  /** raise_review_budget is refused with this text; 'unreachable' makes the call fail. */
+  raiseRefusal?: string
   /** What get_ticket_timeline answers (its review entries); 'unreachable' makes the call fail, and absent leaves it unanswered. */
   timeline?: Record<string, unknown>[] | 'unreachable'
   /** What list_sessions answers; absent leaves it unanswered. */
@@ -267,13 +271,17 @@ export const engine = (
         if (seen.failTicketReads === true) return refuse('Tick-it is down')
         if (net.ticketNoResult === true) return { value: { isError: false, content: [{ type: 'text', text: 'Tick-it is busy, try again later. ' + 'x'.repeat(200) }, { type: 'image' }] } }
         const ticket = seen.server.find(t => t.key === a.key)
-        const stopped = seen.ticketCalls.some(c => c.tool === 'set_needs_human' || (c.tool === 'report_session' && c.args.status === 'stopped'))
+        const stopped = net.reviewEnded === true || seen.ticketCalls.some(c => c.tool === 'set_needs_human' || (c.tool === 'report_session' && c.args.status === 'stopped'))
         const recommended = stopped ? net.reviewRecommendation : undefined
         if (recommended === 'unreadable') {
           net.reviewRecommendation = undefined
           return refuse('Tick-it is down')
         }
         return ticket === undefined ? refuse(`No ticket ${String(a.key)} in acme/web-app.`) : answer({ ticket: { ...ticket, ...(recommended === undefined ? {} : { reviewRecommendation: recommended }), ...(net.acceptanceItems === true ? { acceptanceItems: ticket.acceptance.map((text, i) => ({ id: `c${i}`, text, checked: false, afterDeploy: false })) } : {}), ...(net.reviewSpend === undefined ? {} : { reviewSpend: net.reviewSpend }), ...(net.links === undefined ? {} : { links: net.links }), ...(net.findings === undefined || !Array.isArray(a.include) || !a.include.includes('findings') ? {} : { findings: net.findings }) } })
+      }
+      if (e.tool === 'raise_review_budget') {
+        if (net.raiseRefusal === 'unreachable') throw new Error('connection refused')
+        return net.raiseRefusal === undefined ? answer({ ticket: seen.server.find(t => t.key === a.key) }) : refuse(net.raiseRefusal)
       }
       if (e.tool === 'get_ticket_timeline') return net.timeline === undefined || net.timeline === 'unreachable' ? refuse('Tick-it is down') : answer({ timeline: net.timeline })
       if (e.tool === 'list_sessions') return net.sessions === undefined ? refuse('Tick-it is down') : answer({ sessions: net.sessions })

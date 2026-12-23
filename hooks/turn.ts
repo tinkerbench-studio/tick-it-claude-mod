@@ -4,7 +4,7 @@ import type { ReviewRun, ReviewUsage, Steward, WorkRun } from '../types'
 import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS, RERUN_TOOL, STOP_CODES, KEEP_REVIEWS } from './state'
 import { findCurrent, refreshPullRequest, statusOnTickit, showStatus } from './board'
 import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish, stopHeartbeat, parkOnQuestion, handOverQuestionAnswer, releaseHold } from './work'
-import { gaveVerdict, stillWorking, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, checkoutProblem, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere, askForTurn, recordedReviews, lastRecordedRound, otherReviewingSession } from './reviews'
+import { gaveVerdict, stillWorking, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, checkoutProblem, readFindings, readVerdicts, parseFinding, readImpact, saveReviews, setSteward, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere, askForTurn, recordedReviews, lastRecordedRound, otherReviewingSession } from './reviews'
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
 import { checkoutDir, runThere } from './tickit'
@@ -34,6 +34,8 @@ const pendingInstructions = atom({ plugin: 'tick-it', key: 'pendingInstructions'
 const pluginPrompt = atom({ plugin: 'tick-it', key: 'pluginPrompt' } as const, null as { text: string; head: string; lines: number; started?: boolean } | null)
 /** Consecutive plugin-prompt turns that changed nothing, and whether the loop breaker has stopped the prompts until a person types or Tick-it asks to resume. */
 const promptLoop = atom({ plugin: 'tick-it', key: 'promptLoop' } as const, { count: 0, stopped: false })
+/** The head and changed lines when a peer's message or a task notification started a turn (hooks/session-hooks.ts, TCK-188). */
+const messageTurn = atom({ plugin: 'tick-it', key: 'messageTurn' } as const, null as { head: string; lines: number } | null)
 /** The head and changed lines at the last turn-end working report: a turn that leaves both as they were, and wrote nothing, sends none (TCK-98). */
 const workingMark = atom({ plugin: 'tick-it', key: 'workingMark' } as const, null as { head: string; lines: number } | null)
 /** A tool that writes ran in the turn now running. */
@@ -43,8 +45,10 @@ const resumeAsked = atom({ plugin: 'tick-it', key: 'resumeAsked' } as const, fal
 const approvalsTaken = atom({ plugin: 'tick-it', key: 'approvalsTaken' } as const, [] as string[])
 /** A ticket Claude moved to In review itself: its review agents start when the turn ends. */
 const reviewNext = atom({ plugin: 'tick-it', key: 'reviewNext' } as const, null)
-/** The mod's reviewers that have reported once: a later report of one (a person or Claude resumed it) answers whoever asked, so it is delivered. */
+/** The mod's reviewers whose report was taken (a waiting note aside): a later report of one (a person or Claude resumed it) answers whoever asked, so it is delivered. */
 const reportedRuns = atom({ plugin: 'tick-it', key: 'reportedRuns' } as const, [] as string[])
+/** The mod's reviewers whose last turn ended with the agent still working (it waits on a command): the report that follows is a note, not the run's one report (TCK-193). */
+const noteDue = atom({ plugin: 'tick-it', key: 'noteDue' } as const, [] as string[])
 /** What each subagent sent with SubagentHandback, by agent id, until its turn ends: read there when the turn's own answer is empty. */
 const handedBack = atom({ plugin: 'tick-it', key: 'handedBack' } as const, {} as Record<string, string>)
 
@@ -179,8 +183,11 @@ export const registerTurn: Register = on => {
     // Only the main conversation's: one another agent also waits for is left to reach it.
     if (e.parentAgentId !== undefined || e.copiedTo !== undefined) return delivered
     const run = (await read($, reviews)).find(r => r.agentId === e.agentId)
-    if (run?.repository === undefined || (await read($, reportedRuns)).includes(e.agentId) || !(await stewardSetting($, run.repository, 'quiet'))) return delivered
-    await update($, reportedRuns, ids => [...ids, e.agentId].slice(-KEEP_REVIEWS))
+    const note = (await read($, noteDue)).includes(e.agentId)
+    if (run?.repository === undefined || (!note && (await read($, reportedRuns)).includes(e.agentId)) || !(await stewardSetting($, run.repository, 'quiet'))) return delivered
+    // A waiting note leaves the reviewer's one report still to come.
+    if (note) await update($, noteDue, ids => ids.filter(id => id !== e.agentId))
+    else await update($, reportedRuns, ids => [...ids, e.agentId].slice(-KEEP_REVIEWS))
     if (delivered.review !== 'cleared' && delivered.review !== 'none' && delivered.review !== 'off') return delivered
     await log($, 'debug', 'report-consumed', { ticket: run.ticket, round: run.round, skill: run.skill, review: delivered.review })
     // After the hook has answered: the engine refuses a prompt submitted from inside it.
@@ -196,6 +203,8 @@ export const registerTurn: Register = on => {
       const woken = await read($, wakePrompt)
       await update($, wakePrompt, () => false)
       await update($, wakeTurn, () => (woken ? e.turnId : null))
+      // A message queued behind another turn: what that turn wrote is not its own (TCK-188).
+      if (woken) await update($, wrote, () => false)
       // The queued prompt's own turn is now running; another one that runs first is queued past in its turn.
       if ((await read($, steward))?.queued !== undefined)
         await update($, steward, v => (v?.queued === undefined ? v : { ...v, queued: e.text.includes(v.queued.line) ? undefined : { ...v.queued, behind: e.turnId } }))
@@ -216,6 +225,10 @@ export const registerTurn: Register = on => {
   // runs starts the next review round.
   on('turn.complete', async ($, e, next) => {
     let counted = false
+    // Set when a message started this turn, not the mod or a person: it leaves the loop count, unless it changed something (TCK-188).
+    let heard: { head: string; lines: number } | null = null
+    // Read before the turn end submits a prompt of its own, which clears it.
+    let turnWrote = false
     try {
     const done = await next(e)
     const s = await read($, steward)
@@ -224,6 +237,10 @@ export const registerTurn: Register = on => {
       // The prompt that started this turn, if the mod submitted it: read at every main-loop turn end, so an old one is never counted later (TCK-98).
       const began = await read($, pluginPrompt)
       await update($, pluginPrompt, () => null)
+      // A message that arrived during the mod's own turn keeps its mark for the turn of its own.
+      heard = began === null ? await read($, messageTurn) : null
+      if (heard !== null) await update($, messageTurn, () => null)
+      turnWrote = await read($, wrote)
       // The pane's pull request and CI are read again at the end of each turn.
       const taken = await findCurrent($)
       if (taken !== undefined) {
@@ -435,11 +452,13 @@ export const registerTurn: Register = on => {
         const checked = await checkBeforeIdle($)
         if (checked === undefined) return done
         // The plugin-prompt loop breaker (TCK-98): a plugin prompt's turn that changed nothing counts; three in a row stop the prompts.
-        if (began !== null) await refreshDiff($).catch(() => undefined)
+        const from = began ?? heard
+        if (from !== null) await refreshDiff($).catch(() => undefined)
         const headNow = (await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
-        const unchanged = began !== null && !(await read($, wrote)) && began.head === headNow && began.lines === (await read($, diffLines))
+        const unchanged = from !== null && !(await read($, wrote)) && from.head === headNow && from.lines === (await read($, diffLines))
         counted = true
-        await update($, promptLoop, v => ({ ...v, count: unchanged ? v.count + 1 : 0 }))
+        // A message's turn that changed nothing neither adds to the count nor resets it.
+        await update($, promptLoop, v => ({ ...v, count: !unchanged ? 0 : heard !== null ? v.count : v.count + 1 }))
         const loop = await read($, promptLoop)
         if (loop.count >= LOOP_AT && !loop.stopped) {
           await update($, promptLoop, v => ({ ...v, stopped: true }))
@@ -469,6 +488,12 @@ export const registerTurn: Register = on => {
       if (ticket === undefined && found.length === 0) return done
       await unrecorded($, e.agentId, ticket, 'by an agent tick-it did not start', found)
       return done
+    }
+    // Read after next(e), as interimTurn does. A reviewer resumed after its run ended and its report was taken is not tracked: whatever it sends is delivered.
+    if (run.status === 'running' || !(await read($, reportedRuns)).includes(e.agentId)) {
+      const listed = await $.agent.list().catch(() => undefined)
+      const working = listed?.some(a => a.id === e.agentId && stillWorking(a.status)) === true
+      await update($, noteDue, ids => [...ids.filter(id => id !== e.agentId), ...(working ? [e.agentId] : [])].slice(-KEEP_REVIEWS))
     }
     // A turn that only waits (on a background command, say) is not the run's end: the report comes in a later turn. Its time and tokens are kept for that one.
     if (run.status === 'running' && handed === undefined && (await interimTurn($, e.agentId, answer, e.reason))) {
@@ -565,7 +590,7 @@ export const registerTurn: Register = on => {
               // An earlier blocker the reviewer verified still open is blocking in this round too: the pane counts and lists it, it goes to the fix, and it keeps the round from reading clean. Tick-it adds it to the count itself, so the outbox leaves it out of what it sends.
               blocking: found.blocking.length + held.length,
               optional: found.optional.length,
-              findings: [...found.blocking, ...openVerdictLines(held)],
+              findings: [...found.blocking.map(l => readImpact(l).text), ...openVerdictLines(held)],
               items: [
                 ...[...found.blocking, ...found.optional]
                   .map(parseFinding)
@@ -609,7 +634,14 @@ export const registerTurn: Register = on => {
         await update($, turnRunning, () => false)
         stopHeartbeat()
         // A turn end that ended in another branch (a review round, a fix, a merge-only end) is not a plugin prompt's idle turn: the count starts again.
-        if (!counted) await update($, promptLoop, v => ({ ...v, count: 0 }))
+        // A message's turn that ended there resets it only when it wrote, changed the changed lines or moved HEAD (TCK-188).
+        let reset = !counted && heard === null
+        if (!counted && heard !== null) {
+          await refreshDiff($).catch(() => undefined)
+          const head = (await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
+          reset = turnWrote || heard.head !== head || heard.lines !== (await read($, diffLines))
+        }
+        if (reset) await update($, promptLoop, v => ({ ...v, count: 0 }))
       }
     }
   })

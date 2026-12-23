@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 import type { DroppedRun, OutboxRun, PendingLink, PendingStop, ReviewRun, StartedSession, Ticket } from '../types'
 import { APPROVAL_MESSAGE, answeredIds, STORE_KEY, STORE_REPOSITORY_KEY, STARTED_KEY, START_LINE, CONTINUE_LINE, MERGE_ONLY_MARKER, BREAKDOWN_LINE, BREAKDOWN_KEY, PANE, REPORT_TOOL, REVIEWS_KEY, OUTBOX_KEY, DROPPED_KEY, UNLINKED_KEY, STOPS_KEY, RECORD_TOOL, AGENTS_TOOL, RERUN_TOOL, QUESTION_ANSWER, UNRECORDED_REPORT } from './state'
-import { callTickit, originHere, checkoutBeside, freshBriefOf, repositoryHere, sameRepository } from './tickit'
+import { callTickit, originHere, checkoutBeside, freshBriefOf, repositoryHere, sameRepository, runThere } from './tickit'
 import { isTickitTool } from './tickit-tools'
 import { refreshBoard, showStatus } from './board'
 import { reportsForItself, instructionsOf, take, resume, noteTakeSession, report, stopWatching, watchApproval, startHeartbeat } from './work'
@@ -10,7 +10,7 @@ import { reportAgents, flush } from './outbox'
 import { failRuns, rerunReviewer } from './reviews'
 import { log, takeTurn } from './log'
 import { uploadAtEnd } from './upload-reports'
-import { typedPrompt } from './backstops'
+import { startClock, typedPrompt } from './backstops'
 import { restoreResume, resumedUntaken } from './resume'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
@@ -32,6 +32,9 @@ const turnRunning = atom({ plugin: 'tick-it', key: 'turnRunning' } as const, fal
 const wakePrompt = atom({ plugin: 'tick-it', key: 'wakePrompt' } as const, false)
 /** The prompt the mod submitted to start the turn now running (with the head and changed lines it began at), so the turn's end can tell a plugin prompt from one a person typed (TCK-98). */
 const pluginPrompt = atom({ plugin: 'tick-it', key: 'pluginPrompt' } as const, null as { text: string; head: string; lines: number } | null)
+/** The head and changed lines when a peer's message or a task notification started a turn: that turn's end leaves the loop count unless it changed them or wrote (TCK-188). */
+const messageTurn = atom({ plugin: 'tick-it', key: 'messageTurn' } as const, null as { head: string; lines: number } | null)
+const diffLines = atom({ plugin: 'tick-it', key: 'diffLines' } as const, null)
 /** Consecutive plugin-prompt turns that changed nothing, and whether the loop breaker has stopped the prompts until a person types or Tick-it asks to resume. */
 const promptLoop = atom({ plugin: 'tick-it', key: 'promptLoop' } as const, { count: 0, stopped: false })
 /** The last prompt the mod submitted (hooks/work.ts): a person's prompt clears it. */
@@ -96,7 +99,7 @@ export const registerSession: Register = on => {
     await $.command.register({
       name: 'tick-it',
       description: 'Tick-it: board, take a ticket, finish it',
-      argumentHint: 'board | take <id> | done | drop | add <size> <title> | attach <id> <note> <file> | log [n] | log why | log sessions | log attach <id> <note> | upload <id> <folder>',
+      argumentHint: 'board | take <id> | done | drop | budget [<dollars> <reason>] | add <size> <title> | attach <id> <note> <file> | log [n] | log why | log sessions | log attach <id> <note> | upload <id> <folder>',
     })
     // How Claude runs one reviewer again and has it recorded: a reviewer it starts itself is not. A session that cannot register it still starts.
     await $.tool
@@ -165,20 +168,33 @@ export const registerSession: Register = on => {
     if (e.command === undefined) {
       // What a command, the pane or a poll noted since the last turn end belongs to no turn: this turn's end starts from nothing (TCK-112).
       await takeTurn($)
+      const message = e.origin?.kind === 'peer' || e.origin?.kind === 'task-notification'
+      // A message that arrives while a turn runs leaves what that turn wrote; one queued for a turn of its own starts from nothing at turn.start (TCK-188).
+      const midTurn = message && (await read($, turnRunning))
       await update($, turnRunning, () => true)
       await startHeartbeat($).catch(() => undefined)
-      await update($, wrote, () => false)
+      if (!midTurn) await update($, wrote, () => false)
       // One delivered into a running turn (turnId) starts no turn of its own.
       if (e.turnId === undefined) await update($, wakePrompt, () => e.origin.kind === 'peer' || e.origin.kind === 'task-notification')
-      // A prompt the mod did not submit is a person's: the plugin-prompt loop count starts again, and prompts may follow (TCK-98).
+      // A prompt the mod did not submit is a person's: the plugin-prompt loop count starts again, and prompts may follow (TCK-98). A peer's message and a task notification are not a person's (TCK-188).
       // The mod's own prompt matches once: the same text typed again in that turn is a person's.
       const mine = await read($, pluginPrompt)
-      if (mine === null || mine.text !== e.text || mine.started === true) {
+      if (mine !== null && mine.text === e.text && mine.started !== true) await update($, pluginPrompt, () => ({ ...mine, started: true }))
+      else if (message) {
+        // Delivered into a running turn, it starts none, so it marks none.
+        if (e.turnId === undefined) {
+          const head = (await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim() ?? ''
+          const lines = await read($, diffLines)
+          await update($, messageTurn, () => ({ head, lines }))
+        }
+        await startClock($)
+      } else {
         await update($, pluginPrompt, () => null)
+        await update($, messageTurn, () => null)
         await update($, lastPrompt, () => null)
         await update($, promptLoop, () => ({ count: 0, stopped: false }))
         await typedPrompt($)
-      } else await update($, pluginPrompt, () => ({ ...mine, started: true }))
+      }
       const answers = await read($, approvalAnswers)
       if (answers.length > 0) {
         await update($, approvalAnswers, () => [])

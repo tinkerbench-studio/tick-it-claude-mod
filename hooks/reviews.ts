@@ -259,15 +259,36 @@ export const failure = (answer: string, reason: string): { fields: Record<string
 /** The last 3 lines of an answer as the stop's note carries them: control characters flattened, a credential-shaped word left out. */
 export const tailOf = (answer: string): string => quote(failure(answer, 'answer').tail).slice(-120)
 
-/** A BLOCKING or OPTIONAL line as a finding: "BLOCKING: path/file.ts:12 what is wrong" gives its file and line; otherwise it is all text. */
-export const parseFinding = (line: string): { severity: 'blocking' | 'optional'; file?: string; line?: number; text: string } => {
+export type Impact = 'low' | 'impacting'
+
+/** The impact marker a reviewer ends a line with, "[low impact]" or "[impacting]" (the bases in skills/review-agents/bases), and the line without it. Marks round it and full stops after it go with it. Read from the end by hand: a line is not clipped yet, and one pattern for all of it backtracks on a long run of spaces. */
+export const readImpact = (line: string): { text: string; impact?: Impact } => {
+  const back = (from: number, over: RegExp) => {
+    let i = from
+    while (i > 0 && over.test(line[i - 1]!)) i--
+    return i
+  }
+  const end = back(line.length, /[\s*_`.]/)
+  const m = /\[(low impact|impacting)\]$/i.exec(line.slice(Math.max(0, end - '[low impact]'.length), end))
+  if (m === null) return { text: line }
+  let start = end - m[0].length
+  // Marks just before it are its own when a space sets them off; otherwise they close something in the text.
+  const marks = back(start, /[*_`]/)
+  if (/\s/.test(line[marks - 1] ?? '')) start = marks
+  return { text: line.slice(0, start).trimEnd(), impact: m[1]!.toLowerCase() === 'impacting' ? 'impacting' : 'low' }
+}
+
+/** A BLOCKING or OPTIONAL line as a finding: "BLOCKING: path/file.ts:12 what is wrong" gives its file and line; otherwise it is all text. The impact marker is left out of the text, and kept as the impact of a blocking finding. */
+export const parseFinding = (line: string): { severity: 'blocking' | 'optional'; file?: string; line?: number; text: string; impact?: Impact } => {
+  const marked = readImpact(line)
   const severity = /^BLOCKING:/i.test(line) ? 'blocking' : 'optional'
-  const body = line.replace(/^(BLOCKING|OPTIONAL):\s*/i, '')
+  const body = marked.text.replace(/^(BLOCKING|OPTIONAL):\s*/i, '')
+  const impact = severity === 'blocking' && marked.impact !== undefined ? { impact: marked.impact } : {}
   // A file is a path with a slash or a :line, so a leading "Node.js" or "e.g." stays text.
   const at = /^`?((?:[\w@.-]+\/)+[\w@.-]+|[\w@.-]+\.\w+(?=:\d))(?::(\d+)(?:-\d+)?)?`?\s*(?:[-:—–]\s*)?(.*)$/.exec(body)
   const clip = (text: string) => text.slice(0, MAX_FINDING_TEXT)
-  if (at === null || at[3] === '' || (at[1] ?? '').length > 500) return { severity, text: clip(body) }
-  return { severity, file: at[1], ...(at[2] === undefined || !Number.isSafeInteger(Number(at[2])) || Number(at[2]) < 1 ? {} : { line: Number(at[2]) }), text: clip(at[3] ?? body) }
+  if (at === null || at[3] === '' || (at[1] ?? '').length > 500) return { severity, text: clip(body), ...impact }
+  return { severity, file: at[1], ...(at[2] === undefined || !Number.isSafeInteger(Number(at[2])) || Number(at[2]) < 1 ? {} : { line: Number(at[2]) }), text: clip(at[3] ?? body), ...impact }
 }
 
 /** An earlier blocking finding as a reviewer is given it. */
@@ -278,7 +299,7 @@ export type Earlier = { id?: string; file?: string; line?: number; text: string 
  * verified it open, dropped when it said fixed or gone.
  */
 export const earlierBlockers = (runs: ReviewRun[], ticket: string, skill: string, round: number): Earlier[] => {
-  const key = (f: Earlier) => `${f.file ?? ''}\0${f.text}`
+  const key = (f: Earlier) => `${f.file ?? ''}\0${readImpact(f.text).text}`
   // A finding a round verified open stays until a later round says fixed or gone, as Tick-it reads it; one only raised is dropped by a round that does not mention it.
   let open = new Map<string, { f: Earlier; verified: boolean }>()
   const done = runs.filter(r => r.ticket === ticket && r.skill === skill && r.round < round && r.status === 'done').sort((a, b) => a.round - b.round || a.startedAt - b.startedAt)
@@ -289,7 +310,7 @@ export const earlierBlockers = (runs: ReviewRun[], ticket: string, skill: string
       if (said?.verdict === 'open') next.set(k, { f: v.f, verified: true })
       else if (said === undefined && v.verified) next.set(k, v)
     }
-    for (const f of r.items ?? []) if (f.severity === 'blocking' && f.open !== true) next.set(key(f), { f: { ...(f.file === undefined ? {} : { file: f.file }), ...(f.line === undefined ? {} : { line: f.line }), text: f.text }, verified: false })
+    for (const f of r.items ?? []) if (f.severity === 'blocking' && f.open !== true) next.set(key(f), { f: { ...(f.file === undefined ? {} : { file: f.file }), ...(f.line === undefined ? {} : { line: f.line }), text: readImpact(f.text).text }, verified: false })
     open = next
   }
   return [...open.values()].map(v => v.f)
@@ -298,7 +319,7 @@ export const earlierBlockers = (runs: ReviewRun[], ticket: string, skill: string
 /** How many fix rounds a finding may survive before the fix prompt names it and offers Claude the recommendation to accept it (TCK-80, TCK-119). */
 export const FIX_ROUNDS_PER_FINDING = 2
 
-const findingKey = (skill: string, f: { file?: string; text: string }) => `${skill}\0${f.file ?? ''}\0${f.text.slice(0, MAX_FINDING_TEXT)}`
+const findingKey = (skill: string, f: { file?: string; text: string }) => `${skill}\0${f.file ?? ''}\0${readImpact(f.text).text.slice(0, MAX_FINDING_TEXT)}`
 
 /**
  * The blocking findings of the rounds up to `round` still blocking, counted per finding (skill, file and text; an open verdict keeps the earlier finding's file and text, so it is the same one).
@@ -315,7 +336,7 @@ export const openRounds = (runs: ReviewRun[], ticket: string, round: number, dec
       here.add(key)
       if (r.round <= (decidedFrom[key] ?? 0)) continue
       const before = counted.get(key)
-      counted.set(key, { skill: r.skill, ...(f.file === undefined ? {} : { file: f.file }), text: f.text, rounds: f.open === true ? (before?.rounds ?? 0) + 1 : 1 })
+      counted.set(key, { skill: r.skill, ...(f.file === undefined ? {} : { file: f.file }), text: readImpact(f.text).text, rounds: f.open === true ? (before?.rounds ?? 0) + 1 : 1 })
     }
     for (const [key, v] of counted) if (v.skill === r.skill && !here.has(key)) counted.delete(key)
   }
@@ -377,7 +398,7 @@ const openBySkill = (list: TickitFinding[]): Map<string, Earlier[]> => {
   const bySkill = new Map<string, Earlier[]>()
   for (const f of list) {
     if (f.required !== true || f.fixed !== false || f.decision === 'accepted' || typeof f.id !== 'string' || typeof f.skill !== 'string' || typeof f.text !== 'string') continue
-    const one: Earlier = { id: f.id, ...(typeof f.file === 'string' ? { file: f.file } : {}), ...(typeof f.line === 'number' ? { line: f.line } : {}), text: f.text.slice(0, MAX_FINDING_TEXT) }
+    const one: Earlier = { id: f.id, ...(typeof f.file === 'string' ? { file: f.file } : {}), ...(typeof f.line === 'number' ? { line: f.line } : {}), text: readImpact(f.text).text.slice(0, MAX_FINDING_TEXT) }
     bySkill.set(f.skill, [...(bySkill.get(f.skill) ?? []), one])
   }
   return bySkill
@@ -409,7 +430,9 @@ export const readVerdicts = (answer: string, earlier: Earlier[]): NonNullable<Re
       if (given.has(Number(m[1]))) return []
       given.add(Number(m[1]))
     }
-    return m === null || f === undefined ? [] : [{ ...(f.id === undefined ? {} : { finding: f.id }), ...(f.file === undefined ? {} : { file: f.file }), text: f.text, verdict: m[2]!.toLowerCase() as 'fixed' | 'open' | 'gone', reason: (m[3] ?? '').trim().slice(0, 500) || m[2]!.toLowerCase() }]
+    if (m === null || f === undefined) return []
+    const marked = readImpact(m[3] ?? '')
+    return [{ ...(f.id === undefined ? {} : { finding: f.id }), ...(f.file === undefined ? {} : { file: f.file }), text: f.text, verdict: m[2]!.toLowerCase() as 'fixed' | 'open' | 'gone', reason: marked.text.trim().slice(0, 500) || m[2]!.toLowerCase(), ...(marked.impact === undefined ? {} : { impact: marked.impact }) }]
   })
 }
 
