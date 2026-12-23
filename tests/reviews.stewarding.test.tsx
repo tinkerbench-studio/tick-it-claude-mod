@@ -72,7 +72,7 @@ test("a reviewer Claude Code will not start says why, and one whose model it ref
   expect(seen.spawned.map(a => a.model)).toEqual([undefined])
 })
 
-test('a full model id Claude Code refuses is asked for again by its short name, in the round and in a rerun', async ($, on) => {
+test('a full model id Claude Code refuses is asked for again by its short name', async ($, on) => {
   const seen = engine(on, { lines: 10, refuse: model => (model?.startsWith('claude-') === true ? 'Invalid option' : undefined) }, true, {
     '.tick-it/skills/security/SKILL.md': SKILLS['.tick-it/skills/security/SKILL.md'] ?? '',
   })
