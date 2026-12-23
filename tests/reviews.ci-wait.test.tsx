@@ -180,6 +180,19 @@ test('CI finishing over uncommitted changes starts no reviewer and asks for the 
   expect(seen.spawned).toEqual([])
   expect(seen.submitted).toHaveLength(1)
   expect(seen.submitted[0]).toContain('uncommitted changes')
+  // No reviewer answered, so no round ended and the chat is told nothing (TCK-164).
+  expect(seen.notices).toEqual([])
+})
+
+test('a round that ends on uncommitted changes after the CI wait tells the chat, with what the others found', async ($, on) => {
+  const { seen, pr, pass, diff } = await done($, on)
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: hooks/a.ts:1 wrong'))
+  expect(seen.notices).toEqual([])
+  diff.dirty = true
+  pr.ci = 'success'
+  await pass()
+  expect(seen.notices).toHaveLength(1)
+  expect(seen.notices[0]?.content[0]?.text).toContain('review round 1: not clean: the working tree has uncommitted changes to tracked files; Claude is asked to commit and push. Blocking findings: 1.')
 })
 
 test('the stop button ends the wait: CI finishing afterwards starts nothing', async ($, on) => {

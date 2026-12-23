@@ -770,7 +770,9 @@ async function checkCiWait($: EngineInterface): Promise<void> {
   const problem = open ? await checkoutProblem($, head) : undefined
   if (problem !== undefined) {
     if (running || !(await waiting())) return
-    await awaitCommit($, { ...rest, round: runs.length > 0 ? s.round : s.round - 1 }, problem)
+    // Reviewers that already answered make this a round that ends here, so the chat is told (TCK-164). With none, the round never ran.
+    const blocking = newest.reduce((n, r) => n + (r.blocking ?? 0), 0)
+    await awaitCommit($, { ...rest, round: runs.length > 0 ? s.round : s.round - 1 }, problem, runs.length === 0 ? undefined : asked => tellAsked($, s.ticket, s.round, `not clean: ${problem}; Claude is asked to commit and push`, asked, blocking))
     return
   }
   const t = (await read($, tickets)).find(one => one.id === s.ticket)
