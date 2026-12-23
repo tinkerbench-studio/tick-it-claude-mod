@@ -1957,7 +1957,7 @@ async function rerunReviewers($: EngineInterface, s: Steward, runs: ReviewRun[],
     const spawned = await $.agent.spawn({ prompt: last.prompt, description, subagentType: 'general-purpose', model: last.model, ...(checkout === undefined ? {} : { cwd: checkout }) }).catch(error => ({ deny: error instanceof Error ? error.message : String(error) }) as { deny?: string; agentId?: string; model?: string })
     const agentId = spawned.deny === undefined ? (spawned.agentId ?? (await $.agent.list()).find(a => a.description === description && a.id !== last.agentId)?.id) : undefined
     if (agentId === undefined) continue
-    fresh.push({ ...last, description, agentId, model: spawned.model ?? last.model, startedAt: await $.clock.now(), status: 'running', retry: true, blocking: undefined, optional: undefined, findings: undefined, items: undefined, verdicts: undefined, report: undefined, usage: undefined, costUsd: undefined, durationMs: undefined })
+    fresh.push({ ...last, description, agentId, model: spawned.model ?? last.model, startedAt: await $.clock.now(), status: 'running', retry: true, failure: undefined, tail: undefined, timeBox: undefined, blocking: undefined, optional: undefined, findings: undefined, items: undefined, verdicts: undefined, report: undefined, usage: undefined, costUsd: undefined, durationMs: undefined })
   }
   if (fresh.length === 0) return false
   await saveReviews($, list => [...list, ...fresh])

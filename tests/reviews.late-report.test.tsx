@@ -190,6 +190,9 @@ test('a late report of a reviewer started again in the round is not recorded, an
   expect(said(seen)).toHaveLength(1)
   await $.turn.complete(finishTurn('agent-3', 'VERDICT: clean'))
   expect(runs(seen).map(r => [r.skill, r.status])).toEqual([['tests', 'done'], ['principal', 'done']])
+  // The newer run starts clean of the original's time box, so a lost one is never read as late.
+  expect(runs(seen)[1]).not.toHaveProperty('timeBox')
+  expect(runs(seen)[1]).not.toHaveProperty('failure')
   expect(doneRuns(seen)).toHaveLength(1)
 })
 
