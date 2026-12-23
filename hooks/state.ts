@@ -77,6 +77,8 @@ export const BASES_DIR = 'skills/review-agents/bases'
 export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 /** The most rounds Tick-it allows a size (set_repository_settings: reviewRounds, 1 to 10). */
 export const MAX_ROUND_LIMIT = 10
+/** The round ceiling get_mod_config answers for a ticket whose budget raise_review_budget raised. It is above any size's, so it also says the served budget is the raised one (TCK-185). */
+export const RAISED_ROUND_LIMIT = 20
 /** The review rounds a ticket gets by size until Tick-it says otherwise (get_repository_settings: reviewRounds); one round past the limit follows. */
 export const DEFAULT_ROUNDS: Record<TicketSize, number> = { XS: 2, S: 3, M: 5, L: 6 }
 export const KEEP_REVIEWS = 500
