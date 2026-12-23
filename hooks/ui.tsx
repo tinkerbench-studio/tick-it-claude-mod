@@ -5,7 +5,7 @@ import { PANE, TICKET_PANE, groupsOf, COLOR } from './state'
 import { linkTickets, boardStops, heldUntil, nextToTake, pickMilestone, nextMilestone, milestoneLine, milestoneOf, findCurrent, readTicket, itemCounts, waitedFor, pullRequestLine, startSession, fixCi, rerunFailed, openPullRequest } from './board'
 import { progressOf } from './progress'
 import type { Progress } from './progress'
-import { take } from './work'
+import { take, submitPrompt } from './work'
 import { backstopLine } from './backstops'
 import { madeHere, repositoryHere } from './tickit'
 import { hereRuns, reviewAgain, stopStewarding, summarise, reviewLine, findingRows, keptSpendPart, keptAfterMergeLine } from './reviews'
@@ -41,6 +41,9 @@ const viewTicket = async ($: EngineInterface, id: string) => {
   await $.ui.open({ id: TICKET_PANE, title: id })
 }
 
+const wakes = atom({ plugin: 'tick-it', key: 'wakes' } as const, null as string | null)
+const watchedPullRequest = atom({ plugin: 'tick-it', key: 'watchedPullRequest' } as const, null as number | null)
+
 /** The failing output's colour, on both surfaces' tinted ground (the ModTicket and DeskTicket boards). */
 const FAILING_TEXT = '#F4A08F'
 
@@ -63,6 +66,8 @@ async function progressNow($: EngineInterface, turnRuns: boolean): Promise<Progr
   const held = await read($, takenIn)
   const of = s === null ? undefined : held?.ticket === s.ticket ? held.repository : await repositoryHere($)
   const pr = await read($, pullRequest)
+  const running = await read($, wakes)
+  const watched = await read($, watchedPullRequest)
   return progressOf({
     taken,
     stewarded: known,
@@ -74,6 +79,8 @@ async function progressNow($: EngineInterface, turnRuns: boolean): Promise<Progr
     lines: await read($, diffLines),
     ...(spend === undefined ? {} : { spend: spend.text }),
     isWorking,
+    ...(running === null ? {} : { wakes: running }),
+    ...(watched === null ? {} : { watched }),
     ...(waited === '' ? {} : { approvalAsked: waited }),
   })
 }
@@ -112,6 +119,7 @@ export const registerUi: Register = on => {
         </Box>
         <Box flexShrink={0}>
           {p.button === 'board' && <Button key="board" label="Board" onPress={() => void $.ui.open({ id: PANE, title: 'Tick-it' })} />}
+          {p.button === 'continue' && <Button key="continue" label="Continue" onPress={async () => void (await submitPrompt($, `Carry on with ${p.ticket}.`, { kind: 'band-continue', person: true }))} />}
           {p.button === 'ticket' && <Button key="open-ticket" label="Open ticket" onPress={() => void viewTicket($, p.ticket)} />}
           {p.button === 'review' && <Button key="review-again" label="Review again" onPress={async () => void $.ui.toast(await reviewAgain($))} />}
         </Box>

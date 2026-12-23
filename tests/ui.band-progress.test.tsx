@@ -39,7 +39,77 @@ test('building: the title and changed lines while a turn runs, and your turn whe
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
   await shows($, seen, 'Building', 'Persist checkout step in session', 'board', true)
-  await shows($, seen, 'Your turn', 'building is paused until you send a message', 'board')
+  await shows($, seen, 'Your turn', 'Claude stopped: press Continue, or type what to do next', 'continue')
+})
+
+test('a stopped turn that something will wake says there is nothing to do, and Continue prompts Claude when nothing will', async ($, on) => {
+  const seen = engine(on, { lines: 12 })
+  on('classic.Stop', () => ({}))
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  const stop = (tasks: { id: string; type: string; status: string; description: string }[]) => $.classic.Stop({ stop_hook_active: false, background_tasks: tasks, session_crons: [] })
+  await stop([{ id: 'b1', type: 'shell', status: 'running', description: 'Run the full test suite' }])
+  await shows($, seen, 'Waiting', 'nothing to do, Claude carries on after: Run the full test suite', 'board')
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [], session_crons: [{ id: 'c1', schedule: '*/5 * * * *', recurring: false, prompt: 'check CI' }] })
+  await shows($, seen, 'Waiting', 'nothing to do, Claude carries on after: a scheduled wake-up', 'board')
+  await stop([{ id: 'b3', type: 'monitor', status: 'running', description: '' }])
+  await shows($, seen, 'Waiting', 'nothing to do, Claude carries on after: monitor', 'board')
+  await stop([{ id: 'b2', type: 'shell', status: 'running', description: 'Wait for the deploy' }])
+  // The task wakes Claude and that turn is interrupted: no Stop runs for it.
+  await $.turn.start({ turnId: 'turn-woken', text: 'The task finished.' })
+  await $.turn.complete(main('Interrupted.'))
+  await shows($, seen, 'Your turn', 'Claude stopped: press Continue, or type what to do next', 'continue')
+  await stop([])
+  const band = await $.ui.mount({ plugin: 'tick-it', surface: 'desktop', ...BAND, props: { ...BAND.props, isWorking: false } })
+  await band.press({ key: 'continue' })
+  // A person's press is never held back as a repeat.
+  await band.press({ key: 'continue' })
+  expect(seen.submitted).toEqual(['Carry on with TCK-143.', 'Carry on with TCK-143.'])
+  await band.unmount()
+})
+
+test('subscribing to a pull request with CI running is waited for, and unsubscribing hands the turn back', async ($, on) => {
+  const seen = engine(on, { lines: 12 }, true, {}, { pullRequests: [PR12({ ci: 'pending' })] })
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.turn.complete(main('Pushed.'))
+  const activity = (tool: string) => $.tool.call({ tool: `mcp__claude-code-remote__${tool}`, tool_use_id: `tu-${tool}`, owner: 'acme', repo: 'web-app', pullNumber: 12 } as never)
+  await activity('subscribe_pr_activity')
+  await shows($, seen, 'Waiting for CI', 'nothing to do, Claude carries on when PR #12 reports', 'board')
+  // Unsubscribing from another pull request leaves this one watched.
+  await $.tool.call({ tool: 'mcp__claude-code-remote__unsubscribe_pr_activity', tool_use_id: 'tu-other', owner: 'acme', repo: 'web-app', pullNumber: 11 } as never)
+  await shows($, seen, 'Waiting for CI', 'nothing to do, Claude carries on when PR #12 reports', 'board')
+  await activity('unsubscribe_pr_activity')
+  await shows($, seen, 'Your turn', 'Claude stopped: press Continue, or type what to do next', 'continue')
+})
+
+test('a subscribe that fails leaves the turn with the person', async ($, on) => {
+  const seen = engine(on, { lines: 12 }, true, {}, { pullRequests: [PR12({ ci: 'pending' })], toolResult: 'Resource not accessible', toolFails: true })
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.turn.complete(main('Pushed.'))
+  await $.tool.call({ tool: 'mcp__claude-code-remote__subscribe_pr_activity', tool_use_id: 'tu-failed', owner: 'acme', repo: 'web-app', pullNumber: 12 } as never)
+  await shows($, seen, 'Your turn', 'Claude stopped: press Continue, or type what to do next', 'continue')
+})
+
+test('a subscribe that says another agent watches the pull request leaves the turn with the person', async ($, on) => {
+  const result = 'Subscribed, but a Claude agent is already watching this PR: this session will not receive events.'
+  const seen = engine(on, { lines: 12 }, true, {}, { pullRequests: [PR12({ ci: 'pending' })], toolResult: result })
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.turn.complete(main('Pushed.'))
+  await $.tool.call({ tool: 'mcp__claude-code-remote__subscribe_pr_activity', tool_use_id: 'tu-held', owner: 'acme', repo: 'web-app', pullNumber: 12 } as never)
+  await shows($, seen, 'Your turn', 'Claude stopped: press Continue, or type what to do next', 'continue')
+})
+
+test('a watched pull request with CI running is waited for, not handed to the person', () => {
+  const taken = { id: 'TCK-1', title: 't', size: 'S', status: 'In progress' } as Ticket
+  const facts: ProgressFacts = { taken, steward: null, reviewNext: null, started: null, runs: [], lines: null, isWorking: false, pullRequest: { number: 12, state: 'open', ci: 'pending' } as PullRequestView }
+  expect(progressOf({ ...facts, watched: 12 })?.step).toBe('Waiting for CI')
+  expect(progressOf(facts)?.step).toBe('Your turn')
+  expect(progressOf({ ...facts, watched: 11 })?.step).toBe('Your turn')
+  for (const ci of ['success', 'failure', null]) expect(progressOf({ ...facts, watched: 12, pullRequest: { number: 12, state: 'open', ci } as PullRequestView })?.step).toBe('Your turn')
+  for (const state of ['merged', 'closed']) expect(progressOf({ ...facts, watched: 12, pullRequest: { number: 12, state, ci: 'pending' } as PullRequestView })?.step).toBe('Your turn')
 })
 
 test('a narrow band cuts the title short while building, and the words after the step otherwise, with the button still beside it', async ($, on) => {
@@ -49,14 +119,14 @@ test('a narrow band cuts the title short while building, and the words after the
   for (const surface of ['terminal', 'desktop'] as const) {
     for (const isWorking of [true, false]) {
       const band = await $.ui.mount({ plugin: 'tick-it', surface, ...BAND, props: { ...BAND.props, isWorking } })
-      const detail = isWorking ? 'Persist checkout step in session' : 'building is paused until you send a message'
+      const detail = isWorking ? 'Persist checkout step in session' : 'Claude stopped: press Continue, or type what to do next'
       expect((await band.find({ type: 'Text', text: detail }))?.props.wrap).toBe('truncate-end')
       expect((await band.find({ type: 'Text', text: '· 12 lines · est. XS' }))?.props.wrap).toBeUndefined()
       const boxes = await band.findAll({ type: 'Box' })
       for (const box of boxes) expect(box.props.flexWrap).toBeUndefined()
       // The words take the room left and give it up when there is too little; the button's box does neither, so it stays at the right.
       expect(boxes.filter(box => box.props.flexGrow === 1 && box.props.flexShrink === 1 && box.props.minWidth === 0)).toHaveLength(1)
-      expect(boxes.find(box => box.text === 'Board')?.props.flexShrink).toBe(0)
+      expect(boxes.find(box => box.text === (isWorking ? 'Board' : 'Continue'))?.props.flexShrink).toBe(0)
       await band.unmount()
     }
   }

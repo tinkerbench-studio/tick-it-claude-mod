@@ -29,6 +29,7 @@ const lastUiRefusal = atom({ plugin: 'tick-it', key: 'lastUiRefusal' } as const,
 const diffLines = atom({ plugin: 'tick-it', key: 'diffLines' } as const, null)
 const turnRunning = atom({ plugin: 'tick-it', key: 'turnRunning' } as const, false)
 const runningTurn = atom({ plugin: 'tick-it', key: 'runningTurn' } as const, null as string | null)
+const wakes = atom({ plugin: 'tick-it', key: 'wakes' } as const, null as string | null)
 const pendingInstructions = atom({ plugin: 'tick-it', key: 'pendingInstructions' } as const, [] as string[])
 /** The prompt the mod submitted to start the turn now running (with the head and changed lines it began at), so the turn's end can tell a plugin prompt from one a person typed (TCK-98). */
 const pluginPrompt = atom({ plugin: 'tick-it', key: 'pluginPrompt' } as const, null as { text: string; head: string; lines: number; started?: boolean } | null)
@@ -200,6 +201,8 @@ export const registerTurn: Register = on => {
     if (e.agentId === undefined) {
       await update($, turnRunning, () => true)
       await update($, runningTurn, () => e.turnId)
+      // What the last Stop left to wake Claude: a turn that is interrupted or fails runs no Stop to replace it, so each turn starts with none.
+      await update($, wakes, () => null)
       const woken = await read($, wakePrompt)
       await update($, wakePrompt, () => false)
       await update($, wakeTurn, () => (woken ? e.turnId : null))
