@@ -1,6 +1,6 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
-import type { ReviewRun, ReviewUsage, WorkRun } from '../types'
+import type { ReviewRun, ReviewUsage, Steward, WorkRun } from '../types'
 import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS, RERUN_TOOL, STOP_CODES, KEEP_REVIEWS } from './state'
 import { findCurrent, refreshPullRequest, statusOnTickit, showStatus } from './board'
 import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish, stopHeartbeat, parkOnQuestion, handOverQuestionAnswer, releaseHold } from './work'
@@ -55,6 +55,11 @@ const usageOf = (u: { input_tokens: number; output_tokens: number; cache_read_in
 /** Two turns' tokens together; either may be unknown. */
 const addUsage = (a: ReviewUsage | undefined, b: ReviewUsage | undefined): ReviewUsage | undefined =>
   a === undefined ? b : b === undefined ? a : { input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite }
+
+/** Set by hooks/session-hooks.ts as a peer message or a task notification is about to start a turn (TCK-168). */
+const wakePrompt = atom({ plugin: 'tick-it', key: 'wakePrompt' } as const, false)
+/** The main-loop turn such a prompt started, by id. */
+const wakeTurn = atom({ plugin: 'tick-it', key: 'wakeTurn' } as const, null as string | null)
 
 /** Plugin-prompt turns in a row that change nothing before the mod stops submitting (TCK-98). */
 const LOOP_AT = 3
@@ -127,6 +132,14 @@ async function checkBeforeIdle($: EngineInterface): Promise<CheckIn | undefined>
   return checked
 }
 
+/** The steward, while its ticket is under review: the board has it In review and its pull request is not known to have merged. */
+async function underReview($: EngineInterface, s: Steward | null): Promise<Steward | undefined> {
+  if (s === null) return undefined
+  const known = await read($, pullRequest)
+  if (known?.ticket === s.ticket && known.state === 'merged') return undefined
+  return (await read($, tickets)).find(t => t.id === s.ticket)?.status === 'In review' ? s : undefined
+}
+
 /** Submits the instructions held for Claude, with Tick-it's next step; while a review round runs they wait for the next turn's end. */
 async function handOverPending($: EngineInterface, checked: CheckIn): Promise<void> {
   let pending = (await read($, steward))?.phase === 'reviewing' ? [] : await read($, pendingInstructions)
@@ -180,6 +193,9 @@ export const registerTurn: Register = on => {
     if (e.agentId === undefined) {
       await update($, turnRunning, () => true)
       await update($, runningTurn, () => e.turnId)
+      const woken = await read($, wakePrompt)
+      await update($, wakePrompt, () => false)
+      await update($, wakeTurn, () => (woken ? e.turnId : null))
       // The queued prompt's own turn is now running; another one that runs first is queued past in its turn.
       if ((await read($, steward))?.queued !== undefined)
         await update($, steward, v => (v?.queued === undefined ? v : { ...v, queued: e.text.includes(v.queued.line) ? undefined : { ...v.queued, behind: e.turnId } }))
@@ -218,14 +234,17 @@ export const registerTurn: Register = on => {
         const known = await read($, pullRequest)
         if (known?.ticket !== s.ticket || known.state !== 'merged') await refreshPullRequest($, s.ticket, held?.ticket === s.ticket ? held.repository : undefined).catch(() => undefined)
       }
-      // A main-loop turn spent on a ticket: building it, or fixing a review round's findings.
+      // A main-loop turn spent on a ticket: building it, fixing a review round's findings, or else woken during its review (TCK-168).
       const building = await findCurrent($)
       const finished = await read($, reviewNext)
       const fixing = s?.phase === 'fixing' ? s : null
       const ticket = building?.id ?? finished ?? fixing?.ticket
       // The unattended spend and the time limit are judged at every main-loop turn end (TCK-99).
       await addSpend($, e.usage === undefined ? undefined : costOf(e.usage.model, { input: e.usage.input_tokens, output: e.usage.output_tokens, cacheRead: e.usage.cache_read_input_tokens, cacheWrite: e.usage.cache_creation_input_tokens }))
-      if (ticket !== undefined && e.usage !== undefined) {
+      const woken = ticket === undefined && (await read($, wakeTurn)) === e.turnId ? await underReview($, s) : undefined
+      const spentOn = ticket ?? woken?.ticket
+      const round = woken?.round ?? (building === undefined && finished === null ? fixing?.round : undefined)
+      if (spentOn !== undefined && e.usage !== undefined) {
         const usage: ReviewUsage = {
           input: e.usage.input_tokens,
           output: e.usage.output_tokens,
@@ -234,9 +253,9 @@ export const registerTurn: Register = on => {
         }
         const work: WorkRun = {
           agentId: `turn-${e.turnId}`,
-          ticket,
-          kind: building !== undefined || finished !== null ? 'build' : 'fix',
-          ...(building === undefined && finished === null && fixing !== null ? { round: fixing.round } : {}),
+          ticket: spentOn,
+          kind: woken !== undefined ? 'wake' : building !== undefined || finished !== null ? 'build' : 'fix',
+          ...(round === undefined ? {} : { round }),
           model: e.usage.model,
           status: e.reason === 'answer' ? 'done' : 'failed',
           durationMs: e.durationMs,
