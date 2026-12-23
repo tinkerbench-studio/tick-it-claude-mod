@@ -9,7 +9,7 @@ import { brief, servedConfig, storeServed } from './board'
 import type { BriefLines } from './board'
 import type { Design, PictureRule, RequiredPictures } from './ui-evidence'
 import { measureDiff } from './work'
-import { MOD_VERSION, MOD_VERSION_TEST_KEY, REPORT_TOOL, TICKIT_SERVER, TICKIT_CONNECTORS, DEFAULT_ROUNDS, MAX_ROUND_LIMIT, SIZES, sizeOfLines } from './state'
+import { MOD_VERSION, MOD_VERSION_TEST_KEY, REPORT_TOOL, TICKIT_SERVER, TICKIT_CONNECTORS, DEFAULT_ROUNDS, MAX_ROUND_LIMIT, RAISED_ROUND_LIMIT, SIZES, sizeOfLines } from './state'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
@@ -342,8 +342,8 @@ export async function fetchInstructions($: EngineInterface): Promise<void> {
   }
 }
 
-/** Asks Tick-it for what the mod shares with it (get_mod_config): size budgets, review round defaults and the brief lines naming this ticket, kept as they were when it cannot say, and a notice for the person when this mod is too old, shown as a toast. */
-export async function fetchModConfig($: EngineInterface, ticket: string): Promise<void> {
+/** Asks Tick-it for what the mod shares with it (get_mod_config): size budgets, review round defaults and the brief lines naming this ticket, kept as they were when it cannot say, and a notice for the person when this mod is too old, shown as a toast unless `quiet` (a reread). */
+export async function fetchModConfig($: EngineInterface, ticket: string, opts: { quiet?: boolean } = {}): Promise<void> {
   // With the repository, Tick-it answers reviewRounds and reviewBudget for this ticket's size; a folder with no GitHub origin has none to give.
   const repository = await repositoryHere($)
   const got = await callTickit($, 'get_mod_config', { ...(repository === undefined ? {} : { repository }), key: ticket, modVersion: await versionSent($) }).catch(() => ({ ok: false as const, why: 'unreachable' }))
@@ -351,7 +351,7 @@ export async function fetchModConfig($: EngineInterface, ticket: string): Promis
   await setLimits($, (got.value as { limits?: unknown }).limits)
   const v = got.value as { sizeBudgets?: Record<string, unknown>; defaultReviewRounds?: Record<string, unknown>; briefLines?: Record<string, unknown>; notice?: unknown; reviewRounds?: unknown; reviewBudget?: unknown }
   // The server's word for a mod older than its minModVersion (null otherwise): shown before the rest is checked, since an old mod may not be able to read the rest.
-  if (typeof v.notice === 'string' && v.notice.trim() !== '') $.ui.toast(`tick-it: ${v.notice.trim()}`)
+  if (opts.quiet !== true && typeof v.notice === 'string' && v.notice.trim() !== '') $.ui.toast(`tick-it: ${v.notice.trim()}`)
   // Kept before the rest is checked: the ticket's limits stand even when the brief lines are unusable.
   const whole = (n: unknown): number | null => (typeof n === 'number' && Number.isInteger(n) && n >= 1 ? n : null)
   await update($, modLimits, () => ({ repository: repository ?? '', ticket, reviewRounds: whole(v.reviewRounds), reviewBudget: whole(v.reviewBudget) }))
@@ -374,15 +374,18 @@ export async function actualSizeOf($: EngineInterface, t: { size: TicketSize }):
 
 /**
  * The review rounds a change of this size gets before the one past the limit, as of the last fetch. The size is the change's (actualSizeOf), not the ticket's;
- * what get_mod_config gave for the ticket is for its declared size, so it is used only while the two are the same.
+ * what get_mod_config gave for the ticket is for its declared size, so it is used only while the two are the same, or when its budget was raised (isRaised).
  */
 export async function roundLimit($: EngineInterface, size: TicketSize, ticket?: string, declared: TicketSize = size): Promise<number> {
   // The rounds get_mod_config gave for this very ticket win; without a usable one the repository's settings and the defaults give the limit.
-  const given = declared === size ? await heldLimits($, ticket) : undefined
-  if (given?.reviewRounds != null) return Math.min(given.reviewRounds, MAX_ROUND_LIMIT)
+  const given = await heldLimits($, ticket)
+  if (given?.reviewRounds != null && (declared === size || isRaised(given))) return Math.min(given.reviewRounds, RAISED_ROUND_LIMIT)
   const held = await read($, rounds)
   return (sameRepository(held.repository, await repositoryHere($)) || held.repository === '' ? held.limits : DEFAULT_ROUNDS)[size]
 }
+
+/** Whether what get_mod_config gave says a person raised the ticket's budget: a raised budget and ceiling replace the size's, whatever size the change is. */
+const isRaised = (held: { reviewRounds: number | null } | undefined): boolean => (held?.reviewRounds ?? 0) > MAX_ROUND_LIMIT
 
 /** What get_mod_config last gave for this ticket in this repository; undefined for any other ticket. */
 async function heldLimits($: EngineInterface, ticket: string | undefined) {
@@ -391,14 +394,15 @@ async function heldLimits($: EngineInterface, ticket: string | undefined) {
   return held.ticket === ticket && sameRepository(held.repository, (await repositoryHere($)) ?? '') ? held : undefined
 }
 
-/** The review budget in whole dollars get_mod_config gave for this ticket's size, or null when the size has none (or Tick-it could not say). */
+/** The review budget in whole dollars get_mod_config gave for this ticket (its size's, or a raised one), or null when it has none (or Tick-it could not say). */
 export async function reviewBudgetOf($: EngineInterface, ticket: string, size?: TicketSize, declared: TicketSize | undefined = size): Promise<number | null> {
-  // A change of another size than the ticket declares has the repository's budget for its own size (TCK-135), not the one served for the declared size.
-  if (size !== undefined && size !== declared) {
+  const given = await heldLimits($, ticket)
+  // A change of another size than the ticket declares has the repository's budget for its own size (TCK-135), not the one served for the declared size; a raised one holds for any size.
+  if (size !== undefined && size !== declared && !isRaised(given)) {
     const held = await read($, budgetsBySize)
     return (sameRepository(held.repository, (await repositoryHere($)) ?? '') ? held.budgets[size] : undefined) ?? null
   }
-  return (await heldLimits($, ticket))?.reviewBudget ?? null
+  return given?.reviewBudget ?? null
 }
 
 /** Whether get_mod_config has been read for this ticket, so a round that begins for a ticket not taken here can read it. */

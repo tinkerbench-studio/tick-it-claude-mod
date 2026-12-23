@@ -1149,6 +1149,20 @@ async function keptVerdicts($: EngineInterface, ticket: string, round: number, h
   return new Set(done.filter(r => listed.some(a => a.skill === r.skill) || unsent.some(o => o.agentId === r.agentId)).map(r => r.skill))
 }
 
+/**
+ * Rereads the ticket's round ceiling and review budget (get_mod_config) before a round starts, settles or runs one reviewer again, so a budget a person raised since
+ * the last read applies (TCK-185). What is held stays when Tick-it cannot say. A ceiling that changed is shown by the stewarding pane too, and is returned.
+ */
+async function rereadLimits($: EngineInterface, t: Ticket): Promise<number | undefined> {
+  const size = await actualSizeOf($, t)
+  const before = await roundLimit($, size, t.id, t.size)
+  await fetchModConfig($, t.id, { quiet: await hasModLimits($, t.id) }).catch(() => undefined)
+  const limit = await roundLimit($, size, t.id, t.size)
+  if (limit === before) return undefined
+  await update($, steward, v => (v?.ticket === t.id ? { ...v, maxRounds: Math.max(limit, v.round) } : v))
+  return limit
+}
+
 /** Starts one review round: every skill that applies to the ticket's size and whose paths match a changed file, each as a subagent (from round 2, only those with work left). With `only`, the round is that one reviewer, whatever it found before. */
 export async function startRound($: EngineInterface, t: Ticket, fromRound: number, ticking?: boolean, trigger: RoundTrigger = 'done-command', only?: string): Promise<string> {
   // A command during the fix turn of the last round starts nothing (TCK-152): the turn's own end starts the next round.
@@ -1158,11 +1172,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     return `No review started: the fix turn for round ${fixingNow.round} of ${t.id} is still running. Review again once it has ended.`
   }
   // The ticket may not have been taken in this session: the repository's settings are read afresh as its rounds begin, before the stop check below.
-  if (fromRound === 1) {
-    await fetchInstructions($).catch(() => undefined)
-    // Its own rounds and budget, from get_mod_config, when taking the ticket here did not already read them.
-    if (!(await hasModLimits($, t.id))) await fetchModConfig($, t.id).catch(() => undefined)
-  }
+  if (fromRound === 1) await fetchInstructions($).catch(() => undefined)
   // Stewarding another ticket than the one the held repository belongs to, with none in hand, releases it: a finished ticket's hold never comes back.
   await releaseOtherHold($, t.id)
   await holdStewarded($, t.id)
@@ -1181,7 +1191,8 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   }
   const before = (await read($, steward))?.phase
   const all = await findSkills($)
-  // The stop button pressed while the skills were read: that round does not start.
+  await rereadLimits($, t)
+  // The stop button pressed while the skills or the limits were read: that round does not start.
   if (before !== 'stopped' && (await read($, steward))?.phase === 'stopped') {
     // No turn is running either, so r has to carry the next round in with a prompt of its own.
     await update($, steward, v => (v === null ? v : { ...v, fixing: false }))
@@ -1571,6 +1582,7 @@ export async function rerunReviewer($: EngineInterface, skill: string): Promise<
     ...(await hereRuns($)).filter(r => r.ticket === t.id && r.skill === one.folder && r.status === 'failed' && r.headSha === head).map(r => r.round),
   ])
   if (head !== undefined && failedIn.size >= RERUN_FAILED_ROUNDS) return `Not started: ${one.folder} has failed on this head (${head.slice(0, 7)}) in ${RERUN_FAILED_ROUNDS} rounds. A person has to look.`
+  await rereadLimits($, t)
   const size = await actualSizeOf($, t)
   const over = await budgetStop($, t.id, Math.max(await reviewedRounds($, t.id), 1), size, t.size)
   if (over?.reached === true) return `Not started: the review budget $${over.budget} of ${t.id} is reached.`
@@ -1909,6 +1921,8 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
   if (stored?.ciWait !== undefined && stored.phase === 'reviewing' && stored.ticket === s.ticket && stored.round === s.round) return
   const t = (await read($, tickets)).find(one => one.id === s.ticket)
   if (t === undefined) return
+  const ceiling = await rereadLimits($, t)
+  if (ceiling !== undefined) s = { ...s, maxRounds: Math.max(ceiling, s.round) }
   // Reviewers end at once: a verdict Tick-it answered to one of them while another's run was still on its way (or could not be sent) did not see that run, so it is not followed until every run of the round is taken (a docs finding settled as clean, tinkerbench-studio/tick-it#TCK-973).
   const unsent = (await read($, outbox)).some(r => 'skill' in r && r.ticket === s.ticket && r.round === s.round)
   // What Tick-it said of this round when it took its runs (roundVerdict of record_runs): followed when it said and had every run of the round, and the mod's own reading below stays the fallback.
