@@ -63,13 +63,23 @@ test('in a repository with no commit yet, changed lines count what it tracks and
 })
 
 test("a reviewer Claude Code will not start says why, and one whose model it refuses runs on the session's", async ($, on) => {
-  const seen = engine(on, { lines: 10, refuse: model => (model === 'claude-sonnet-5-5' ? 'model not available' : undefined) }, true, {
+  const seen = engine(on, { lines: 10, refuse: model => (model === 'claude-sonnet-5-5' || model === 'sonnet' ? 'model not available' : undefined) }, true, {
     '.tick-it/skills/security/SKILL.md': SKILLS['.tick-it/skills/security/SKILL.md'] ?? '',
   })
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-147' })
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
   expect(seen.spawned.map(a => a.model)).toEqual([undefined])
+})
+
+test('a full model id Claude Code refuses is asked for again by its short name', async ($, on) => {
+  const seen = engine(on, { lines: 10, refuse: model => (model?.startsWith('claude-') === true ? 'Invalid option' : undefined) }, true, {
+    '.tick-it/skills/security/SKILL.md': SKILLS['.tick-it/skills/security/SKILL.md'] ?? '',
+  })
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-147' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  expect(seen.spawned.map(a => a.model)).toEqual(['sonnet'])
 })
 
 test('when Claude Code refuses every reviewer, the reason is kept', async ($, on) => {

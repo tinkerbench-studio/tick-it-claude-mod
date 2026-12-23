@@ -694,30 +694,47 @@ const isTestsReviewer = ({ folder, skill }: { folder: string; skill: ReviewSkill
 
 type HeldReviewer = NonNullable<Steward['ciWait']>['held'][number]
 
+/** The short name Claude Code takes for a model in a full id, `haiku` for `claude-haiku-5-5`; undefined for a name with no family in it. */
+const modelAlias = (model: string): string | undefined => /^claude-(fable|opus|sonnet|haiku)-/.exec(model)?.[1]
+
+/**
+ * `$.agent.spawn` with the model asked for. Some versions of Claude Code refuse a full id there and take only the short
+ * name, so a refused id is asked for again by that name. A refusal comes back as `deny`, a thrown one too.
+ */
+export async function spawnOnModel($: EngineInterface, input: { prompt: string; description: string; subagentType: string; model?: string; cwd?: string }): Promise<{ deny?: string; agentId?: string; model?: string }> {
+  const spawn = async (model: string | undefined): Promise<{ deny?: string; agentId?: string; model?: string }> => {
+    try {
+      return await $.agent.spawn({ ...input, ...(model === undefined ? {} : { model }) })
+    } catch (error) {
+      return { deny: error instanceof Error ? error.message : String(error) }
+    }
+  }
+  const spawned = await spawn(input.model)
+  const alias = input.model === undefined ? undefined : modelAlias(input.model)
+  return spawned.deny === undefined || alias === undefined ? spawned : spawn(alias)
+}
+
 /** Starts one reviewer's subagent: the running run it makes, or the failed run of one that could not be started, with why. */
 async function spawnReviewer($: EngineInterface, t: { id: string; epic: Ticket['epic'] }, round: number, head: string | undefined, one: HeldReviewer): Promise<{ run: ReviewRun; refused?: string }> {
   const { skill: folder, model, prompt, description, earlier, limitMs } = one
   const startedAt = await $.clock.now()
   const checkout = await checkoutDir($)
-  const spawn = async (model: string | undefined) => {
-    try {
-      return await $.agent.spawn({ prompt, description, subagentType: 'general-purpose', ...(model === undefined ? {} : { model }), ...(typeof checkout === 'string' ? { cwd: checkout } : {}) })
-    } catch (error) {
-      return { deny: error instanceof Error ? error.message : String(error) }
-    }
-  }
   const failed = async (used: string, reason: string): Promise<{ run: ReviewRun; refused: string }> => ({
     run: { agentId: `${await $.session.id()}-${t.id}-${folder}-r${round}-refused`, ticket: t.id, epic: t.epic, round, skill: folder, model: used, startedAt, status: 'failed', durationMs: 0, reason: reason.slice(0, 300), ...(head === undefined ? {} : { headSha: head }) },
     refused: `${folder}: ${reason}`,
   })
-  let spawned = await spawn(model)
-  // A model this session cannot run: the session's own model reviews instead.
-  if (spawned.deny !== undefined && model !== undefined) spawned = await spawn(undefined)
+  const input = { prompt, description, subagentType: 'general-purpose', ...(typeof checkout === 'string' ? { cwd: checkout } : {}) }
+  let spawned = await spawnOnModel($, { ...input, ...(model === undefined ? {} : { model }) })
+  // A model this session cannot run: the session's own model reviews instead, and the log says so.
+  if (spawned.deny !== undefined && model !== undefined) {
+    await log($, 'warn', 'model-refused', { ticket: t.id, round, skill: folder, model })
+    spawned = await spawnOnModel($, input)
+  }
   if (spawned.deny !== undefined) return failed(model ?? 'none', spawned.deny)
   // Core answers the id; where a hook answered the spawn without it, the agent list still names the run.
   const agentId = spawned.agentId ?? (await $.agent.list()).find(a => a.description === description)?.id
-  if (agentId === undefined) return failed(spawned.model, 'started, but Claude Code did not say which agent it is')
-  return { run: { agentId, ticket: t.id, epic: t.epic, round, skill: folder, model: spawned.model, startedAt, status: 'running', prompt, description, claudeSession: await $.session.id(), ...(head === undefined ? {} : { headSha: head }), ...(earlier === undefined ? {} : { earlier }), ...(limitMs === undefined ? {} : { limitMs }) } }
+  if (agentId === undefined) return failed(spawned.model ?? model ?? 'none', 'started, but Claude Code did not say which agent it is')
+  return { run: { agentId, ticket: t.id, epic: t.epic, round, skill: folder, model: spawned.model ?? model ?? 'none', startedAt, status: 'running', prompt, description, claudeSession: await $.session.id(), ...(head === undefined ? {} : { headSha: head }), ...(earlier === undefined ? {} : { earlier }), ...(limitMs === undefined ? {} : { limitMs }) } }
 }
 
 /** The timer of a round that holds a reviewer back until CI finishes (TCK-157), so no model turn polls: one at a time, ended when no round waits. */
@@ -2163,7 +2180,7 @@ async function rerunReviewers($: EngineInterface, s: Steward, runs: ReviewRun[],
     const checkout = await checkoutDir($)
     // No checkout to run it in: the round is read by the mod's own rules, as when none can start.
     if (checkout === null) continue
-    const spawned = await $.agent.spawn({ prompt: last.prompt, description, subagentType: 'general-purpose', model: last.model, ...(checkout === undefined ? {} : { cwd: checkout }) }).catch(error => ({ deny: error instanceof Error ? error.message : String(error) }) as { deny?: string; agentId?: string; model?: string })
+    const spawned = await spawnOnModel($, { prompt: last.prompt, description, subagentType: 'general-purpose', model: last.model, ...(checkout === undefined ? {} : { cwd: checkout }) })
     const agentId = spawned.deny === undefined ? (spawned.agentId ?? (await $.agent.list()).find(a => a.description === description && a.id !== last.agentId)?.id) : undefined
     if (agentId === undefined) continue
     fresh.push({ ...last, description, agentId, model: spawned.model ?? last.model, startedAt: await $.clock.now(), status: 'running', retry: true, failure: undefined, tail: undefined, timeBox: undefined, blocking: undefined, optional: undefined, findings: undefined, items: undefined, verdicts: undefined, report: undefined, usage: undefined, costUsd: undefined, durationMs: undefined })
