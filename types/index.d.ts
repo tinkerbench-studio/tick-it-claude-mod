@@ -329,6 +329,8 @@ declare module 'claude-code' {
       runningTurn: string | null
       /** A ticket Claude moved to In review itself, whose review agents start when the turn ends. */
       reviewNext: string | null
+      /** With steward.quiet, the reviewers that have reported once, so a later report of one is delivered. */
+      reportedRuns: string[]
       /** What Tick-it asked of the session (resolving a merge conflict), handed to Claude when the turn ends. */
       pendingInstructions: string[]
       /** The stop reports Tick-it has not taken yet. */
