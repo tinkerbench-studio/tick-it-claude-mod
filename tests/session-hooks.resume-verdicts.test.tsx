@@ -173,3 +173,20 @@ test('the resumed mark does not outlast the round it starts', async ($, on) => {
   expect((map.get('resume-state') as { steward: { resumed?: boolean } }).steward.resumed).toBeUndefined()
   expect(skills(seen)).toEqual(['tests, round 1'])
 })
+
+test('a run voided before the resume does not keep the resumed round from settling clean', async ($, on) => {
+  const { seen } = await resume($, on, { runs: [run('principal', { status: 'failed', voided: 'HEAD moved', blocking: undefined })] })
+  await carryOn($)
+  await answer($, 1)
+  await answer($, 2)
+  expect(status(seen)).toBe('Done')
+})
+
+test('a command that finds every verdict in submits no prompt itself: the round settles just after it', async ($, on) => {
+  const { seen, minute } = await resume($, on, { runs: [run('principal', BLOCKER), run('tests')], net: { timeline: timeline(listed('principal', { blocking: 1 }), listed('tests')) } })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'steward TCK-143' })
+  expect(skills(seen)).toEqual([])
+  expect(fixPrompts(seen)).toEqual([])
+  await minute()
+  expect(fixPrompts(seen)).toHaveLength(1)
+})

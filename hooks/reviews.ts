@@ -1336,9 +1336,9 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   }
   // A round with a reviewer running, still to start or kept from before a resume keeps the refused ones as its failed runs.
   const under = started.length > 0 || held.length > 0 || kept.size > 0
-  // A resumed round's earlier refusal to start a reviewer says nothing of this start.
+  // A resumed round's earlier refusal to start a reviewer, and its run voided by the checkout, say nothing of this start: left in, the voided one would keep the round from ever settling clean.
   const here = await repositoryHere($)
-  await saveReviews($, list => [...list.filter(r => !(resumed && r.ticket === t.id && r.round === round && r.reason !== undefined && madeHere(r, here))), ...started, ...(under ? failedRuns : [])])
+  await saveReviews($, list => [...list.filter(r => !(resumed && r.ticket === t.id && r.round === round && (r.reason !== undefined || r.voided !== undefined) && madeHere(r, here))), ...started, ...(under ? failedRuns : [])])
   // Tick-it hears of the refused reviewer as a failed run, with no usage.
   if (under && failedRuns.length > 0) {
     await queue($, failedRuns)
@@ -1376,8 +1376,18 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   const have = kept.size === 0 ? '' : ` ${[...kept].join(', ')} already gave a verdict on this head.`
   // Nothing started and nothing waits: every verdict is in, so the round settles now.
   if (started.length === 0 && held.length === 0) {
-    const now = await read($, steward)
-    if (now !== null && now.phase === 'reviewing') await settleRound($, now)
+    const settle = async () => {
+      const now = await read($, steward)
+      if (now !== null && now.ticket === t.id && now.round === round && now.phase === 'reviewing') await settleRound($, now)
+    }
+    // A settle may submit a prompt, which a command cannot: from one it runs on a timer of its own, after the command.
+    if (!fromCommand) await settle()
+    else {
+      const timer = $.clock.every(1_000, async () => {
+        timer.cancel()
+        await settle()
+      })
+    }
   }
   return `Round ${round}: ${started.length === 0 ? `${waits === '' ? 'no reviewer starts' : waits} (${t.id})` : `${started.map(r => r.skill).join(', ')} reviewing ${t.id} in this session.${waits === '' ? '' : ` ${waits}`}`}${refused.length === 0 ? '' : ` Could not be started, so the round is not clean: ${refused.join('; ')}.`}${[have.trim(), without.trim(), ...reasons, ...odd, ...oddPaths].filter(x => x !== '').map(x => ` ${x}`).join('')}`
 }
