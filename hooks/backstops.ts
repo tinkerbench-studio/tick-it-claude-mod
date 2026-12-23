@@ -34,7 +34,7 @@ export async function setLimits($: EngineInterface, value: unknown): Promise<voi
   await update($, overrides, () => given)
 }
 
-/** A person typed a prompt (or pressed a pane key): the counts start again and the stop ends. */
+/** A person typed a prompt (or pressed a pane key or the band's Continue button): the counts start again and the stop ends. */
 export async function typedPrompt($: EngineInterface): Promise<void> {
   const now = await $.clock.now()
   await update($, state, () => ({ ...FRESH, since: now }))

@@ -60,7 +60,9 @@ test('a stopped turn that something will wake says there is nothing to do, and C
   await stop([])
   const band = await $.ui.mount({ plugin: 'tick-it', surface: 'desktop', ...BAND, props: { ...BAND.props, isWorking: false } })
   await band.press({ key: 'continue' })
-  expect(seen.submitted).toEqual(['Carry on with TCK-143.'])
+  // A person's press is never held back as a repeat.
+  await band.press({ key: 'continue' })
+  expect(seen.submitted).toEqual(['Carry on with TCK-143.', 'Carry on with TCK-143.'])
   await band.unmount()
 })
 
