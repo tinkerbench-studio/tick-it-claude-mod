@@ -79,18 +79,19 @@ test('a verdict still waiting in the outbox is recorded: its reviewer is not sta
   expect(skills(seen)).toEqual(['tests, round 1'])
 })
 
-for (const [name, given] of [
-  ['the head moved since the verdict, which Tick-it lists with no head', { runs: [run('principal', { headSha: OLD })], net: { timeline: timeline(listed('principal', { headSha: undefined })) } }],
+// A head that moved since the recorded runs takes the next round number (TCK-183).
+for (const [name, given, round = 1] of [
+  ['the head moved since the verdict, which Tick-it lists with no head', { runs: [run('principal', { headSha: OLD })], net: { timeline: timeline(listed('principal', { headSha: undefined })) } }, 2],
   ['Tick-it cannot list the recorded runs', { net: { timeline: 'unreachable' } }],
   ['Tick-it lists no run of the skill for the round', { net: { timeline: [] } }],
   ['Tick-it lists the run as failed', { net: { timeline: timeline(listed('principal', { failed: true })) } }],
-  ['Tick-it lists the verdict on another head', { net: { timeline: timeline(listed('principal', { headSha: OLD })) } }],
+  ['Tick-it lists the verdict on another head', { net: { timeline: timeline(listed('principal', { headSha: OLD })) } }, 2],
   ['the run was voided by a checkout that moved', { runs: [run('principal', { voided: 'HEAD moved' })] }],
 ] as const) {
   test(`${name}: the whole round starts`, async ($, on) => {
     const { seen } = await resume($, on, given as Given)
     await carryOn($)
-    expect(skills(seen)).toEqual(['principal, round 1', 'tests, round 1'])
+    expect(skills(seen)).toEqual([`principal, round ${round}`, `tests, round ${round}`])
   })
 }
 
