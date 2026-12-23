@@ -124,8 +124,8 @@ The band above the prompt says in one line what is happening to the session's ti
 | The band says | When |
 | --- | --- |
 | Building (Working on a ticket not In progress) | A turn or an agent is running on the ticket in hand; with its title, changed lines (when counted) and size as an estimate |
-| Waiting | Claude stopped with a background task or a scheduled wake-up that will start it again: nothing to do |
-| Waiting for CI (while building) | Claude stopped, subscribed to the pull request, whose CI is running: nothing to do |
+| Waiting | Claude stopped with a background task or a scheduled wake-up that will start it again: nothing to do. The next turn clears it, so one that is interrupted or fails does not leave it behind |
+| Waiting for CI (while building) | Claude stopped, subscribed to the pull request (not one another agent already watches), whose CI is running: nothing to do |
 | Your turn | The ticket is in hand and nothing is running or will wake Claude; the button is Continue, which asks Claude to carry on |
 | Waiting on you | An approval or a question is open, an acceptance check is left unticked after a clean round, or the reviewed pull request needs a person |
 | Review starts next | The ticket was moved to In review and round 1 starts when the turn ends |

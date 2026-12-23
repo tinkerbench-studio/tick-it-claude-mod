@@ -119,7 +119,10 @@ export const registerTools: Register = on => {
   on('tool.call', { tool: onAnyServer('subscribe_pr_activity', 'unsubscribe_pr_activity') }, async ($, e, next) => {
     const ran = await next(e)
     const { pullNumber } = e as { pullNumber?: unknown }
-    if ('result' in ran && ran.isError !== true && typeof pullNumber === 'number') await update($, watchedPullRequest, held => (e.tool.endsWith('__subscribe_pr_activity') ? pullNumber : held === pullNumber ? null : held))
+    if (!('result' in ran) || ran.isError === true || typeof pullNumber !== 'number') return ran
+    // A subscribe that says another agent already watches the pull request succeeds, but its events never come here.
+    const subscribed = e.tool.endsWith('__subscribe_pr_activity') && !/already watching/i.test(resultText(ran.result))
+    await update($, watchedPullRequest, held => (subscribed ? pullNumber : held === pullNumber ? null : held))
     return ran
   })
 

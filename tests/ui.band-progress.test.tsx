@@ -52,6 +52,11 @@ test('a stopped turn that something will wake says there is nothing to do, and C
   await shows($, seen, 'Waiting', 'nothing to do, Claude carries on after: Run the full test suite', 'board')
   await $.classic.Stop({ stop_hook_active: false, background_tasks: [], session_crons: [{ id: 'c1', schedule: '*/5 * * * *', recurring: false, prompt: 'check CI' }] })
   await shows($, seen, 'Waiting', 'nothing to do, Claude carries on after: a scheduled wake-up', 'board')
+  await stop([{ id: 'b2', type: 'shell', status: 'running', description: 'Wait for the deploy' }])
+  // The task wakes Claude and that turn is interrupted: no Stop runs for it.
+  await $.turn.start({ turnId: 'turn-woken', text: 'The task finished.' })
+  await $.turn.complete(main('Interrupted.'))
+  await shows($, seen, 'Your turn', 'Claude stopped: press Continue, or type what to do next', 'continue')
   await stop([])
   const band = await $.ui.mount({ plugin: 'tick-it', surface: 'desktop', ...BAND, props: { ...BAND.props, isWorking: false } })
   await band.press({ key: 'continue' })
@@ -68,6 +73,16 @@ test('subscribing to a pull request with CI running is waited for, and unsubscri
   await activity('subscribe_pr_activity')
   await shows($, seen, 'Waiting for CI', 'nothing to do, Claude carries on when PR #12 reports', 'board')
   await activity('unsubscribe_pr_activity')
+  await shows($, seen, 'Your turn', 'Claude stopped: press Continue, or type what to do next', 'continue')
+})
+
+test('a subscribe that says another agent watches the pull request leaves the turn with the person', async ($, on) => {
+  const result = 'Subscribed, but a Claude agent is already watching this PR: this session will not receive events.'
+  const seen = engine(on, { lines: 12 }, true, {}, { pullRequests: [PR12({ ci: 'pending' })], toolResult: result })
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.turn.complete(main('Pushed.'))
+  await $.tool.call({ tool: 'mcp__claude-code-remote__subscribe_pr_activity', tool_use_id: 'tu-held', owner: 'acme', repo: 'web-app', pullNumber: 12 } as never)
   await shows($, seen, 'Your turn', 'Claude stopped: press Continue, or type what to do next', 'continue')
 })
 
