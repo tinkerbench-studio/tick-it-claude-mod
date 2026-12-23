@@ -27,6 +27,8 @@ const dropped = atom({ plugin: 'tick-it', key: 'dropped' } as const, [])
 const unlinked = atom({ plugin: 'tick-it', key: 'unlinked' } as const, [])
 /** Whether a turn is running: set when a prompt is submitted, cleared when the main loop's turn ends. */
 const turnRunning = atom({ plugin: 'tick-it', key: 'turnRunning' } as const, false)
+/** The prompt about to start a turn came from a peer message or a task notification (TCK-168): read at that turn's start. */
+const wakePrompt = atom({ plugin: 'tick-it', key: 'wakePrompt' } as const, false)
 /** The prompt the mod submitted to start the turn now running (with the head and changed lines it began at), so the turn's end can tell a plugin prompt from one a person typed (TCK-98). */
 const pluginPrompt = atom({ plugin: 'tick-it', key: 'pluginPrompt' } as const, null as { text: string; head: string; lines: number } | null)
 /** Consecutive plugin-prompt turns that changed nothing, and whether the loop breaker has stopped the prompts until a person types or Tick-it asks to resume. */
@@ -162,6 +164,8 @@ export const registerSession: Register = on => {
       await update($, turnRunning, () => true)
       await startHeartbeat($).catch(() => undefined)
       await update($, wrote, () => false)
+      // One delivered into a running turn (turnId) starts no turn of its own.
+      if (e.turnId === undefined) await update($, wakePrompt, () => e.origin.kind === 'peer' || e.origin.kind === 'task-notification')
       // A prompt the mod did not submit is a person's: the plugin-prompt loop count starts again, and prompts may follow (TCK-98).
       // The mod's own prompt matches once: the same text typed again in that turn is a person's.
       const mine = await read($, pluginPrompt)
