@@ -43,6 +43,7 @@ const resumeAsked = atom({ plugin: 'tick-it', key: 'resumeAsked' } as const, fal
 /** See hooks/work.ts: the mod's own prompts stop while this says stopped. */
 const promptLoop = atom({ plugin: 'tick-it', key: 'promptLoop' } as const, { count: 0, stopped: false })
 const lastNext = atom({ plugin: 'tick-it', key: 'lastNext' } as const, null as string | null)
+const settling = atom({ plugin: 'tick-it', key: 'settling' } as const, null as string | null)
 
 // ---- Stewarding --------------------------------------------------------------
 // When a ticket is built (/tick-it done), tick-it steers it to completion in the
@@ -1317,13 +1318,14 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     await decided($, 'debug', 'round-not-started', { ticket: t.id, round, why: all.length === 0 ? 'no-skills' : sized.length === 0 ? 'no-skill-for-size' : 'no-skill-for-paths' })
     const untouched = listing ? ', and its change touches nothing that runs one whatever the size' : ''
     const none = all.length === 0 ? `No review skills in ${SKILLS_DIR}.` : sized.length === 0 ? `None of the review skills in ${SKILLS_DIR} (${all.map(f => f.folder).join(', ')}) review a ticket of size ${size}${untouched}.` : `No changed file matches the paths of the review skills for size ${size} (${sized.map(f => f.folder).join(', ')})${untouched}.`
-    const hold = await heldAfterClean($, t.id, round)
-    if (hold !== undefined) {
-      await stopHeld($, { ticket: t.id, round, phase: 'reviewing', maxRounds: limit }, hold)
-      return `${none} Not clean: Tick-it holds ${t.id} back: ${hold}`
-    }
-    // Its notice waits for Tick-it's answer to the move (TCK-164): a move it refuses is not told as done.
-    await setSteward($, { ticket: t.id, round, phase: 'done', maxRounds: limit, note: none, unreviewed: true }, undefined, { silent: true })
+    const held = await whileSettling($, async () => {
+      const hold = await heldAfterClean($, t.id, round)
+      if (hold !== undefined) await stopHeld($, { ticket: t.id, round, phase: 'reviewing', maxRounds: limit }, hold)
+      // Its notice waits for Tick-it's answer to the move (TCK-164): a move it refuses is not told as done.
+      else await setSteward($, { ticket: t.id, round, phase: 'done', maxRounds: limit, note: none, unreviewed: true }, undefined, { silent: true })
+      return hold
+    })
+    if (held !== undefined) return `${none} Not clean: Tick-it holds ${t.id} back: ${held}`
     const why = await setStatus($, t.id, 'Done', sized.length === 0 ? 'Done without review: no review skill applies to this ticket.' : 'Done without review: no changed file matches the paths of any review skill that applies to this ticket.')
     await tellUnreviewed($, t.id, round - 1, none, why)
     if (why !== undefined) return `${none} Tick-it did not take ${t.id} to Done: ${why}.`
@@ -1615,20 +1617,43 @@ export async function readHold($: EngineInterface, id: string): Promise<{ heldBa
   return { ...(heldBack === '' ? {} : { heldBack }), ...(queueHold === '' ? {} : { queueHold }) }
 }
 
+/** Whether the hold is only this session not having said done: Tick-it's wording for a latest session that is still at work or waiting. A stopped one is a stop, and holds. */
+const ownUnfinished = (hold: string | undefined, session: string) => hold !== undefined && ['starting', 'working', 'reviewing', 'fixing', 'waiting'].some(status => hold === `Its latest session (${session}) is ${status}, not done.`)
+
 /**
  * Tick-it's hold on a ticket whose round is clean, read before the mod calls it clean or done; undefined when there is none (queueHold is only logged: a pull request waits out of the queue for ordinary reasons).
  * While this session has not reported done, the hold names it (`(s_…)`) and hides any other: the session then reports done with no claim of a clean round, and the ticket is read again.
+ * A hold still saying only that this session is not done is reported done and read once more, and after that is no hold: the mod does not stop a clean round on its own status (TCK-181). A done Tick-it refuses is the hold instead.
+ * The round is settling from here until the caller clears `settling`, so no other report says the session is at work.
  */
 async function heldAfterClean($: EngineInterface, id: string, round: number): Promise<string | undefined> {
+  await update($, settling, () => id)
   let hold = await readHold($, id)
   const started = await read($, startedSession)
-  if (started !== null && started.ticket === id && hold.heldBack?.includes(`(${started.id})`) === true) {
-    await report($, 'done', `Review round ${round} ended; checking whether Tick-it holds ${id} back.`, true)
+  const session = started !== null && started.ticket === id ? started.id : undefined
+  // A done Tick-it refuses is not sent again: a repeat of the refusal stops the session.
+  let refused: string | undefined
+  const sayDone = async () => {
+    const sent = await report($, 'done', `Review round ${round} ended; checking whether Tick-it holds ${id} back.`, true)
+    if (sent?.doneRefused !== undefined) refused = sent.doneRefused.replace(/[\p{Cc}\s]+/gu, ' ').trim().slice(0, 300)
     hold = await readHold($, id)
   }
+  if (session !== undefined && hold.heldBack?.includes(`(${session})`) === true) await sayDone()
+  if (refused === undefined && session !== undefined && ownUnfinished(hold.heldBack, session)) await sayDone()
   const reason = hold.heldBack ?? hold.queueHold
   if (reason !== undefined) await log($, 'warn', 'held-back-after-clean', { ticket: id, round, reason: reason.replace(/[^A-Za-z0-9_.:#/,-]+/g, '-').slice(0, 100) })
-  return hold.heldBack
+  if (session === undefined || !ownUnfinished(hold.heldBack, session)) return hold.heldBack
+  // The own status stands because Tick-it would not take the done: that refusal is why the round stops.
+  return refused === undefined ? undefined : `it refused the done report: ${refused}`
+}
+
+/** Runs what settles a round, then lets the session report as usual again, however it ended. */
+async function whileSettling<T>($: EngineInterface, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run()
+  } finally {
+    await update($, settling, () => null)
+  }
 }
 
 /** The mod stops on a hold, naming it: the ticket stays where it is and nothing calls it clean or done. */
@@ -1829,6 +1854,10 @@ async function reviewedRounds($: EngineInterface, ticket: string): Promise<numbe
  * With `withoutReviewers` no reviewer ran for this round (the budget had no room for one after a fix of the pull request alone): the round is settled on the pull request, so it is clean or it stops, and it asks for no further fix.
  */
 export async function settleRound($: EngineInterface, s: Steward, withoutReviewers = false) {
+  await whileSettling($, () => settle($, s, withoutReviewers))
+}
+
+async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean) {
   await failLostRuns($, s.ticket)
   const runs = (await hereRuns($)).filter(r => r.ticket === s.ticket && r.round === s.round)
   if (runs.some(r => r.status === 'running')) return

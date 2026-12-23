@@ -138,6 +138,8 @@ export type Net = {
   mergeQueue?: boolean
   /** What report_session answers as the session's instructions, such as resolving a merge conflict. */
   reportInstructions?: string[]
+  /** Called as each call reaches Tick-it; a promise it returns holds the answer back until it settles, so something else can run meanwhile (TCK-181). */
+  during?: (tool: string, args: Record<string, unknown>) => Promise<unknown> | undefined
   /** A report_session call that carries a heartbeat is refused with this text (a Tick-it without the field). */
   heartbeatRefusal?: string
   /** The next this many report_session calls are refused (Tick-it is down). */
@@ -210,7 +212,7 @@ export const engine = (
           : // As the engine answers a server outside the plugin's own manifest.
             { isConnected: false as const, reason: 'unlisted' as never, message: `${e.server} is not in the manifest` },
   }))
-  on('mcp.call', (_$, e) => {
+  const serve = (e: { server: string; tool: string; args: unknown }) => {
     // Only the servers the session runs can be called; `only` is the one a cloud session has.
     if (net.connected === false || (net.only !== undefined && e.server !== net.only)) throw new Error(`no MCP server ${e.server}`)
     if (e.tool !== 'record_runs') {
@@ -330,6 +332,10 @@ export const engine = (
     return {
       value: answered.isError ? { isError: true, content: [{ type: 'text', text: answered.text ?? '' }] } : { isError: false, content: [{ type: 'text', text: JSON.stringify({ accepted, rejected, ...net.recordExtra }) }] },
     }
+  }
+  on('mcp.call', (_$, e) => {
+    const held = net.during?.(e.tool, e.args as Record<string, unknown>)
+    return (held === undefined ? serve(e) : held.then(() => serve(e))) as never
   })
   let clock = 1_000
   seen.advance = ms => {

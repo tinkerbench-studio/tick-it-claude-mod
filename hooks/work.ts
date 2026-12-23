@@ -63,6 +63,10 @@ const haltAfterNotice = atom({ plugin: 'tick-it', key: 'haltAfterNotice' } as co
 const handedOver = atom({ plugin: 'tick-it', key: 'handedOver' } as const, [] as string[])
 /** link_pull_request calls Tick-it has not taken yet: sent again with the outbox. */
 const unlinked = atom({ plugin: 'tick-it', key: 'unlinked' } as const, [])
+/** The ticket whose clean round is settling (heldAfterClean, hooks/reviews.ts): no report says this session is at work on it, or its done would be overwritten before Tick-it's hold is read (TCK-181). */
+const settling = atom({ plugin: 'tick-it', key: 'settling' } as const, null as string | null)
+/** Done and stopped reports on their way to Tick-it: the started session still shows the status before them, which the heartbeat must not send after them (TCK-181). */
+const closing = atom({ plugin: 'tick-it', key: 'closing' } as const, 0)
 
 /** Whether a report_session call is the breakdown session's own: the mod reports for every other session. */
 export async function reportsForItself($: Parameters<typeof read>[0], input: unknown) {
@@ -565,7 +569,7 @@ export async function submitPrompt($: EngineInterface, text: string, opts: { kin
  * cannot be sent is not retried, since the next one says the same and more; a stop is the exception:
  * it carries the need, so one that cannot be sent is kept and sent again with the outbox.
  */
-export async function report($: EngineInterface, status: StartedSession['status'], summary?: string, force = false, stop?: StopReport): Promise<Called | undefined> {
+export async function report($: EngineInterface, status: StartedSession['status'], summary?: string, force = false, stop?: StopReport): Promise<(Called & { doneRefused?: string }) | undefined> {
   const s = await read($, startedSession)
   if (s === null) return undefined
   // Stopped by a backstop (TCK-99): the stop report itself goes, nothing after it until a person types.
@@ -585,7 +589,11 @@ export async function report($: EngineInterface, status: StartedSession['status'
     ...(summary === undefined ? {} : { summary: summary.slice(0, 500) }),
     ...(stop === undefined ? {} : { stop: { code: stop.code, ...(stop.skills === undefined ? {} : { skills: stop.skills }), ...(stop.round === undefined ? {} : { round: stop.round }), ...(stop.head === undefined ? {} : { head: stop.head }), ...(stop.failure === undefined ? {} : { failure: stop.failure }) }, ...(stop.need === undefined ? {} : { needsHuman: { kind: stop.need.kind, note: stop.need.note.slice(0, 200) } }) }),
   }
+  // While a clean round settles, only the done or the stop speaks for the session.
+  if (stop === undefined && (status === 'working' || status === 'reviewing' || status === 'fixing') && (await read($, settling)) === s.ticket) return void (await noteTurn($, { report: 'skipped', reportWhy: 'settling', status }, true))
   const send = (body: Record<string, unknown>) => callTickit($, REPORT_TOOL, body).catch(() => ({ ok: false as const, why: 'unreachable' }))
+  const ends = status === 'done' || status === 'stopped' ? 1 : 0
+  await update($, closing, n => n + ends)
   let sent: Called = await send(args)
   const doneRefused = status === 'done' && !sent.ok && sent.refused === true ? sent : undefined
   // With a question open, a done Tick-it refuses (behind, conflicting) goes as waiting: neither working nor stopped.
@@ -600,6 +608,8 @@ export async function report($: EngineInterface, status: StartedSession['status'
   if (status === 'stopped') await update($, promptLoop, v => ({ ...v, stopped: true }))
   const next = { ...s, status, ...(summary === undefined ? {} : { summary: summary.slice(0, 500) }), reportedAt: sent.ok ? now : s.reportedAt, ...(status === 'waiting' ? { waitingLines: await read($, diffLines) } : {}), ...(stop?.code === STOP_CODES.personStopped ? { asked: undefined } : {}) }
   await update($, startedSession, () => next)
+  // The started session shows the status now, so the heartbeat reads it.
+  await update($, closing, n => n - ends)
   await $.store.set(STARTED_KEY, next)
   // A stop that did not get through keeps its need; one that did, or a live report after it, makes the waiting one stale.
   const waiting = (await read($, unsentStops)).filter(w => w.session !== s.id)
@@ -633,7 +643,8 @@ export async function report($: EngineInterface, status: StartedSession['status'
     if (fresh) await update($, pendingInstructions, pending => (pending.includes(text) ? pending : [...pending, text]))
   }
 
-  return sent
+  // With a question open a refused done goes again as waiting, so the answer alone does not show the refusal.
+  return doneRefused === undefined ? sent : { ...sent, doneRefused: doneRefused.why }
 }
 
 /** The timer that asks for the approval answer while the session is idle (TCK-95): one at a time, cancelled when the session stops waiting or ends. */
@@ -812,6 +823,8 @@ export async function startHeartbeat($: EngineInterface): Promise<void> {
       const quiet = Object.values(counts).every(n => n === 0)
       if (quiet && now - beat.sentAt < QUIET_BEAT_MS) return
       await update($, heartbeat, v => ({ ...v, toolCalls: 0, filesWritten: 0, commands: 0, sentAt: now }))
+      // A done or stopped report on its way is not yet in the started session, so this beat waits, keeping its counts.
+      if ((await read($, closing)) > 0) return void (await update($, heartbeat, v => ({ ...v, toolCalls: v.toolCalls + beat.toolCalls, filesWritten: v.filesWritten + beat.filesWritten, commands: v.commands + beat.commands, sentAt: beat.sentAt })))
       // The status is read again just before the send: a report made meanwhile (turn end, waiting) is not overwritten by a stale one.
       const now2 = (await read($, startedSession)) ?? s
       const sent = await callTickit($, REPORT_TOOL, { repository: s.repository, session: s.id, status: now2.status, ...(s.summary === undefined ? {} : { summary: s.summary }), heartbeat: counts })
