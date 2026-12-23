@@ -288,6 +288,11 @@ export type ResumeState = {
 }
 
 declare module 'claude-code' {
+  interface PluginComponents {
+    /** The row `tick-it.round`, the chat's notice of how a review round ended (hooks/notice.ts). */
+    'tick-it': { round: { text: string } }
+  }
+
   interface PluginState {
     'tick-it': {
       tickets: Ticket[]
