@@ -42,7 +42,7 @@ export async function restoreResume($: EngineInterface): Promise<void> {
     // The ticket in hand keeps the repository it was saved with.
     const inHand = saved.current ?? saved.steward?.ticket ?? saved.reviewNext
     if (typeof inHand === 'string') await update($, takenIn, () => ({ ticket: inHand, repository: saved.repository, ...(typeof saved.local === 'string' ? { local: saved.local } : {}) }))
-    // Its reviewers belonged to the old process and no agent is left to answer: restored as fixing, one round back, so the turn's end starts that same round again (a fixing steward at round r starts round r + 1).
+    // Its reviewers belonged to the old process and no agent is left to answer: restored as fixing, one round back, so the turn's end starts that same round again (a fixing steward at round r starts round r + 1). When the head has moved since that round's finished runs, startRound gives it the next number instead.
     const held = saved.steward
     // A prompt queued in the old process is gone with it, so no turn's start would ever end the wait for it (TCK-152).
     if (typeof held === 'object' && held !== null && (await read($, steward)) === null) await update($, steward, () => ({ ...(held.phase === 'reviewing' ? { ...held, phase: 'fixing' as const, round: Math.max(0, held.round - 1) } : held), queued: undefined, ciWait: undefined }) as Steward)

@@ -203,3 +203,34 @@ test('a steward that was waiting for CI is restored without the wait, and its ro
   expect(seen.spawned.map(a => a.description)).toEqual(['tick-it review: principal on TCK-143, round 2'])
   expect(seen.server.find(t => t.key === 'TCK-143')!.status).toBe('Done')
 })
+
+// A resumed round whose head moved since its first start (TCK-183): the checkout is at ab12…, the first start's runs at OLD.
+const OLD = 'ef56'.repeat(10)
+const interrupted = () => ({ ticket: 'TCK-143', round: 2, phase: 'reviewing', maxRounds: 4 })
+const resumedRound = async ($: Parameters<typeof start>[0] & { turn: { complete: (e: never) => Promise<unknown> } }, on: Parameters<typeof engine>[0], over: Record<string, unknown>, timeline?: Record<string, unknown>[]) => {
+  const seen = engine(on, { lines: 4, stored: { ...store({ current: null, baseCommit: null, steward: interrupted() }), ...over } }, true, PRINCIPAL_ONLY, timeline === undefined ? {} : { timeline })
+  seen.server.find(t => t.key === 'TCK-143')!.status = 'In review'
+  await start($)
+  await $.turn.complete(finishTurn(undefined, 'Carried on.') as never)
+  return seen
+}
+const recordedAt = (headSha: string) => [{ type: 'review', round: 2, agents: [{ skill: 'principal', blocking: 0, headSha }] }]
+const localRun = (over: Record<string, unknown>) => ({ agentId: 'old-1', repository: 'acme/web-app', ticket: 'TCK-143', epic: 'One-page checkout', round: 2, skill: 'tests', model: 'claude-sonnet-5-5', startedAt: 0, status: 'done', headSha: OLD, blocking: 1, findings: ['BLOCKING: the old head is wrong'], ...over })
+
+test('a resumed round whose head differs from that of its runs in Tick-it starts under the next round number (TCK-183)', async ($, on) => {
+  const seen = await resumedRound($, on, {}, recordedAt(OLD))
+  expect(seen.spawned.map(a => a.description)).toEqual(['tick-it review: principal on TCK-143, round 3'])
+})
+
+test('a resumed round on the head of its runs in Tick-it keeps its number (TCK-183)', async ($, on) => {
+  const seen = await resumedRound($, on, {}, recordedAt('ab12'.repeat(10)))
+  expect(seen.spawned.map(a => a.description)).toEqual(['tick-it review: principal on TCK-143, round 2'])
+})
+
+test('a resumed round that moved off the head of a finished local run does not settle on that run’s findings (TCK-183)', async ($, on) => {
+  const seen = await resumedRound($, on, { reviews: [localRun({})] })
+  expect(seen.spawned.map(a => a.description)).toEqual(['tick-it review: principal on TCK-143, round 3'])
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  expect(seen.submitted.join('\n')).not.toContain('the old head is wrong')
+  expect(seen.server.find(t => t.key === 'TCK-143')!.status).toBe('Done')
+})
