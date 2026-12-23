@@ -167,6 +167,8 @@ export type Net = {
   recordExtra?: Record<string, unknown>
   /** What a Tick-it tool call hands back to Claude as its result (a JSON text); 'ok' when absent. */
   toolResult?: string
+  /** That result is a failed call's. */
+  toolFails?: boolean
   /** link_pull_request cannot reach Tick-it while this is true. */
   linkRefused?: boolean
   /** Tick-it answers link_pull_request with an error while this is true. */
@@ -491,7 +493,7 @@ export const engine = (
     return <Box />
   })
   on('prompt.compose', () => ({ sections: [{ id: 'intro', text: 'base', scope: 'shared' as const }] }))
-  on('tool.call', () => ({ result: net.toolResult ?? 'ok' }) as never)
+  on('tool.call', () => ({ result: net.toolResult ?? 'ok', ...(net.toolFails ? { isError: true } : {}) }) as never)
   // The commit checked out: a `git checkout -B <branch> FETCH_HEAD` moves it to what `git fetch` gave (`remoteHead`).
   let head = 'ab12'.repeat(10)
   on('process.run', (_$, e) => {
