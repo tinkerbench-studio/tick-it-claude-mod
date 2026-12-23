@@ -70,3 +70,31 @@ test("the ticket pane lists what the ticket waits on and blocks; pressing one sh
   expect(await pane.find({ type: 'Text', text: 'TCK-151 Saved cards: list + delete endpoint' })).toBeDefined()
   await pane.unmount()
 })
+
+test('a session in a repository with tickets opens the board pane unasked', async ($, on) => {
+  const seen = engine(on, { lines: 0 })
+  await start($)
+  expect(seen.opened).toContain(PANE.requestId)
+})
+
+test('a resumed started session in a folder with no GitHub origin opens no pane, though its board is read', async ($, on) => {
+  // The saved session gives the folder its repository, so the board read succeeds: only the missing origin holds the pane back.
+  const started = { id: 's_abc12345', repository: 'acme/web-app', ticket: 'TCK-151', status: 'working', reportedAt: 0, claudeSession: 'session-1' }
+  const seen = engine(on, { lines: 0, origin: null, stored: { 'started-session': started } })
+  await start($)
+  expect(seen.ticketCalls.map(c => c.tool)).toContain('list_tickets')
+  expect(seen.opened).toEqual([])
+})
+
+test('a session in a repository with an empty board opens no pane', async ($, on) => {
+  const seen = engine(on, { lines: 0 })
+  seen.server = []
+  await start($)
+  expect(seen.opened).toEqual([])
+})
+
+test('a session whose board cannot be read opens no pane, though a board is cached', async ($, on) => {
+  const seen = engine(on, { lines: 0, stored: { tickets: [{ id: 'TCK-143' }], 'tickets-repository': 'acme/web-app' } }, true, {}, { listFails: true })
+  await start($)
+  expect(seen.opened).toEqual([])
+})
