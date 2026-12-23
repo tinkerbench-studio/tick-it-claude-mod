@@ -187,8 +187,8 @@ test('after a clean round the mod reads the ticket once and warns held-back-afte
   const warns = log.lines().filter(l => l.includes('held-back-after-clean'))
   expect(warns).toHaveLength(1)
   expect(warns[0]).toContain(' warn held-back-after-clean ticket=TCK-143 round=1 reason=No-review-has-been-recorded')
-  // The acceptance read and the one hold read: the hold is read once.
-  expect(reads() - before).toBe(2)
+  // The acceptance read, the one hold read and the notice's read of the spend (TCK-164): the hold is read once.
+  expect(reads() - before).toBe(3)
 })
 
 test('heldBack and queueHold as Tick-it sends them, plain strings, are the reason', async ($, on) => {

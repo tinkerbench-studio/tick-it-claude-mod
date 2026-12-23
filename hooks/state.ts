@@ -51,6 +51,8 @@ export const ASK_TOOL = 'ask_question'
 /** What Tick-it's instructions say of an approval request (apps/mcp/src/approval-delivery.ts): the answer, or a stale request to raise again. */
 /** Tick-it's instruction that hands a session the answer to a question it asked (answerQuestionText in apps/mcp/src/needs.ts of tinkerbench-studio/tick-it). */
 export const QUESTION_ANSWER = / answered the question you asked on /
+/** The notice that a review report was not recorded: the mod writes it, and it goes with the next prompt as an answered question does (TCK-175). */
+export const UNRECORDED_REPORT = / was not recorded, so it counts for nothing/
 export const APPROVAL_MESSAGE = /Approval request \S+ (?:\(.*?\) was answered: |is stale: )/
 /** The ids (`ar_…`) of the requests the answers handed to the session name, so the pane stops showing an answer the session has taken. */
 export const answeredIds = (texts: string[]): string[] => texts.flatMap(t => [...t.matchAll(/Approval request (\S+) \(.*?\) was answered: /g)].map(m => m[1]))
@@ -158,7 +160,7 @@ export const MAX_FINDINGS = 200
 // ---- Tick-it, the server -----------------------------------------------------
 
 /** This mod's version, sent with get_mod_config (the server requires it). Kept equal to `version` in .claude-plugin/plugin.json: checks/contract-fixtures.test.mjs fails when they differ. */
-export const MOD_VERSION = '0.50.59'
+export const MOD_VERSION = '0.50.60'
 
 /** Store key a test sets to run the hook as another release (tests/prerelease-version.test.tsx); nothing in the mod writes it, so a real session sends MOD_VERSION. */
 export const MOD_VERSION_TEST_KEY = 'mod-version-for-test'

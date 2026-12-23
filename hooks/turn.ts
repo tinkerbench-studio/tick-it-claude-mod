@@ -4,7 +4,7 @@ import type { ReviewRun, ReviewUsage, WorkRun } from '../types'
 import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS, RERUN_TOOL, STOP_CODES } from './state'
 import { findCurrent, refreshPullRequest, statusOnTickit, showStatus } from './board'
 import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish, stopHeartbeat, parkOnQuestion, handOverQuestionAnswer, releaseHold } from './work'
-import { gaveVerdict, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, checkoutProblem, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere, askForTurn } from './reviews'
+import { gaveVerdict, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, checkoutProblem, readFindings, readVerdicts, parseFinding, saveReviews, setSteward, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere, askForTurn, recordedReviews, lastRecordedRound, otherReviewingSession } from './reviews'
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
 import { checkoutDir, runThere } from './tickit'
@@ -54,6 +54,29 @@ async function unrecorded($: EngineInterface, agentId: string, ticket: string | 
   await update($, pendingInstructions, pending => (pending.includes(text) ? pending : [...pending, text]))
   $.ui.toast(`tick-it: a review${ticket === undefined ? '' : ` of ${ticket}`} ${whose} was not recorded.`)
   await log($, 'warn', 'review-not-recorded', { ticket: ticket ?? 'none', agentId })
+}
+
+/**
+ * Whether the VERDICT of a time-boxed run is still recorded (TCK-175): its round is the ticket's current one, Tick-it has no later round and no run of this
+ * skill in this round, the skill was not started again after it, no other session is live on the ticket, and the checkout is at the run's head. `under-fix`: a fix for the round may have moved the
+ * head since. Undefined for a run that is not recorded.
+ */
+async function lateReport($: EngineInterface, run: ReviewRun, answer: string, reason: string): Promise<'record' | 'under-fix' | undefined> {
+  if (run.status !== 'failed' || run.timeBox !== true) return undefined
+  const open = run.earlier === undefined ? 0 : readVerdicts(answer, run.earlier).filter(v => v.verdict === 'open').length
+  if (!gaveVerdict(answer, reason, readFindings(answer).blocking.length + open)) return undefined
+  const s = await read($, steward)
+  if (s === null || s.ticket !== run.ticket || s.round !== run.round) return undefined
+  // A reviewer started again after this run (an `incomplete` round) answers for the skill in its place: two runs of one skill would be sent, and the newer one decides the round.
+  const all = await read($, reviews)
+  if (all.slice(all.findIndex(r => r.agentId === run.agentId) + 1).some(r => r.ticket === run.ticket && r.round === run.round && r.skill === run.skill)) return undefined
+  // A time-boxed run is never sent, so a run of this skill in this round on Tick-it is another session's, and Tick-it would refuse this one. Unreadable, Tick-it judges the run itself.
+  const recorded = await recordedReviews($, run.ticket)
+  if (recorded !== undefined && (lastRecordedRound(recorded) > run.round || recorded.some(r => r.round === run.round && r.agents.some(a => a.skill === run.skill)))) return undefined
+  if ((await otherReviewingSession($, run.ticket, true)) !== undefined) return undefined
+  if (s.phase === 'fixing' || s.fixing === true) return 'under-fix'
+  await refreshPullRequest($, run.ticket).catch(() => update($, pullRequestError, () => 'could not read the pull request'))
+  return (await checkoutProblem($, run.headSha)) === undefined ? 'record' : undefined
 }
 
 export const registerTurn: Register = on => {
@@ -279,7 +302,7 @@ export const registerTurn: Register = on => {
         // Tick-it suggests breaking the ticket down: no further fix round starts. Claude offers the breakdown to the person, and r starts the next round if they decline.
         const note = `Breakdown suggested for ${fixingNow.ticket} after ${fixingNow.round} rounds; it stays In review until you decide (r starts round ${fixingNow.round + 1}).`
         // The offer is a turn of its own: fixing stays true while it runs, as for the stop button, so r then waits for its end rather than queueing a turn of nothing to fix.
-        await setSteward($, { ...withoutStopMarks(fixingNow), phase: 'stopped', note, fixing: true })
+        await setSteward($, { ...withoutStopMarks(fixingNow), phase: 'stopped', note, fixing: true }, undefined, { todo: `accept or decline the suggested breakdown; if you decline it, press r to start round ${fixingNow.round + 1}` })
         // Bounded, so the gap never holds the offer; only a backstop's stop does, and the suggestion then stays queued (TCK-99).
         const offered = await submitPrompt($, suggested.join('\n\n'), { kind: 'breakdown', allowStopped: true, bounded: true })
         if (offered !== 'held' && offered !== 'waits') await update($, pendingInstructions, pending => pending.filter(i => !i.startsWith(BREAKDOWN_SUGGESTION)))
@@ -346,8 +369,9 @@ export const registerTurn: Register = on => {
       await unrecorded($, e.agentId, ticket, 'by an agent tick-it did not start', found)
       return done
     }
-    // A run already ended (its time box, a lost agent, or an answer taken before) takes no other answer.
-    if (run.status !== 'running') {
+    // A run already ended (a lost agent, or an answer taken before) takes no other answer; a time-boxed one's verdict is taken while its round and head still stand (TCK-175).
+    const late = run.status === 'running' ? undefined : await lateReport($, run, e.answer, e.reason)
+    if (run.status !== 'running' && late === undefined) {
       if (e.answer.trim() !== '') await saveReport($, run, e.answer)
       if (e.reason === 'answer' && readVerdict(e.answer) !== undefined) await unrecorded($, e.agentId, run.ticket, `by a ${run.skill} run that had already ended`, [run.skill])
       return done
@@ -374,11 +398,12 @@ export const registerTurn: Register = on => {
     // With nothing else blocking it is failed and records no verdict, so the round waits for the commit; with blocking findings of its own, a closed finding stays open.
     let voided: string | undefined
     const closes = verdicts.some(v => v.verdict !== 'open')
+    // A late answer during a fix is judged on the round's head, which the fix may have moved the checkout from: it is never failed for that, but closes no earlier blocker from a changed checkout.
     if (closes || (found.blocking.length === 0 && verdicts.length === 0 && gaveVerdict(e.answer, e.reason, 0))) {
       await refreshPullRequest($, run.ticket).catch(() => update($, pullRequestError, () => 'could not read the pull request'))
       const problem = await checkoutProblem($, run.headSha)
       if (problem !== undefined) {
-        if (found.blocking.length === 0 && !verdicts.some(v => v.verdict === 'open')) {
+        if (late !== 'under-fix' && found.blocking.length === 0 && !verdicts.some(v => v.verdict === 'open')) {
           voided = problem
           verdicts = []
         } else verdicts = verdicts.map(v => (v.verdict === 'open' ? v : { ...v, verdict: 'open' as const, reason: `Not confirmed: ${problem}.`.slice(0, 500) }))
@@ -426,6 +451,7 @@ export const registerTurn: Register = on => {
               ...r,
               model,
               status,
+              ...(late === undefined ? {} : { failure: undefined, tail: undefined, timeBox: undefined }),
               ...(voided === undefined ? {} : { voided }),
               // A run asked only for its verdict line keeps the first answer's file, the full report; its own answer is saved beside it.
               ...(reportFile === undefined || r.report !== undefined ? {} : { report: reportFile }),
@@ -458,6 +484,14 @@ export const registerTurn: Register = on => {
     const reviewing = await read($, steward)
     if (retry !== undefined) return done
     if (reviewing !== null && reviewing.ticket === run.ticket && reviewing.round === run.round && reviewing.phase === 'reviewing') await settleRound($, reviewing)
+    // The round stopped for want of this verdict (TCK-175): it is settled again. A person's stop, a fix under way and a backstop's stop stay as they are.
+    else if (late === 'record' && reviewing?.stoppedBy === 'mod' && reviewing.noVerdict?.includes(run.skill) === true && reviewing.ticket === run.ticket && reviewing.round === run.round && (await stoppedBy($)) === null) {
+      // The stop's report held the mod's own prompts back.
+      await update($, promptLoop, () => ({ count: 0, stopped: false }))
+      const reopened = { ...reviewing, phase: 'reviewing' as const, stoppedBy: undefined, noVerdict: undefined, note: undefined }
+      await setSteward($, reopened)
+      await settleRound($, reopened)
+    }
 
     return done
     } finally {

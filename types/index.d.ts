@@ -255,6 +255,8 @@ export type Steward = {
   unticked?: true
   /** Done with no reviewer applying, so the band does not call it reviewed (TCK-159). */
   unreviewed?: true
+  /** Stopped because these reviewers gave no VERDICT: a late one from any of them settles the round again (TCK-175). */
+  noVerdict?: string[]
   /** Tick-it said (sessionStopped) that its session is stopped: the pane shows it until a report says otherwise. */
   tickitStopped?: string
   /** The round holds `held` reviewers back until CI finishes on `head` (TCK-157), since `since`; the round settles only once they have started. */
@@ -286,6 +288,11 @@ export type ResumeState = {
 }
 
 declare module 'claude-code' {
+  interface PluginComponents {
+    /** The row `tick-it.round`, the chat's notice of how a review round ended (hooks/notice.ts). */
+    'tick-it': { round: { text: string } }
+  }
+
   interface PluginState {
     'tick-it': {
       tickets: Ticket[]

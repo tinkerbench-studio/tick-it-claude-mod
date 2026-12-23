@@ -14,6 +14,7 @@ import type { Changes, Touched } from './security-areas'
 import { log, quote, redact } from './log'
 import { uploadReports } from './upload-reports'
 import { saveResume } from './resume'
+import { postNotice, stopTodo } from './notice'
 import { preReviewLines } from './pre-checks'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
@@ -770,7 +771,9 @@ async function checkCiWait($: EngineInterface): Promise<void> {
   const problem = open ? await checkoutProblem($, head) : undefined
   if (problem !== undefined) {
     if (running || !(await waiting())) return
-    await awaitCommit($, { ...rest, round: runs.length > 0 ? s.round : s.round - 1 }, problem)
+    // Reviewers that already answered make this a round that ends here, so the chat is told (TCK-164). With none, the round never ran.
+    const blocking = newest.reduce((n, r) => n + (r.blocking ?? 0), 0)
+    await awaitCommit($, { ...rest, round: runs.length > 0 ? s.round : s.round - 1 }, problem, runs.length === 0 ? undefined : asked => tellAsked($, s.ticket, s.round, `not clean: ${problem}; Claude is asked to commit and push`, asked, blocking))
     return
   }
   const t = (await read($, tickets)).find(one => one.id === s.ticket)
@@ -835,15 +838,17 @@ async function decided($: EngineInterface, level: 'debug' | 'warn', event: strin
 
 /** The steward as a person's action leaves it: what marks a stop the mod made, or the review of a fix after it, belongs to that stop only. */
 export const withoutStopMarks = (s: Steward): Steward => {
-  const { stoppedBy: _by, byPerson: _person, afterStop: _after, tickitStopped: _said, waitingOn: _waiting, unticked: _unticked, unreviewed: _unreviewed, ciWait: _ci, unfixed: _unfixed, ...rest } = s
+  const { stoppedBy: _by, byPerson: _person, afterStop: _after, tickitStopped: _said, waitingOn: _waiting, unticked: _unticked, unreviewed: _unreviewed, noVerdict: _noVerdict, ciWait: _ci, unfixed: _unfixed, ...rest } = s
   return rest
 }
 
 /** `stop`: why the mod stopped, sent in the same report_session call as the status and the need (the typed stop); with no Tick-it session to report to, the need goes with set_needs_human as before. */
-export async function setSteward($: EngineInterface, next: Steward | null, stop?: StopReport) {
+export async function setSteward($: EngineInterface, next: Steward | null, stop?: StopReport, said: { blocking?: number; detail?: string; todo?: string; silent?: boolean } = {}) {
   const from = await read($, steward)
   // A rerun's mark outlives every steward of its ticket, whatever stopped it or kept a round from starting: only one that says `rerun` itself changes or clears it.
-  const marked = next !== null && from?.ticket === next.ticket && from.rerun !== undefined && !('rerun' in next) ? { ...next, rerun: from.rerun } : next
+  const carried = next !== null && from?.ticket === next.ticket && from.rerun !== undefined && !('rerun' in next) ? { ...next, rerun: from.rerun } : next
+  // A new stop of another kind is not the one a late verdict may settle again (TCK-175).
+  const marked = carried !== null && stop !== undefined && stop.code !== STOP_CODES.reviewerNoVerdict ? { ...carried, noVerdict: undefined } : carried
   await update($, steward, () => marked)
   // TCK-111: each change of phase, round or status, caused by the round decision logged just before it.
   if (next !== null && (from?.phase !== next.phase || from?.round !== next.round)) {
@@ -866,12 +871,44 @@ export async function setSteward($: EngineInterface, next: Steward | null, stop?
   }
   // Stewarding ended with no Tick-it session whose report would upload (TCK-167).
   if ((next?.phase === 'done' || next?.phase === 'stopped') && (await read($, startedSession))?.ticket !== next.ticket) await uploadReports($, next.ticket)
+  // TCK-164: each stop and each finish adds its notice to the chat, once: the same steward written again adds none.
+  if (said.silent === true || next === null || (next.phase !== 'stopped' && next.phase !== 'done')) return
+  if (from !== null && from.ticket === next.ticket && from.phase === next.phase && from.round === next.round && from.note === next.note) return
+  const outcome = next.phase === 'stopped' ? 'stopped' : next.unticked === true ? 'clean, but not reviewed' : next.unreviewed === true ? 'done without review' : 'clean'
+  const todo = said.todo ?? (next.noCheckout === true ? 'check out the ticket’s repository in this session; the review starts when a turn ends with it found' : next.phase === 'stopped' ? stopTodo(next.ticket, stop?.code, stop?.need?.kind) : undefined)
+  await tellRound($, next.ticket, next.round, outcome, { blocking: said.blocking, detail: said.detail ?? next.note, todo })
+}
+
+/** The chat's notice of how a round ended (TCK-164), with the spend Tick-it gives now; without `blocking`, the count of the round's own reviewers. */
+async function tellRound($: EngineInterface, ticket: string, round: number, outcome: string, said: { blocking?: number; detail?: string; todo?: string }): Promise<void> {
+  const blocking = said.blocking ?? (await hereRuns($)).filter(r => r.ticket === ticket && r.round === round).reduce((n, r) => n + (r.blocking ?? 0), 0)
+  const t = (await read($, tickets)).find(one => one.id === ticket)
+  const size = t === undefined ? undefined : await actualSizeOf($, t)
+  const spend = (await readSpend($, ticket, size, t?.size).catch(() => undefined)) ?? null
+  await postNotice($, { ticket, round, outcome, blocking, spend, ...(said.detail === undefined ? {} : { detail: said.detail }), ...(said.todo === undefined ? {} : { todo: said.todo }) })
+}
+
+/** The notice of a ticket no review skill applies to, worded from what Tick-it answered the move to Done with (`why`, its refusal). */
+async function tellUnreviewed($: EngineInterface, ticket: string, round: number, none: string, why: string | undefined): Promise<void> {
+  if (why === undefined) return tellRound($, ticket, round, 'done without review', { blocking: 0, detail: none })
+  const pr = /pull request #(\d+) is still open/.exec(why)?.[1]
+  const repository = pr === undefined ? undefined : await repositoryHere($)
+  // With its pull request open the ticket waits for the merge: the person's to do, unless Tick-it merges it itself.
+  const todo = pr === undefined ? `see why Tick-it did not take it to Done, then run /tick-it steward ${ticket}` : repository !== undefined && (await autoMergeOn($, repository)) ? undefined : `review and merge pull request #${pr}`
+  await tellRound($, ticket, round, 'not reviewed, and not Done', { blocking: 0, detail: `${none} Tick-it did not take ${ticket} to Done: ${why}`, ...(todo === undefined ? {} : { todo }) })
+}
+
+/** The notice of a round that asked Claude for a turn: what became of the ask decides what the person has to do. */
+async function tellAsked($: EngineInterface, ticket: string, round: number, outcome: string, asked: Asked, blocking: number): Promise<void> {
+  if (asked === 'held') return tellRound($, ticket, round, `stopped before Claude was asked (${outcome})`, { blocking, todo: 'type a prompt: tick-it is stopped and sends nothing until you do' })
+  await tellRound($, ticket, round, outcome, { blocking, ...(asked === 'question' ? { todo: 'answer the open question; Claude is asked after it' } : {}) })
 }
 
 /** The mod stops stewarding: one report_session call with status stopped, the stop reason and the need, never a report followed by set_needs_human. */
-async function stopByMod($: EngineInterface, s: Steward, code: StopCode, note: string, needNote = note, skills?: string[], extra: Partial<Steward> = {}, failure?: 'run-failed' | 'no-verdict-line') {
+async function stopByMod($: EngineInterface, s: Steward, code: StopCode, note: string, needNote = note, skills?: string[], extra: Partial<Steward> & { blocking?: number; todo?: string } = {}, failure?: 'run-failed' | 'no-verdict-line') {
   const head = await checkedOut($)
-  await setSteward($, { ...s, ...extra, phase: 'stopped', stoppedBy: 'mod', note }, { code, round: s.round, ...(skills === undefined ? {} : { skills }), ...(head === undefined ? {} : { head }), ...(failure === undefined ? {} : { failure }), need: { kind: 'no-clean-round', note: needNote } })
+  const { blocking, todo, ...fields } = extra
+  await setSteward($, { ...s, ...fields, phase: 'stopped', stoppedBy: 'mod', note }, { code, round: s.round, ...(skills === undefined ? {} : { skills }), ...(head === undefined ? {} : { head }), ...(failure === undefined ? {} : { failure }), need: { kind: 'no-clean-round', note: needNote } }, { ...(blocking === undefined ? {} : { blocking }), ...(todo === undefined ? {} : { todo }) })
 }
 
 const BACKSLASH = String.fromCharCode(92)
@@ -979,7 +1016,7 @@ export async function checkoutProblem($: EngineInterface, reviewed?: string): Pr
  * A round that follows a fix, or one whose clean reading cannot stand, waits for the fix to be committed and pushed (TCK-152): the steward stays `fixing`, so the
  * next turn's end starts round `s.round + 1`, and Claude is asked once. Still so for the same reason at the next one, the mod stops and a person is asked.
  */
-async function awaitCommit($: EngineInterface, s: Steward, problem: string): Promise<string> {
+async function awaitCommit($: EngineInterface, s: Steward, problem: string, asked?: (what: Asked) => Promise<void>): Promise<string> {
   const note = `Round ${s.round + 1} waits for the fix to be committed and pushed: ${problem}.`
   const ask = `tick-it: round ${s.round + 1} of ${s.ticket} does not start yet: ${problem}. Finish the fix, commit it and push, then stop; tick-it reviews again when you finish. Do not discard or restore a change you did not make: say so and stop instead.`
   const waiting: Steward = { ...s, phase: 'fixing', fixing: false, note }
@@ -990,7 +1027,8 @@ async function awaitCommit($: EngineInterface, s: Steward, problem: string): Pro
     $.ui.toast(`tick-it: ${why} Over to you.`)
     return why
   }
-  await askForTurn($, waiting, ask, 'fix-round')
+  const what = await askForTurn($, waiting, ask, 'fix-round')
+  await asked?.(what)
   return note
 }
 
@@ -1000,13 +1038,20 @@ async function awaitCommit($: EngineInterface, s: Steward, problem: string): Pro
  * held back is waited for by nothing.
  * While a question is open nothing is sent (TCK-169): the prompt is kept as `heldAsk` until the session no longer waits on the answer.
  */
-export async function askForTurn($: EngineInterface, s: Steward, ask: string, kind: 'fix-round' | 'ticking'): Promise<void> {
-  if (await questionOpen($, s.ticket)) return setSteward($, { ...s, queued: undefined, heldAsk: { text: ask, kind } })
+export async function askForTurn($: EngineInterface, s: Steward, ask: string, kind: 'fix-round' | 'ticking'): Promise<Asked> {
+  if (await questionOpen($, s.ticket)) {
+    await setSteward($, { ...s, queued: undefined, heldAsk: { text: ask, kind } })
+    return 'question'
+  }
   await setSteward($, { ...s, queued: { behind: await read($, runningTurn), line: ask.split('\n')[0] ?? ask } })
-  if ((await submitPrompt($, ask, { kind, bounded: true })) === 'sent') return
+  if ((await submitPrompt($, ask, { kind, bounded: true })) === 'sent') return 'sent'
   await update($, steward, v => (v === null ? v : { ...v, queued: undefined }))
   await saveResume($)
+  return 'held'
 }
+
+/** What became of a prompt askForTurn was given: sent, kept for an open question (TCK-169), or held by a backstop's stop. */
+type Asked = 'sent' | 'question' | 'held'
 
 /**
  * What stops a round before any reviewer starts (TCK-51): the checkout is not at the head of the ticket's open pull request, or the change against the base is empty.
@@ -1096,7 +1141,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   // Runs this session has not yet got to Tick-it (the outbox holds them) are not in the timeline: never go back to a round number the session already used.
   const ranHere = (await hereRuns($)).filter(r => r.ticket === t.id).reduce((most, r) => Math.max(most, r.round), 0)
   const carried = Math.max(recorded === undefined ? 0 : lastRecordedRound(recorded), ranHere)
-  const round = first ? carried + 1 : fromRound
+  let round = first ? carried + 1 : fromRound
   // The size of the change now, from its changed lines (TCK-135), reread each round: the ceiling, the budget and the reviewers follow it, not the size the ticket declares.
   const size = await actualSizeOf($, t)
   const limit = await roundLimit($, size, t.id, t.size)
@@ -1116,6 +1161,8 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     await setSteward($, { ticket: t.id, round: ran, phase: 'stopped', maxRounds: Math.max(limit, ran), note: gate.stop, fixing: false })
     return gate.stop
   }
+  // A round run again (a resumed session) on a head that moved since its first start takes the next number: Tick-it refuses a run whose head differs from the round's other runs, and the runs on the old head are not this round's to settle on (TCK-183).
+  if (!first) round = await freeRound($, t.id, round, recorded ?? (await recordedReviews($, t.id)))
   // The fix that followed a round blocked by the pull request alone, with no budget for a reviewer round: no review agent starts, the pull request is read again and settles the round.
   if (trigger === 'after-fix' && (await read($, steward))?.pullRequestOnly === true && (round > limit || (await read($, steward))?.afterStop === true || (await budgetStop($, t.id, await reviewedRounds($, t.id), size, t.size)) !== undefined)) {
     // The stop button pressed while the spend was read: that round does not start.
@@ -1252,11 +1299,13 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     const held = await whileSettling($, async () => {
       const hold = await heldAfterClean($, t.id, round)
       if (hold !== undefined) await stopHeld($, { ticket: t.id, round, phase: 'reviewing', maxRounds: limit }, hold)
-      else await setSteward($, { ticket: t.id, round, phase: 'done', maxRounds: limit, note: none, unreviewed: true })
+      // Its notice waits for Tick-it's answer to the move (TCK-164): a move it refuses is not told as done.
+      else await setSteward($, { ticket: t.id, round, phase: 'done', maxRounds: limit, note: none, unreviewed: true }, undefined, { silent: true })
       return hold
     })
     if (held !== undefined) return `${none} Not clean: Tick-it holds ${t.id} back: ${held}`
     const why = await setStatus($, t.id, 'Done', sized.length === 0 ? 'Done without review: no review skill applies to this ticket.' : 'Done without review: no changed file matches the paths of any review skill that applies to this ticket.')
+    await tellUnreviewed($, t.id, round - 1, none, why)
     if (why !== undefined) return `${none} Tick-it did not take ${t.id} to Done: ${why}.`
     return `${none} ${t.id} is Done without review.${all.length === 0 ? ' /tick-it:review-agents sets some up.' : ''}`
   }
@@ -1629,12 +1678,8 @@ async function autoMergeOn($: EngineInterface, repository: string): Promise<bool
   return got?.ok === true && got.value.autoMerge === true
 }
 
-/**
- * Whether the review budget stops the next round: the ticket's reviewSpend (get_ticket: costUsd, budget, remaining) says the budget is reached, or the
- * average cost of the rounds so far is more than what remains. Undefined, so the round limit alone decides, when the ticket has no budget (get_mod_config),
- * when Tick-it cannot be read, or when reviewSpend is null (costs cannot be seen) or names no budget.
- */
-export async function budgetStop($: EngineInterface, ticket: string, rounds: number, size?: TicketSize, declared?: TicketSize): Promise<{ budget: number; costUsd: number; reached: boolean } | undefined> {
+/** The ticket's review spend and, when it has a budget, the budget and what is left of it; undefined when Tick-it cannot say. Keeps them for the band (spendKept). */
+async function readSpend($: EngineInterface, ticket: string, size?: TicketSize, declared?: TicketSize): Promise<{ costUsd: number; budget: number | null; remaining: number | null } | undefined> {
   const repository = await repositoryHere($)
   if (repository === undefined) return undefined
   const got = await callTickit($, 'get_ticket', { repository, key: ticket, include: [] }).catch(() => undefined)
@@ -1648,12 +1693,24 @@ export async function budgetStop($: EngineInterface, ticket: string, rounds: num
   // The after-merge line has no budget condition: it is kept whatever the budget, and shown from here.
   await update($, spendKept, () => ({ ticket, costUsd, afterMerge: afterMergeOf((spend as { afterMerge?: unknown }).afterMerge) }))
   const own = await reviewBudgetOf($, ticket, size, declared)
-  if (own === null || typeof budget !== 'number' || typeof remaining !== 'number') return undefined
+  if (own === null || typeof budget !== 'number' || typeof remaining !== 'number') return { costUsd, budget: null, remaining: null }
   // What Tick-it served is for the size it counts: for the change's own size the repository's figure stands, less what was spent (TCK-135).
   if (size !== undefined && size !== declared) {
     budget = own
     remaining = own - costUsd
   }
+  return { costUsd, budget, remaining }
+}
+
+/**
+ * Whether the review budget stops the next round: the ticket's reviewSpend (get_ticket: costUsd, budget, remaining) says the budget is reached, or the
+ * average cost of the rounds so far is more than what remains. Undefined, so the round limit alone decides, when the ticket has no budget (get_mod_config),
+ * when Tick-it cannot be read, or when reviewSpend is null (costs cannot be seen) or names no budget.
+ */
+export async function budgetStop($: EngineInterface, ticket: string, rounds: number, size?: TicketSize, declared?: TicketSize): Promise<{ budget: number; costUsd: number; reached: boolean } | undefined> {
+  const spend = await readSpend($, ticket, size, declared)
+  if (spend === undefined || spend.budget === null || spend.remaining === null) return undefined
+  const { costUsd, budget, remaining } = spend
   // The spend covers every session's rounds, so it is divided by the rounds recorded for the ticket, not by this session's count alone.
   const recorded = await recordedReviews($, ticket)
   const ran = recorded === undefined ? rounds : Math.max(rounds, recorded.length)
@@ -1711,18 +1768,31 @@ export async function recordedReviews($: EngineInterface, ticket: string): Promi
   return rounds
 }
 
+/** The first round number from `from` with no run on a head other than the checked-out one, neither recorded in Tick-it nor finished in this session. A head that cannot be read leaves `from`. */
+async function freeRound($: EngineInterface, ticket: string, from: number, recorded: RecordedRound[] | undefined): Promise<number> {
+  const head = (await runThere($, ['git', 'rev-parse', 'HEAD'])).stdout.trim()
+  if (head === '') return from
+  const elsewhere = [
+    ...(recorded ?? []).flatMap(r => r.agents.map(a => ({ round: r.round, headSha: a.headSha }))),
+    ...(await hereRuns($)).filter(r => r.ticket === ticket && r.status !== 'running'),
+  ].filter(r => r.headSha !== undefined && r.headSha !== head)
+  let round = from
+  while (elsewhere.some(r => r.round === round)) round += 1
+  return round
+}
+
 /** The ticket's latest recorded round (TCK-75): Tick-it refuses a duplicate round number, so a round is numbered after the highest one recorded, whichever session recorded it. */
 export const lastRecordedRound = (rounds: RecordedRound[]): number => rounds.reduce((most, r) => Math.max(most, r.round), 0)
 
-/** The id of another session of this ticket that is reviewing it now (list_sessions: a live build session whose status is reviewing), or undefined when none is or the sessions cannot be read (the round then starts as before). */
-export async function otherReviewingSession($: EngineInterface, ticket: string): Promise<string | undefined> {
+/** The id of another session of this ticket that is reviewing it now (list_sessions: a live build session whose status is reviewing), or with `anyStatus` of another live build session whatever it does, or undefined when none is or the sessions cannot be read. */
+export async function otherReviewingSession($: EngineInterface, ticket: string, anyStatus = false): Promise<string | undefined> {
   const repository = await repositoryHere($)
   if (repository === undefined) return undefined
   const got = await callTickit($, 'list_sessions', { repository, key: ticket, kind: 'build' }).catch(() => undefined)
   const sessions = got?.ok === true ? got.value.sessions : undefined
   if (!Array.isArray(sessions)) return undefined
   const mine = (await read($, startedSession))?.id
-  return (sessions as { id?: unknown; status?: unknown; live?: unknown }[]).find(s => typeof s.id === 'string' && s.id !== mine && s.status === 'reviewing' && s.live === true)?.id as string | undefined
+  return (sessions as { id?: unknown; status?: unknown; live?: unknown }[]).find(s => typeof s.id === 'string' && s.id !== mine && (anyStatus || s.status === 'reviewing') && s.live === true)?.id as string | undefined
 }
 
 /** Whether the skill's newest recorded run (the last in the timeline, which is oldest first) saw this head commit with no blocking finding but those `accepted` counts for its round; a run recorded as not applicable counts when it names this head too, and a failed one never does (its 0 blocking is no verdict). */
@@ -1763,7 +1833,7 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
   const given = !unsent && held !== null && held.ticket === s.ticket && held.round === s.round ? held : undefined
   // A verdict is used once: a later settle of the same round (a failed send, a carried-over round) reads the runs itself instead of a stale answer.
   if (held !== null) await update($, tickitRound, () => null)
-  // running is not followed here: nothing in this session is still to answer (the returns above), and a run that was time-boxed or lost is never sent, so nothing would settle the round again (TCK-173). incomplete: the reviewers it names run again, and nothing stops.
+  // running is not followed here: nothing in this session is still to answer (the returns above), and a time-boxed or lost run is not sent (a time-boxed one only if its verdict comes late, TCK-175), so nothing else may settle the round (TCK-173). incomplete: the reviewers it names run again, and nothing stops.
   if (given?.verdict === 'incomplete' && (await rerunReviewers($, s, runs, given))) return
   // A reviewer that could not be started reviewed nothing: the round is not clean while its failed run stands.
   const own = runs.flatMap(r => [...(r.reason === undefined ? [] : [`[${r.skill}] BLOCKING: reviewer could not be started: ${r.reason}`]), ...(r.status === 'failed' && r.reason === undefined ? [] : r.findings ?? []).map(line => `[${r.skill}] ${line}`)])
@@ -1804,13 +1874,15 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
         await decided($, 'warn', 'round-settled', { ticket: t.id, round: s.round, outcome: past ? 'stopped-past-limit' : 'stopped-at-budget' })
         const why = over === undefined ? `no reviewer round is left after round ${s.round}` : `the $${over.budget} review budget ${over.reached ? 'is reached' : 'has no room for another round'}`
         const note = `Round ${s.round} is not read as clean and ${why}: ${problem}.`
-        await stopByMod($, s, over === undefined ? STOP_CODES.roundsExhausted : STOP_CODES.budget, note, note.slice(0, 200))
+        // No finding is open here: what stands in the way is the checkout, so that is what the person is asked to put right (TCK-164).
+        await stopByMod($, s, over === undefined ? STOP_CODES.roundsExhausted : STOP_CODES.budget, note, note.slice(0, 200), undefined, { todo: `commit and push the change, with the checkout on the pull request's head, then run /tick-it steward ${t.id}` })
         $.ui.toast(`tick-it: ${t.id} is not read as clean and ${why}. Over to you.`)
         return
       }
     }
     await decided($, 'warn', 'round-settled', { ticket: t.id, round: s.round, outcome: 'not-clean-checkout' })
-    await awaitCommit($, s, problem)
+    // Still so after Claude was asked, awaitCommit stops instead, and that stop says so itself.
+    await awaitCommit($, s, problem, asked => tellAsked($, t.id, s.round, `not clean: ${problem}; Claude is asked to commit and push`, asked, 0))
     return
   }
   // A reviewer whose newest run of the round failed or gave no verdict (it was already run again once; one that could not be started is blocking by its own reason below) reviewed nothing: the round is not clean, whatever the others found, and a person is asked.
@@ -1830,7 +1902,7 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
     const note = `${unreviewed.join(', ')} failed or gave no VERDICT${again ? ', twice' : ''} in round ${s.round}: not a clean review, so the round is not read as clean.`
     const cause = ` Cause: ${how}${failed.some(r => r.timeBox === true) ? ', time-box' : ''}.`
     const needNote = tail === undefined ? `${note}${cause}` : `${note}${cause} Last lines: ${tail.slice(-Math.max(20, 200 - note.length - cause.length - 13))}`
-    await stopByMod($, s, STOP_CODES.reviewerNoVerdict, note, needNote, unreviewed, {}, how)
+    await stopByMod($, s, STOP_CODES.reviewerNoVerdict, note, needNote, unreviewed, { noVerdict: unreviewed }, how)
     $.ui.toast(`tick-it: ${unreviewed.join(', ')} gave no review of ${t.id} in round ${s.round}, so it is not read as clean. Over to you.`)
     return
   }
@@ -1839,7 +1911,10 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
     await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'stopped-ci-pending' })
     const what = unconfirmedCi && pr !== null ? `CI of pull request #${pr.number} is not confirmed for the checked-out commit (Tick-it reports it failing for ${pr.headSha === undefined ? 'no head commit' : pr.headSha.slice(0, 7)})` : pr === null || pr.state !== 'open' ? 'no open pull request is found' : pr.ci === 'pending' ? `CI is still pending on pull request #${pr.number}` : `CI or the branch of pull request #${pr.number} is not confirmed (CI ${pr.ci ?? 'not reported'}, ${pr.behind === null ? 'behind unknown' : pr.behind ? 'behind its base' : 'up to date'})`
     const note = `${what[0]?.toUpperCase() ?? ''}${what.slice(1)} ${withoutReviewers ? 'after the fix, and no reviewer round is left (round limit or review budget)' : `after round ${s.round}, where the reviewers found nothing`}: not read as clean. r reads the pull request again.`
-    await stopByMod($, s, STOP_CODES.ciPending, note)
+    // The notice asks for what is in the way, which is not always a CI run still going (TCK-164): without a todo, it says to wait for CI.
+    const again = `then run /tick-it steward ${t.id}`
+    const todo = unconfirmedCi && pr !== null ? `check that the checked-out commit is the head of pull request #${pr.number} and that CI ran on it, ${again}` : pr === null || pr.state !== 'open' ? `open a pull request for this branch, or reopen it, ${again}` : pr.ci === 'pending' ? undefined : `check CI on pull request #${pr.number} and whether its branch is behind its base, ${again}`
+    await stopByMod($, s, STOP_CODES.ciPending, note, note, undefined, todo === undefined ? {} : { todo })
     $.ui.toast(`tick-it: ${what} for ${t.id}, so it is not read as clean. Over to you.`)
     return
   }
@@ -1867,7 +1942,8 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
       if (unticked !== null && s.ticking !== true) {
         await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'clean-asking-to-tick', unticked: unticked.length })
         const ask = [`Round ${s.round} review of ${t.id} found nothing blocking, but ${unticked.length} acceptance check${many ? 's are' : ' is'} not ticked. Tick each one you have met with set_criterion_checked, each with a note on how it is met (add_criterion_note). Do not tick one that is not met: name it in your reply instead. Then stop; tick-it reviews again.`, ...unticked.map(text => `- ${text}`)].join('\n')
-        await askForTurn($, { ...s, phase: 'fixing', ticking: true, note: `Clean, but ${unticked.length} acceptance check${many ? 's are' : ' is'} not ticked: asking Claude to tick them.` }, ask, 'ticking')
+        const asked = await askForTurn($, { ...s, phase: 'fixing', ticking: true, note: `Clean, but ${unticked.length} acceptance check${many ? 's are' : ' is'} not ticked: asking Claude to tick them.` }, ask, 'ticking')
+        await tellAsked($, t.id, s.round, `clean, but ${unticked.length} acceptance check${many ? 's are' : ' is'} not ticked; Claude is asked to tick them`, asked, 0)
         return
       }
       const repository = await repositoryHere($)
@@ -1880,7 +1956,7 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
       await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'clean-with-unticked-checks' })
       const note = (unticked === null ? 'The acceptance checks could not be read after a clean round, so they are not known to be ticked.' : `${unticked.length} acceptance check${many ? 's are' : ' is'} not ticked after a clean round: ${unticked[0]}`).slice(0, 200)
       // Done as far as the session goes (a stop would hold the pull request back for good): a person ticking the check completes the review.
-      await setSteward($, { ...s, phase: 'done', unticked: true, note: `Clean after ${s.round} round${s.round === 1 ? '' : 's'}, but ${unticked === null ? 'the acceptance checks could not be read' : `${unticked.length} acceptance check${many ? 's are' : ' is'} not ticked`}.` })
+      await setSteward($, { ...s, phase: 'done', unticked: true, note: `Clean after ${s.round} round${s.round === 1 ? '' : 's'}, but ${unticked === null ? 'the acceptance checks could not be read' : `${unticked.length} acceptance check${many ? 's are' : ' is'} not ticked`}.` }, undefined, { todo: 'tick the acceptance checks that are met, on the ticket page' })
       if (repository !== undefined) await callTickit($, 'set_needs_human', { repository, key: t.id, kind: 'no-clean-round', note }).catch(() => undefined)
       $.ui.toast(`tick-it: round ${s.round} reviews of ${t.id} were clean, but ${unticked === null ? 'its acceptance checks could not be read' : `${unticked.length} acceptance check${many ? 's are' : ' is'} not ticked`}, so it is not reviewed. Over to you.`)
       return
@@ -1904,15 +1980,21 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
     // A clean round is the cue for people to review: take the pull request out of draft. Best effort, a no-op if it is not one.
     if (open !== null && (await stillReviewing())) await runThere($, ['gh', 'pr', 'ready', open[1] ?? '']).catch(() => undefined)
     const rounds = `${s.round} round${s.round === 1 ? '' : 's'}`
+    // What the notice asks of the person: nothing, unless the pull request waits for them or Tick-it did not take the ticket to Done.
+    const refused = why === undefined || waitsForMerge ? undefined : why
+    let todo = refused === undefined ? undefined : `see why Tick-it did not take it to Done, then run /tick-it steward ${t.id}`
     // A clean round leaves nothing to fix, only the pull request for a person to review and merge: say so, replacing any earlier need.
     if (waitsForMerge) {
       const repository = await repositoryHere($)
       const pr = /pull request #(\d+)/.exec(why)?.[1]
       // With autoMerge on, Tick-it merges the clean pull request itself: a flag would send a person to one that needs nobody. Settings that cannot be read leave the flag.
-      if (repository !== undefined && !(await autoMergeOn($, repository))) await callTickit($, 'set_needs_human', { repository, key: t.id, kind: 'review-pull-request', note: `Pull request #${pr} is clean after ${rounds} and needs your review.` }).catch(() => undefined)
+      if (repository !== undefined && !(await autoMergeOn($, repository))) {
+        todo = `review and merge pull request #${pr}`
+        await callTickit($, 'set_needs_human', { repository, key: t.id, kind: 'review-pull-request', note: `Pull request #${pr} is clean after ${rounds} and needs your review.` }).catch(() => undefined)
+      }
     }
     if (!(await stillReviewing())) return
-    await setSteward($, { ...s, phase: 'done', note: waitsForMerge ? `Clean after ${rounds}; Done when its pull request merges.` : `Clean after ${rounds}.` })
+    await setSteward($, { ...s, phase: 'done', note: waitsForMerge ? `Clean after ${rounds}; Done when its pull request merges.` : `Clean after ${rounds}.` }, undefined, { ...(todo === undefined ? {} : { todo }), ...(refused === undefined ? {} : { detail: `Clean after ${rounds}. Tick-it did not take ${t.id} to Done: ${refused}` }) })
     $.ui.toast(why === undefined ? `tick-it: ${t.id} is Done. Round ${s.round} reviews were clean (${spent}).` : waitsForMerge ? `tick-it: round ${s.round} reviews of ${t.id} were clean (${spent}). ${why}` : `tick-it: round ${s.round} reviews of ${t.id} were clean (${spent}), but Tick-it did not take it to Done: ${why}. /tick-it steward ${t.id} to try again.`)
     return
   }
@@ -1932,7 +2014,7 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
     if (!(await stillReviewing())) return
     await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'stopped-past-limit', blocking: blocking.length })
     // One call tells Tick-it why and that a person is needed; the toast below says the same.
-    await stopByMod($, s, STOP_CODES.roundsExhausted, `${blocking.length} blocking after ${s.round} rounds.`, `${blocking.length} blocking finding${blocking.length === 1 ? '' : 's'} still open after ${s.round} rounds, no clean round.`)
+    await stopByMod($, s, STOP_CODES.roundsExhausted, `${blocking.length} blocking after ${s.round} rounds.`, `${blocking.length} blocking finding${blocking.length === 1 ? '' : 's'} still open after ${s.round} rounds, no clean round.`, undefined, { blocking: blocking.length })
     $.ui.toast(`tick-it: ${t.id} still has ${blocking.length} blocking findings after ${s.round} rounds. Over to you.`)
     return
   }
@@ -1943,7 +2025,7 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
     if (!(await stillReviewing())) return
     await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'stopped-pull-request-still-blocking', blocking: blocking.length })
     const note = `${failed ? 'The pull request could not be read after the fix' : `After the fix ${ownFindingWords(pr, false)}`}, and no reviewer round is left (round limit or review budget), no clean round.`
-    await stopByMod($, s, STOP_CODES.pullRequestBlocking, note)
+    await stopByMod($, s, STOP_CODES.pullRequestBlocking, note, note, undefined, { blocking: blocking.length })
     $.ui.toast(`tick-it: ${t.id}'s pull request still has ${blocking.length} blocking findings after the fix and no reviewer round is left. Over to you.`)
     return
   }
@@ -1954,7 +2036,7 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
     if (!(await stillReviewing())) return
     await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'stopped-at-budget', blocking: blocking.length })
     const note = `Review budget $${over.budget} ${over.reached ? 'reached' : `would be overshot by round ${s.round + 1}`} (${usd.format(over.costUsd)} spent over ${s.round} round${s.round === 1 ? '' : 's'}), ${blocking.length} blocking finding${blocking.length === 1 ? '' : 's'} still open, no clean round.`
-    await stopByMod($, s, STOP_CODES.budget, note)
+    await stopByMod($, s, STOP_CODES.budget, note, note, undefined, { blocking: blocking.length })
     $.ui.toast(`tick-it: ${t.id} still has ${blocking.length} blocking findings and the $${over.budget} review budget is ${over.reached ? 'used up' : 'too low for another round'}. Over to you.`)
     return
   }
@@ -1967,7 +2049,8 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
   const served = await servedConfig($)
   const afterFix = served !== null && served.ticket === t.id ? served.briefLines.afterFix : undefined
   const ask = [`Round ${s.round} review of ${t.id} found ${blocking.length} blocking finding${blocking.length === 1 ? '' : 's'}. ` + (readOnly ? `Fix each one within the ticket, then stop. No reviewer round is left (${beyondLimit ? 'the round limit is passed' : 'the review budget has no room'}), so tick-it reads the pull request again when you finish: it is clean when CI passes and the branch is not conflicting or behind its base (a branch that is only behind is left to the merge queue where it is on).` : 'Fix each one within the ticket, then stop. tick-it reviews again when you finish.') + ` ${ONE_PUSH}` + (pastLimit && !readOnly ? ` The next review, round ${s.round + 1}, is the last: ${limit} rounds are the limit and it goes past it.` : ''), ...blocking.map(line => `- ${line}`), ...reportLines(reviewed.length > 0 ? runs : []), ...repeatedLines(repeated), ...(afterFix === undefined ? [] : [afterFix])].join('\n')
-  await askForTurn($, { ...s, phase: 'fixing', ticking: false, ...(readOnly ? { pullRequestOnly: true } : {}), ...(pastLimit && !readOnly ? { maxRounds: s.round + 1, note: `Still blocking after ${s.round} rounds; round ${s.round + 1} goes past the limit.` } : {}) }, ask, 'fix-round')
+  const asked = await askForTurn($, { ...s, phase: 'fixing', ticking: false, ...(readOnly ? { pullRequestOnly: true } : {}), ...(pastLimit && !readOnly ? { maxRounds: s.round + 1, note: `Still blocking after ${s.round} rounds; round ${s.round + 1} goes past the limit.` } : {}) }, ask, 'fix-round')
+  await tellAsked($, t.id, s.round, 'fixes asked for', asked, blocking.length)
 }
 
 /** Runs the reviewers Tick-it's `incomplete` round names (those that failed, when it names none) again, each once; false when none can start, and the round is then read by the mod's own rules. */
@@ -1986,7 +2069,7 @@ async function rerunReviewers($: EngineInterface, s: Steward, runs: ReviewRun[],
     const spawned = await $.agent.spawn({ prompt: last.prompt, description, subagentType: 'general-purpose', model: last.model, ...(checkout === undefined ? {} : { cwd: checkout }) }).catch(error => ({ deny: error instanceof Error ? error.message : String(error) }) as { deny?: string; agentId?: string; model?: string })
     const agentId = spawned.deny === undefined ? (spawned.agentId ?? (await $.agent.list()).find(a => a.description === description && a.id !== last.agentId)?.id) : undefined
     if (agentId === undefined) continue
-    fresh.push({ ...last, description, agentId, model: spawned.model ?? last.model, startedAt: await $.clock.now(), status: 'running', retry: true, blocking: undefined, optional: undefined, findings: undefined, items: undefined, verdicts: undefined, report: undefined, usage: undefined, costUsd: undefined, durationMs: undefined })
+    fresh.push({ ...last, description, agentId, model: spawned.model ?? last.model, startedAt: await $.clock.now(), status: 'running', retry: true, failure: undefined, tail: undefined, timeBox: undefined, blocking: undefined, optional: undefined, findings: undefined, items: undefined, verdicts: undefined, report: undefined, usage: undefined, costUsd: undefined, durationMs: undefined })
   }
   if (fresh.length === 0) return false
   await saveReviews($, list => [...list, ...fresh])

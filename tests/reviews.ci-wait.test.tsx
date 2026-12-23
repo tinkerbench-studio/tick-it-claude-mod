@@ -111,6 +111,10 @@ test('CI not finished within 60 minutes stops the session with ci-pending, namin
   expect(stopped[0]?.stop).toMatchObject({ code: 'ci-pending', round: 1, head: HEAD })
   expect(stopped[0]?.needsHuman).toMatchObject({ kind: 'no-clean-round', note: expect.stringContaining(`CI on head ${HEAD.slice(0, 12)} of pull request #12 did not finish within 60 minutes`) })
   expect(runs(seen).filter(r => r.skill !== undefined)).toEqual([])
+  // The chat keeps the record of it (TCK-164).
+  expect(seen.notices).toHaveLength(1)
+  expect(seen.notices[0]?.content[0]?.text).toContain('review, before round 1: stopped. Blocking findings: 0.')
+  expect(seen.notices[0]?.content[0]?.text).toContain('What you need to do: wait for CI on the pull request to finish, then run /tick-it steward TCK-143.')
   // The wait is over: CI finishing now starts nothing by itself.
   pr.ci = 'success'
   await pass()
@@ -176,6 +180,19 @@ test('CI finishing over uncommitted changes starts no reviewer and asks for the 
   expect(seen.spawned).toEqual([])
   expect(seen.submitted).toHaveLength(1)
   expect(seen.submitted[0]).toContain('uncommitted changes')
+  // No reviewer answered, so no round ended and the chat is told nothing (TCK-164).
+  expect(seen.notices).toEqual([])
+})
+
+test('a round that ends on uncommitted changes after the CI wait tells the chat, with what the others found', async ($, on) => {
+  const { seen, pr, pass, diff } = await done($, on)
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: hooks/a.ts:1 wrong'))
+  expect(seen.notices).toEqual([])
+  diff.dirty = true
+  pr.ci = 'success'
+  await pass()
+  expect(seen.notices).toHaveLength(1)
+  expect(seen.notices[0]?.content[0]?.text).toContain('review round 1: not clean: the working tree has uncommitted changes to tracked files; Claude is asked to commit and push. Blocking findings: 1.')
 })
 
 test('the stop button ends the wait: CI finishing afterwards starts nothing', async ($, on) => {
@@ -227,6 +244,9 @@ test('a finding raised before the limit is sent to be fixed by r after the ci-pe
   await pass()
   expect(needs(seen)).toHaveLength(1)
   expect(String(needs(seen)[0]?.note)).toContain('1 blocking finding')
+  // The chat's record counts the finding still unfixed (TCK-164).
+  expect(seen.notices).toHaveLength(1)
+  expect(seen.notices[0]?.content[0]?.text).toContain('stopped. Blocking findings: 1.')
   expect(seen.submitted).toEqual([])
   const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
   await ui.press({ key: 'review-again' })

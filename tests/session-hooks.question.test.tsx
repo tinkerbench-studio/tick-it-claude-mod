@@ -550,6 +550,14 @@ test('a round that settles before the asking turn ends holds its fix prompt too'
   expect(statuses(seen).at(-1)).toBe('done')
 })
 
+test('the notice of a round whose fix waits on the open question says to answer it, once', async ($, on) => {
+  const seen = await settledWhileAsked($, on)
+  const texts = () => seen.notices.map(n => n.content[0]?.text ?? '')
+  expect(texts()).toHaveLength(1)
+  expect(texts()[0]).toContain('TCK-151 review round 1: fixes asked for. Blocking findings: 1.')
+  expect(texts()[0]).toContain('What you need to do: answer the open question; Claude is asked after it.')
+})
+
 test('r sends the findings held for an open question, after an s stop too', async ($, on) => {
   const seen = await settledWhileAsked($, on)
   const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
