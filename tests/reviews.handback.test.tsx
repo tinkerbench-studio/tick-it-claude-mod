@@ -12,9 +12,9 @@ const BLOCKED = 'Checked the diff.\n\nBLOCKING: a.ts:1 wrong\nOPTIONAL: b.ts:2 r
 const CLEAN = 'Checked.\nVERDICT: clean'
 
 /** TCK-143 moved to In review: agent-1, the one reviewer of round 1, is running. */
-const done = async ($: Ctx, on: On) => {
+const done = async ($: Ctx, on: On, skills: Record<string, string> = PRINCIPAL_ONLY) => {
   on('env.get', (_$, e) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
-  const seen = engine(on, { lines: 10 }, true, PRINCIPAL_ONLY)
+  const seen = engine(on, { lines: 10 }, true, skills)
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
@@ -50,6 +50,8 @@ test('a handed-back report with no VERDICT line and no findings is not a clean r
   await handBack($, 'I looked at it.')
   await ends($, '')
   expect(sent(seen)).toMatchObject([{ agentId: 'agent-1', status: 'failed' }])
+  // It was read, and judged no review.
+  expect(seen.audit.files.get(REPORT)?.text).toBe('I looked at it.')
   // Run again, as any answer with no verdict is.
   expect(seen.spawned).toHaveLength(2)
   expect(status(seen)).toBe('In review')
@@ -121,4 +123,25 @@ test('a waiting reviewer is not failed as lost', async ($, on) => {
   seen.waiting = []
   await ends($, '')
   expect(sent(seen)).toMatchObject([{ agentId: 'agent-1', status: 'done' }])
+})
+
+// As a session with steward.quiet runs it: the mod takes the report, so nothing is delivered and the turn’s answer is empty.
+test('a handed-back report that steward.quiet consumed is still recorded from the call', async ($, on) => {
+  on('agent.report', (_$, e) => ({ text: e.text, review: 'cleared' as const }))
+  on('clock.after', () => ({ value: undefined }))
+  const seen = await done($, on, { ...PRINCIPAL_ONLY, '.tick-it/config.json': '{ "steward": { "quiet": true } }' })
+  await handBack($, BLOCKED)
+  const report = await $.agent.report({ agentId: 'agent-1', subagentType: 'general-purpose', provider: { kind: 'engine' }, status: 'completed', text: BLOCKED } as never)
+  expect(report.consumed).toBeDefined()
+  await ends($, '')
+  expect(sent(seen)).toMatchObject([{ agentId: 'agent-1', status: 'done', blocking: 1 }])
+})
+
+test('a handback that was refused is not read as the report', async ($, on) => {
+  on('tool.call', { tool: 'SubagentHandback' }, () => ({ deny: 'refused' }))
+  const seen = await done($, on)
+  await handBack($, CLEAN).catch(() => undefined)
+  await ends($, '')
+  expect(sent(seen)).toMatchObject([{ agentId: 'agent-1', status: 'failed' }])
+  expect(status(seen)).toBe('In review')
 })

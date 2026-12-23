@@ -48,6 +48,10 @@ const reportedRuns = atom({ plugin: 'tick-it', key: 'reportedRuns' } as const, [
 /** What each subagent sent with SubagentHandback, by agent id, until its turn ends: read there when the turn's own answer is empty. */
 const handedBack = atom({ plugin: 'tick-it', key: 'handedBack' } as const, {} as Record<string, string>)
 
+/** A turn's tokens as a run holds them. */
+const usageOf = (u: { input_tokens: number; output_tokens: number; cache_read_input_tokens: number; cache_creation_input_tokens: number } | undefined): ReviewUsage | undefined =>
+  u === undefined ? undefined : { input: u.input_tokens, output: u.output_tokens, cacheRead: u.cache_read_input_tokens, cacheWrite: u.cache_creation_input_tokens }
+
 /** Two turns' tokens together; either may be unknown. */
 const addUsage = (a: ReviewUsage | undefined, b: ReviewUsage | undefined): ReviewUsage | undefined =>
   a === undefined ? b : b === undefined ? a : { input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite }
@@ -449,7 +453,7 @@ export const registerTurn: Register = on => {
     }
     // A turn that only waits (on a background command, say) is not the run's end: the report comes in a later turn. Its time and tokens are kept for that one.
     if (run.status === 'running' && handed === undefined && (await interimTurn($, e.agentId, answer, e.reason))) {
-      const spent = e.usage === undefined ? undefined : { input: e.usage.input_tokens, output: e.usage.output_tokens, cacheRead: e.usage.cache_read_input_tokens, cacheWrite: e.usage.cache_creation_input_tokens }
+      const spent = usageOf(e.usage)
       if (spent !== undefined) await addSpend($, costOf(e.usage?.model ?? run.model, spent))
       await saveReviews($, list => list.map(r => (r.agentId === e.agentId ? { ...r, durationMs: (r.durationMs ?? 0) + e.durationMs, usage: addUsage(r.usage, spent) } : r)))
       await log($, 'debug', 'run-waiting', { ticket: run.ticket, round: run.round, skill: run.skill })
@@ -464,15 +468,7 @@ export const registerTurn: Register = on => {
     }
     // The whole answer is kept in a file, whatever it says (TCK-163): the findings below are only part of it.
     const reportFile = answer.trim() === '' ? undefined : await saveReport($, run, answer)
-    const usage: ReviewUsage | undefined =
-      e.usage === undefined
-        ? undefined
-        : {
-            input: e.usage.input_tokens,
-            output: e.usage.output_tokens,
-            cacheRead: e.usage.cache_read_input_tokens,
-            cacheWrite: e.usage.cache_creation_input_tokens,
-          }
+    const usage = usageOf(e.usage)
     const model = e.usage?.model ?? run.model
     // A review run counts toward the unattended spend (TCK-99). The turns it waited in were counted as they ended.
     if (usage !== undefined) await addSpend($, costOf(model, usage))
