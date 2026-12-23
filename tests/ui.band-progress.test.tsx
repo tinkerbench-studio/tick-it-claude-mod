@@ -42,16 +42,23 @@ test('building: the title and changed lines while a turn runs, and your turn whe
   await shows($, seen, 'Your turn', 'building is paused until you send a message', 'board')
 })
 
-test('a narrow band cuts the title short and nothing else, with the button still beside it', async ($, on) => {
+test('a narrow band cuts the title short while building, and the words after the step otherwise, with the button still beside it', async ($, on) => {
   engine(on, { lines: 12 })
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
   for (const surface of ['terminal', 'desktop'] as const) {
-    const band = await $.ui.mount({ plugin: 'tick-it', surface, ...BAND, props: { ...BAND.props, isWorking: true } })
-    expect((await band.find({ type: 'Text', text: 'Persist checkout step in session' }))?.props.wrap).toBe('truncate-end')
-    expect((await band.find({ type: 'Text', text: '· 12 lines · est. XS' }))?.props.wrap).toBeUndefined()
-    for (const box of await band.findAll({ type: 'Box' })) expect(box.props.flexWrap).toBeUndefined()
-    await band.unmount()
+    for (const isWorking of [true, false]) {
+      const band = await $.ui.mount({ plugin: 'tick-it', surface, ...BAND, props: { ...BAND.props, isWorking } })
+      const detail = isWorking ? 'Persist checkout step in session' : 'building is paused until you send a message'
+      expect((await band.find({ type: 'Text', text: detail }))?.props.wrap).toBe('truncate-end')
+      expect((await band.find({ type: 'Text', text: '· 12 lines · est. XS' }))?.props.wrap).toBeUndefined()
+      const boxes = await band.findAll({ type: 'Box' })
+      for (const box of boxes) expect(box.props.flexWrap).toBeUndefined()
+      // The words take the room left and give it up when there is too little; the button's box does neither, so it stays at the right.
+      expect(boxes.filter(box => box.props.flexGrow === 1 && box.props.flexShrink === 1 && box.props.minWidth === 0)).toHaveLength(1)
+      expect(boxes.find(box => box.text === 'Board')?.props.flexShrink).toBe(0)
+      await band.unmount()
+    }
   }
 })
 
