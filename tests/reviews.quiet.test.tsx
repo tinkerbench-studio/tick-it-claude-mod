@@ -119,6 +119,37 @@ test('a second report of a reviewer, which someone resumed, is delivered', async
   delivered(await report($, 'agent-1'), 'agent-1')
 })
 
+/** A turn of the reviewer that ends while it waits on a command of its own, and the note the engine then sends. */
+const waits = async ($: Ctx, seen: Seen, agentId: string, answer = 'The tests run in the background; I report when they finish.') => {
+  seen.waiting = [agentId]
+  const r = await answers($, agentId, answer)
+  seen.waiting = []
+  return r
+}
+
+for (const [label, answer] of [
+  ['that only says it waits', undefined],
+  ['that already gave a verdict', CLEAN],
+] as const) {
+  test(`after a waiting note ${label}, the report that follows is taken too, and a later one is delivered`, async ($, on) => {
+    const seen = await setUp($, on, ON)
+    await review($)
+    expect(taken(await waits($, seen, 'agent-1', answer))).toBe(true)
+    // It waits a second time: that note leaves the report to come as well.
+    expect(taken(await waits($, seen, 'agent-1', answer))).toBe(true)
+    expect(taken(await answers($, 'agent-1', CLEAN))).toBe(true)
+    delivered(await report($, 'agent-1'), 'agent-1')
+  })
+}
+
+test('a reviewer resumed after its run ended has its report delivered, and the note it sends while waiting too', async ($, on) => {
+  const seen = await setUp($, on, ON)
+  await review($)
+  expect(taken(await answers($, 'agent-1', CLEAN))).toBe(true)
+  delivered(await waits($, seen, 'agent-1'), 'agent-1')
+  delivered(await answers($, 'agent-1', CLEAN), 'agent-1')
+})
+
 test('a quiet reviewer that fails is run again, and the run that answers settles the round', async ($, on) => {
   const seen = await setUp($, on, ON, { 'agent-1': 'none' }, {}, PRINCIPAL)
   await review($)
