@@ -99,7 +99,7 @@ export type ReviewRun = {
   /** The BLOCKING lines, handed to the fix round. */
   findings?: string[]
   /** Every BLOCKING and OPTIONAL line as a finding, sent to Tick-it as the run's findings. */
-  items?: { severity: 'blocking' | 'optional'; file?: string; line?: number; text: string; /** An earlier blocker the reviewer verified still open: counted and listed in the pane, not sent as a finding. */ open?: true }[]
+  items?: { severity: 'blocking' | 'optional'; file?: string; line?: number; text: string; /** From the reviewer's `[low impact]` or `[impacting]` marker on a BLOCKING line, which is left out of `text`. */ impact?: 'low' | 'impacting'; /** An earlier blocker the reviewer verified still open: counted and listed in the pane, not sent as a finding. */ open?: true }[]
   /** The open blocking findings of earlier rounds this reviewer was given, numbered from 1 in this order. */
   earlier?: { id?: string; file?: string; line?: number; text: string }[]
   /** The prompt and description the reviewer was spawned with: a run that failed or gave no verdict is started again with them. Kept locally, never sent to Tick-it. */
@@ -117,7 +117,7 @@ export type ReviewRun = {
   /** The last 3 lines of a failed run's answer, clipped and with credential-shaped words left out: the stop's note says them. */
   tail?: string
   /** The reviewer's verdict on each of those, sent to Tick-it as the run's verdicts. */
-  verdicts?: { /** The Tick-it id of the finding, when it came from Tick-it: Tick-it closes that finding on a fixed or gone verdict. */ finding?: string; file?: string; text: string; verdict: 'fixed' | 'open' | 'gone'; reason: string }[]
+  verdicts?: { /** The Tick-it id of the finding, when it came from Tick-it: Tick-it closes that finding on a fixed or gone verdict. */ finding?: string; file?: string; text: string; verdict: 'fixed' | 'open' | 'gone'; reason: string; /** From the marker on the FINDING line, which is left out of `reason`. */ impact?: 'low' | 'impacting' }[]
 }
 
 /**
