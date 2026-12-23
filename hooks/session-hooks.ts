@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 import type { DroppedRun, OutboxRun, PendingLink, PendingStop, ReviewRun, StartedSession, Ticket } from '../types'
-import { APPROVAL_MESSAGE, answeredIds, STORE_KEY, STORE_REPOSITORY_KEY, STARTED_KEY, START_LINE, CONTINUE_LINE, MERGE_ONLY_MARKER, BREAKDOWN_LINE, BREAKDOWN_KEY, REPORT_TOOL, REVIEWS_KEY, OUTBOX_KEY, DROPPED_KEY, UNLINKED_KEY, STOPS_KEY, RECORD_TOOL, AGENTS_TOOL, RERUN_TOOL, QUESTION_ANSWER, UNRECORDED_REPORT } from './state'
+import { APPROVAL_MESSAGE, answeredIds, STORE_KEY, STORE_REPOSITORY_KEY, STARTED_KEY, START_LINE, CONTINUE_LINE, MERGE_ONLY_MARKER, BREAKDOWN_LINE, BREAKDOWN_KEY, PANE, REPORT_TOOL, REVIEWS_KEY, OUTBOX_KEY, DROPPED_KEY, UNLINKED_KEY, STOPS_KEY, RECORD_TOOL, AGENTS_TOOL, RERUN_TOOL, QUESTION_ANSWER, UNRECORDED_REPORT } from './state'
 import { callTickit, originHere, checkoutBeside, freshBriefOf, repositoryHere, sameRepository, runThere } from './tickit'
 import { isTickitTool } from './tickit-tools'
 import { refreshBoard, showStatus } from './board'
@@ -15,6 +15,7 @@ import { restoreResume, resumedUntaken } from './resume'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
+const boardError = atom({ plugin: 'tick-it', key: 'boardError' } as const, null)
 /** The session Tick-it started this one as: set by its first message, reported to as the work goes on. */
 const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null)
 const breakdownSession = atom({ plugin: 'tick-it', key: 'breakdown' } as const, null)
@@ -112,6 +113,9 @@ export const registerSession: Register = on => {
     await showStatus($)
     const started = await next(e)
     await refreshBoard($).catch(() => undefined)
+    // A repository with tickets on Tick-it gets the board pane unasked; one whose board could not be read, or is empty, does not.
+    // Nor does a folder with no GitHub origin, where repositoryHere may still find a repository (a resumed session Tick-it started).
+    if ((await read($, boardError)) === null && (await read($, tickets)).length > 0 && (await originHere($).catch(() => null))) await $.ui.open({ id: PANE, title: 'Tick-it' }).catch(() => undefined)
     await flush($).catch(() => undefined)
     await reportAgents($).catch(() => undefined)
 
