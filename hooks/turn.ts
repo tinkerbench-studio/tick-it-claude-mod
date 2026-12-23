@@ -43,8 +43,10 @@ const resumeAsked = atom({ plugin: 'tick-it', key: 'resumeAsked' } as const, fal
 const approvalsTaken = atom({ plugin: 'tick-it', key: 'approvalsTaken' } as const, [] as string[])
 /** A ticket Claude moved to In review itself: its review agents start when the turn ends. */
 const reviewNext = atom({ plugin: 'tick-it', key: 'reviewNext' } as const, null)
-/** The mod's reviewers that have reported once: a later report of one (a person or Claude resumed it) answers whoever asked, so it is delivered. */
+/** The mod's reviewers whose report was taken (a waiting note aside): a later report of one (a person or Claude resumed it) answers whoever asked, so it is delivered. */
 const reportedRuns = atom({ plugin: 'tick-it', key: 'reportedRuns' } as const, [] as string[])
+/** The mod's reviewers whose last turn ended with the agent still working (it waits on a command): the report that follows is a note, not the run's one report (TCK-193). */
+const noteDue = atom({ plugin: 'tick-it', key: 'noteDue' } as const, [] as string[])
 /** What each subagent sent with SubagentHandback, by agent id, until its turn ends: read there when the turn's own answer is empty. */
 const handedBack = atom({ plugin: 'tick-it', key: 'handedBack' } as const, {} as Record<string, string>)
 
@@ -179,8 +181,11 @@ export const registerTurn: Register = on => {
     // Only the main conversation's: one another agent also waits for is left to reach it.
     if (e.parentAgentId !== undefined || e.copiedTo !== undefined) return delivered
     const run = (await read($, reviews)).find(r => r.agentId === e.agentId)
-    if (run?.repository === undefined || (await read($, reportedRuns)).includes(e.agentId) || !(await stewardSetting($, run.repository, 'quiet'))) return delivered
-    await update($, reportedRuns, ids => [...ids, e.agentId].slice(-KEEP_REVIEWS))
+    const note = (await read($, noteDue)).includes(e.agentId)
+    if (run?.repository === undefined || (!note && (await read($, reportedRuns)).includes(e.agentId)) || !(await stewardSetting($, run.repository, 'quiet'))) return delivered
+    // A waiting note leaves the reviewer's one report still to come.
+    if (note) await update($, noteDue, ids => ids.filter(id => id !== e.agentId))
+    else await update($, reportedRuns, ids => [...ids, e.agentId].slice(-KEEP_REVIEWS))
     if (delivered.review !== 'cleared' && delivered.review !== 'none' && delivered.review !== 'off') return delivered
     await log($, 'debug', 'report-consumed', { ticket: run.ticket, round: run.round, skill: run.skill, review: delivered.review })
     // After the hook has answered: the engine refuses a prompt submitted from inside it.
@@ -469,6 +474,12 @@ export const registerTurn: Register = on => {
       if (ticket === undefined && found.length === 0) return done
       await unrecorded($, e.agentId, ticket, 'by an agent tick-it did not start', found)
       return done
+    }
+    // Read after next(e), as interimTurn does. A reviewer resumed after its run ended and its report was taken is not tracked: whatever it sends is delivered.
+    if (run.status === 'running' || !(await read($, reportedRuns)).includes(e.agentId)) {
+      const listed = await $.agent.list().catch(() => undefined)
+      const working = listed?.some(a => a.id === e.agentId && stillWorking(a.status)) === true
+      await update($, noteDue, ids => [...ids.filter(id => id !== e.agentId), ...(working ? [e.agentId] : [])].slice(-KEEP_REVIEWS))
     }
     // A turn that only waits (on a background command, say) is not the run's end: the report comes in a later turn. Its time and tokens are kept for that one.
     if (run.status === 'running' && handed === undefined && (await interimTurn($, e.agentId, answer, e.reason))) {
