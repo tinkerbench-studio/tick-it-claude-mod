@@ -117,6 +117,35 @@ test("a late report while the fix for another reviewer's finding is under way is
   expect(seen.spawned.find(s => s.description.includes('security') && s.description.includes('round 2'))?.prompt).toContain('hooks/b.ts:2 also wrong')
 })
 
+test('a clean late report during a fix that has moved the head is recorded as done', async ($, on) => {
+  const moved = { lines: 10, headNow: undefined as string | undefined }
+  const { seen, pass } = await begin($, on, TWO, {}, moved)
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: hooks/a.ts:1 wrong'))
+  await pass(11 * 60_000)
+  moved.headNow = 'cd34'.repeat(10)
+  await $.turn.complete(finishTurn('agent-2', 'VERDICT: clean'))
+  expect(runs(seen).find(r => r.skill === 'security')).toMatchObject({ status: 'done', headSha: HEAD })
+})
+
+test('a late answer with no VERDICT is left alone', async ($, on) => {
+  const { seen, pass } = await begin($, on)
+  await pass(11 * 60_000)
+  await $.turn.complete(finishTurn('agent-1', 'I looked at the change.'))
+  expect(runs(seen)).toEqual([])
+  expect(seen.spawned).toHaveLength(1)
+})
+
+test("a lost reviewer's late verdict is not recorded: only a time-boxed one is", async ($, on) => {
+  const { seen } = await begin($, on, TWO)
+  seen.unlisted = ['agent-2']
+  // The other reviewer's end finds security's agent gone.
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  expect(stops(seen)[0]).toMatchObject({ stop: { code: 'reviewer-no-verdict', skills: ['security'] } })
+  await $.turn.complete(finishTurn('agent-2', 'VERDICT: clean'))
+  expect(runs(seen).map(r => r.skill)).toEqual(['principal'])
+  expect(said(seen)).toHaveLength(1)
+})
+
 test('a late report for an older head is not recorded, and Claude is told so', async ($, on) => {
   const moved = { lines: 10, headNow: undefined as string | undefined }
   const { seen, pass } = await begin($, on, PRINCIPAL, {}, moved)
