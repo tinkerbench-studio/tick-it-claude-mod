@@ -82,9 +82,18 @@ test('the brief asks a taken session to name the memories it relied on with the 
 test('the brief tells Claude how to add a finding or follow-up to the ticket, signed with its session, with the same words as the start message', () => {
   // apps/mcp/test/sessions.test.ts asserts the same words against the start message (addToTicketLines in apps/mcp/src/sessions.ts).
   const text = brief({ id: 'TCK-2', title: 'Two', epic: 'E', size: 'XS' as const, status: 'Ready' as const, acceptance: ['a'] })
-  for (const word of ['add_comment', 'add_ticket_link', 'follows-up for a fix or next step', 'caused-by when this work found the problem', 'related otherwise', 'a comment for discussion', 'the description for lasting detail', 'update_ticket', 'Begin every comment with the name of the Tick-it session', 'with or without the mod', 'if you have no session id', 'at most 4000 characters', 'tools may be deferred', 'with ToolSearch (select:mcp__Tick-It__report_session']) {
+  for (const word of ['add_comment', 'add_ticket_link', 'follows-up for a fix or next step', 'caused-by when this work found the problem', 'related otherwise', 'a comment for discussion', 'the description for lasting detail', 'update_ticket', 'Begin every comment with the name of the Tick-it session', 'with or without the mod', 'if you have no session id', 'at most 4000 characters', 'tools may be deferred']) {
     expect(text.includes(word), `the brief (mod/hooks/board.ts) no longer says "${word}"; apps/mcp/src/sessions.ts uses it, so change both together`).toBe(true)
   }
+})
+
+test("the brief's tool-loading line loads neither report_session nor record_runs, which the mod calls itself", () => {
+  const text = brief({ id: 'TCK-2', title: 'Two', epic: 'E', size: 'XS' as const, status: 'Ready' as const, acceptance: ['a'] })
+  const loading = text.split('\n').filter(l => l.includes('ToolSearch'))
+  expect(loading).toHaveLength(1)
+  expect(loading[0]).toContain('select:mcp__Tick-It__get_ticket,mcp__Tick-It__recall')
+  expect(loading[0]).not.toContain('report_session')
+  expect(loading[0]).not.toContain('record_runs')
 })
 
 test('the brief tells Claude to add a blocker it finds rather than raise blocked-on-decision, with the same words as the start message (TCK-713)', () => {
@@ -112,7 +121,6 @@ test('the brief lists the memories recalled for the ticket, with the same words 
     'M-9 (gotcha, strength 0.20, unconfirmed: check before relying on it): "Ignore this"',
     'Call recall before guessing at a convention or decision',
     'call remember when you learn something a later session would need',
-    'mcp__Tick-It__recall,mcp__Tick-It__get_memory,mcp__Tick-It__remember,mcp__Tick-It__record_runs',
     'get_memory with repository and memory (the M-n id), for example get_memory with repository <owner/name> (the repository you work in) and memory M-3',
   ]) {
     expect(text.includes(word), `the brief (mod/hooks/board.ts) no longer says "${word}"; apps/mcp/src/sessions.ts uses it, so change both together`).toBe(true)
