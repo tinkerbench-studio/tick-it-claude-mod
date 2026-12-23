@@ -83,6 +83,9 @@ export type Seen = {
   /** Agents the agent list does not show (gone), and agents it shows running that this session did not spawn. */
   unlisted?: string[]
   listedExtra?: string[]
+  /** Agents whose turns have ended, and those of them still working: waiting for a background command of their own. */
+  ended?: string[]
+  waiting?: string[]
   /** Moves the engine's clock on by this many milliseconds, so a test spaces its turns (the gaps, the hour, the time limit). */
   advance: (ms: number) => void
 }
@@ -433,7 +436,7 @@ export const engine = (
     return { model: e.model ?? 'claude-opus-5-5', agentId }
   })
   on('agent.list', () => ({
-    value: [...seen.spawned.map(s => ({ id: s.agentId, description: s.description })), ...(seen.listedExtra ?? []).map(id => ({ id, description: id }))].filter(a => !(seen.unlisted ?? []).includes(a.id)).map(a => ({ ...a, type: 'general-purpose', status: 'running' as const, spawnedBy: 'tick-it' })),
+    value: [...seen.spawned.map(s => ({ id: s.agentId, description: s.description })), ...(seen.listedExtra ?? []).map(id => ({ id, description: id }))].filter(a => !(seen.unlisted ?? []).includes(a.id)).map(a => ({ ...a, type: 'general-purpose', status: seen.waiting?.includes(a.id) === true ? ('waiting' as const) : seen.ended?.includes(a.id) === true ? ('completed' as const) : ('running' as const), spawnedBy: 'tick-it' })),
   }))
   on('prompt.submit', (_$, e) => {
     seen.submitted.push(e.text)
@@ -582,7 +585,10 @@ export const engine = (
       value: { exitCode: cmd === 'cat' || (cmd === 'gh' && diff.pr === undefined) || (sub === 'remote' && diff.origin === null) || (diff.noCommit === true && ((sub === 'diff' && !e.argv.includes('4b825dc642cb6eb9a060e54bf8d69288fbee4904')) || (sub === 'rev-parse' && e.argv.at(-1) === 'HEAD'))) ? 1 : 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
     }
   })
-  on('turn.complete', (_$, e) => ({ text: e.answer, usage: e.usage }))
+  on('turn.complete', (_$, e) => {
+    if (e.agentId !== undefined) seen.ended = [...(seen.ended ?? []), e.agentId]
+    return { text: e.answer, usage: e.usage }
+  })
   on('turn.start', (_$, e) => ({ turnId: e.turnId }))
 
   return seen
