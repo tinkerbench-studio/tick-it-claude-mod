@@ -1092,6 +1092,19 @@ async function headGate($: EngineInterface, ticket: string): Promise<RoundGate> 
   return { changed }
 }
 
+/**
+ * The reviewers of a resumed round (TCK-180) that need not run again: each has a finished run of this round on `head` here, which Tick-it lists for the round or the outbox still holds.
+ * None when Tick-it cannot say or git names no head: the whole round then runs.
+ */
+async function keptVerdicts($: EngineInterface, ticket: string, round: number, head: string | undefined): Promise<Set<string>> {
+  const recorded = head === undefined ? undefined : await recordedReviews($, ticket)
+  if (recorded === undefined) return new Set()
+  const listed = recorded.filter(r => r.round === round).flatMap(r => r.agents).filter(a => a.failed !== true && (a.headSha === undefined || a.headSha === head))
+  const unsent = await read($, outbox)
+  const done = (await hereRuns($)).filter(r => r.ticket === ticket && r.round === round && r.status === 'done' && r.notApplicable === undefined && r.voided === undefined && r.headSha === head)
+  return new Set(done.filter(r => listed.some(a => a.skill === r.skill) || unsent.some(o => o.agentId === r.agentId)).map(r => r.skill))
+}
+
 /** Starts one review round: every skill that applies to the ticket's size and whose paths match a changed file, each as a subagent (from round 2, only those with work left). With `only`, the round is that one reviewer, whatever it found before. */
 export async function startRound($: EngineInterface, t: Ticket, fromRound: number, ticking?: boolean, trigger: RoundTrigger = 'done-command', only?: string): Promise<string> {
   // A command during the fix turn of the last round starts nothing (TCK-152): the turn's own end starts the next round.
@@ -1116,7 +1129,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     const prior = await read($, steward)
     // The review of a fix stays one while it waits: what decides which reviewers run, or none, is kept for the restart.
     const resume = trigger === 'after-fix' || trigger === 'after-stop' ? trigger : undefined
-    const kept = resume === undefined ? {} : { resume, ...(ticking === true ? { ticking } : {}), ...(prior?.ticket === t.id && prior.pullRequestOnly === true ? { pullRequestOnly: true } : {}), ...(resume === 'after-stop' ? { afterStop: true } : {}) }
+    const kept = resume === undefined ? {} : { resume, ...(prior?.ticket === t.id && prior.resumed === true ? { resumed: true as const } : {}), ...(ticking === true ? { ticking } : {}), ...(prior?.ticket === t.id && prior.pullRequestOnly === true ? { pullRequestOnly: true } : {}), ...(resume === 'after-stop' ? { afterStop: true } : {}) }
     await setSteward($, { ticket: t.id, round: fromRound - 1, phase: 'stopped', stoppedBy: 'mod', noCheckout: true, ...kept, maxRounds: Math.max(fromRound, prior?.maxRounds ?? fromRound), note: why.slice(0, 450) })
     // A command cannot submit a prompt: command.ts hands Claude the text with its answer instead.
     if (trigger !== 'done-command' && trigger !== 'steward-command') await submitPrompt($, `tick-it: ${why}`, { kind: 'no-checkout', allowStopped: true, bounded: true })
@@ -1133,7 +1146,11 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     return `Stopped; round ${fromRound} of ${t.id} did not start.`
   }
   // The first round of a session (not the review of a fix) continues from the rounds Tick-it has recorded for the ticket, whichever session ran them. Unreadable, it is round 1 as before.
-  const first = fromRound === 1 && trigger !== 'after-fix'
+  // A round a resume cut short (restoreResume) keeps its number, so its recorded verdicts are found (TCK-180).
+  const cut = await read($, steward)
+  // Only when that very round is the one asked for: a command's round 1 over a later resumed round is numbered as any other.
+  const resumed = cut?.ticket === t.id && cut.resumed === true && fromRound === cut.round + 1
+  const first = fromRound === 1 && trigger !== 'after-fix' && !resumed
   // The turn that ticks the acceptance checks of a round settled without reviewers ends in this start too: the head it finds is as reviewed as before.
   const afterTicking = trigger === 'after-fix' && ticking === true
   const recorded = first || afterTicking ? await recordedReviews($, t.id) : undefined
@@ -1253,15 +1270,20 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   const sinceOwnRun = (folder: string) => changedFrom.get(lastRun(folder)?.headSha ?? '') ?? null
   const mine = await read($, steward)
   const mark = mine?.ticket === t.id ? mine.rerun : undefined
+  // In a resumed round the old process's reviewers are gone, so those still running are given up, and only a reviewer with no verdict on this head starts.
+  if (resumed) await failRuns($, r => r.ticket === t.id && r.round === round)
+  const kept = resumed ? await keptVerdicts($, t.id, round, await checkedOut($)) : new Set<string>()
   // Carry forward only from a skill whose newest real run finished (a failed or stopped one reviewed nothing); its open blockers are checked apart, through earlierBlockers.
   const reviewedBefore = (folder: string) => {
     const last = lastRun(folder)
     // A finding the run counted but left no open item for (a bare BLOCKING: line) is no clean verdict either.
     return last?.status === 'done' && (last.blocking ?? 0) === 0
   }
-  const forwarded = eligible.filter(({ folder, skill }) => only === undefined && reviewedBefore(folder) && blockersOf(folder).length === 0 && sinceOwnRun(folder)?.some(f => skill.paths === undefined || skill.paths.some(g => globMatches(g, f))) === false)
-  const skills = eligible.filter(f => !forwarded.includes(f))
-  const skipped = only !== undefined ? [] : all.filter(f => !skills.includes(f) && (sized.includes(f) || forwarded.includes(f)))
+  // A resumed round that took the next number (freeRound, the head moved) is still the whole round: nothing is carried forward into it (TCK-180).
+  const movedOn = resumed && round !== fromRound
+  const forwarded = eligible.filter(({ folder, skill }) => only === undefined && !movedOn && reviewedBefore(folder) && blockersOf(folder).length === 0 && sinceOwnRun(folder)?.some(f => skill.paths === undefined || skill.paths.some(g => globMatches(g, f))) === false)
+  const skills = eligible.filter(f => !forwarded.includes(f) && !kept.has(f.folder))
+  const skipped = only !== undefined ? [] : all.filter(f => !skills.includes(f) && !kept.has(f.folder) && (sized.includes(f) || forwarded.includes(f)))
   if (skipped.length > 0) {
     // Recorded on the round as not applicable, with the reason; they hold nothing up.
     const session = await $.session.id()
@@ -1291,7 +1313,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     await settleRound($, steward)
     return `Round ${round}: no reviewer has work left on ${t.id} (${forwarded.map(c => c.folder).join(', ')} carry their clean verdicts forward); settling from the pull request and the acceptance checks.`
   }
-  if (skills.length === 0) {
+  if (skills.length === 0 && kept.size === 0) {
     await decided($, 'debug', 'round-not-started', { ticket: t.id, round, why: all.length === 0 ? 'no-skills' : sized.length === 0 ? 'no-skill-for-size' : 'no-skill-for-paths' })
     const untouched = listing ? ', and its change touches nothing that runs one whatever the size' : ''
     const none = all.length === 0 ? `No review skills in ${SKILLS_DIR}.` : sized.length === 0 ? `None of the review skills in ${SKILLS_DIR} (${all.map(f => f.folder).join(', ')}) review a ticket of size ${size}${untouched}.` : `No changed file matches the paths of the review skills for size ${size} (${sized.map(f => f.folder).join(', ')})${untouched}.`
@@ -1314,7 +1336,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   const base = (await defaultBase($).catch(() => null))?.ref
   // Every applicable skill already reviewed this head with nothing blocking: no reviewer starts, and the round settles from the pull request and the acceptance ticks alone.
   // A command cannot submit a prompt, and a settle that finds a check unticked or the pull request failing submits one: from a command the round settles here only when it ends clean, and is reviewed as before otherwise.
-  if (only === undefined && recorded !== undefined && head !== undefined && recorded.length > 0 && skills.every(({ folder }) => reviewedClean(recorded, folder, head) && blockersOf(folder).length === 0) && (await cleanTree()) && (await settlesClean())) {
+  if (only === undefined && kept.size === 0 && recorded !== undefined && head !== undefined && recorded.length > 0 && skills.every(({ folder }) => reviewedClean(recorded, folder, head) && blockersOf(folder).length === 0) && (await cleanTree()) && (await settlesClean())) {
     const last = first ? carried : fromRound - 1
     // Every applicable skill has a clean run of this head: what a rerun left to be seen is seen.
     const steward: Steward = { ticket: t.id, round: last, phase: 'reviewing', maxRounds: Math.max(limit, last), rerun: undefined, ...(ticking === true ? { ticking } : {}) }
@@ -1357,9 +1379,11 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
       failedRuns.push(made.run)
     }
   }
-  // A round with a reviewer running or still to start keeps the refused ones as its failed runs.
-  const under = started.length > 0 || held.length > 0
-  await saveReviews($, list => [...list, ...started, ...(under ? failedRuns : [])])
+  // A round with a reviewer running, still to start or kept from before a resume keeps the refused ones as its failed runs.
+  const under = started.length > 0 || held.length > 0 || kept.size > 0
+  // A resumed round's earlier refusal to start a reviewer, and its run voided by the checkout, say nothing of this start: left in, the voided one would keep the round from ever settling clean.
+  const here = await repositoryHere($)
+  await saveReviews($, list => [...list.filter(r => !(resumed && r.ticket === t.id && r.round === round && (r.reason !== undefined || r.voided !== undefined) && madeHere(r, here))), ...started, ...(under ? failedRuns : [])])
   // Tick-it hears of the refused reviewer as a failed run, with no usage.
   if (under && failedRuns.length > 0) {
     await queue($, failedRuns)
@@ -1393,8 +1417,24 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     }
   }
   watchTimeBox($)
-  await log($, 'debug', 'round-started', { ticket: t.id, round, why: trigger, skills: started.map(r => r.skill).join(','), ...(held.length === 0 ? {} : { waiting: held.map(h => h.skill).join(',') }), ...(refused.length === 0 ? {} : { refused: failedRuns.map(r => r.skill).join(',') }), ...(touched.length === 0 ? {} : { touches: touched.map(x => x.area).join(',') }) })
-  return `Round ${round}: ${started.length === 0 ? `${waits} (${t.id})` : `${started.map(r => r.skill).join(', ')} reviewing ${t.id} in this session.${waits === '' ? '' : ` ${waits}`}`}${refused.length === 0 ? '' : ` Could not be started, so the round is not clean: ${refused.join('; ')}.`}${[without.trim(), ...reasons, ...odd, ...oddPaths].filter(x => x !== '').map(x => ` ${x}`).join('')}`
+  await log($, 'debug', 'round-started', { ticket: t.id, round, why: trigger, skills: started.map(r => r.skill).join(','), ...(kept.size === 0 ? {} : { kept: [...kept].join(',') }), ...(held.length === 0 ? {} : { waiting: held.map(h => h.skill).join(',') }), ...(refused.length === 0 ? {} : { refused: failedRuns.map(r => r.skill).join(',') }), ...(touched.length === 0 ? {} : { touches: touched.map(x => x.area).join(',') }) })
+  const have = kept.size === 0 ? '' : ` ${[...kept].join(', ')} already gave a verdict on this head.`
+  // Nothing started and nothing waits: every verdict is in, so the round settles now.
+  if (started.length === 0 && held.length === 0) {
+    const settle = async () => {
+      const now = await read($, steward)
+      if (now !== null && now.ticket === t.id && now.round === round && now.phase === 'reviewing') await settleRound($, now)
+    }
+    // A settle may submit a prompt, which a command cannot: from one it runs on a timer of its own, after the command.
+    if (!fromCommand) await settle()
+    else {
+      const timer = $.clock.every(1_000, async () => {
+        timer.cancel()
+        await settle()
+      })
+    }
+  }
+  return `Round ${round}: ${started.length === 0 ? `${waits === '' ? 'no reviewer starts' : waits} (${t.id})` : `${started.map(r => r.skill).join(', ')} reviewing ${t.id} in this session.${waits === '' ? '' : ` ${waits}`}`}${refused.length === 0 ? '' : ` Could not be started, so the round is not clean: ${refused.join('; ')}.`}${[have.trim(), without.trim(), ...reasons, ...odd, ...oddPaths].filter(x => x !== '').map(x => ` ${x}`).join('')}`
 }
 
 /** A need on the ticket that only a person answers, in words; undefined when there is none. An unreadable ticket counts as one. */
