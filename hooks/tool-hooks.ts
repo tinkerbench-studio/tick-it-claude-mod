@@ -26,6 +26,10 @@ const current = atom({ plugin: 'tick-it', key: 'current' } as const, null)
 const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
 const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null)
 
+/** What Claude left running or scheduled at its last stop, and the pull request it subscribed to: the band reads both (ui.tsx). */
+const wakes = atom({ plugin: 'tick-it', key: 'wakes' } as const, null as string | null)
+const watchedPullRequest = atom({ plugin: 'tick-it', key: 'watchedPullRequest' } as const, null as number | null)
+
 /** The security areas Claude has been pointed at for the ticket being worked on: each is named once. */
 const nudged = atom({ plugin: 'tick-it', key: 'securityNudged' } as const, { ticket: '', areas: [] } as { ticket: string; areas: string[] })
 
@@ -101,6 +105,21 @@ export const registerTools: Register = on => {
     const taken = await read($, current)
     if (typeof input.key !== 'string' || taken === null || input.key.toUpperCase() !== taken || !sameRepository(input.repository, await repositoryHere($)) || (await read($, startedSession))?.ticket !== taken) return ran
     await report($, 'waiting', `Asked for approval on ${taken}; waiting for the answer.`, true)
+    return ran
+  })
+
+  // What wakes a stopped session with no person: the band says to wait for it, not to type.
+  on('classic.Stop', async ($, e, next) => {
+    const task = e.background_tasks?.[0]
+    const cron = e.session_crons?.length ? 'a scheduled wake-up' : undefined
+    await update($, wakes, () => task?.description || task?.type || cron || null)
+    return next(e)
+  })
+
+  on('tool.call', { tool: onAnyServer('subscribe_pr_activity', 'unsubscribe_pr_activity') }, async ($, e, next) => {
+    const ran = await next(e)
+    const { pullNumber } = e as { pullNumber?: unknown }
+    if ('result' in ran && ran.isError !== true && typeof pullNumber === 'number') await update($, watchedPullRequest, held => (e.tool.endsWith('__subscribe_pr_activity') ? pullNumber : held === pullNumber ? null : held))
     return ran
   })
 

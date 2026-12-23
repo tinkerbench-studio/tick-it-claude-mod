@@ -2,7 +2,7 @@ import type { PullRequestView, ReviewRun, StartedSession, Steward, Ticket } from
 import { COLOR } from './state'
 
 /** `detail` is cut short when the band is narrow; `keep`, after it, is not. What the band says of the session's ticket: the current step, a little more about it, and the one button beside it (TCK-159). */
-export type Progress = { ticket: string; mark: '◆' | '◇' | '▲' | '✓'; tone: keyof typeof COLOR; step: string; detail: string; keep?: string; button: 'board' | 'ticket' | 'review' }
+export type Progress = { ticket: string; mark: '◆' | '◇' | '▲' | '✓'; tone: keyof typeof COLOR; step: string; detail: string; keep?: string; button: 'board' | 'ticket' | 'review' | 'continue' }
 
 /** Everything the band reads: all of it already held by the mod, so drawing asks neither Tick-it nor GitHub. */
 export type ProgressFacts = {
@@ -22,6 +22,10 @@ export type ProgressFacts = {
   spend?: string
   /** A turn of the main conversation, or an agent of it, is running. */
   isWorking: boolean
+  /** What Claude left running or scheduled when it last stopped, which wakes it by itself. */
+  wakes?: string
+  /** The pull request whose activity this session is subscribed to. */
+  watched?: number
   /** How long ago the open approval was asked for (`5 minutes`). */
   approvalAsked?: string
 }
@@ -59,10 +63,15 @@ function askedOf({ started, isWorking, approvalAsked }: ProgressFacts, ticket: s
 }
 
 function building(facts: ProgressFacts, t: Ticket): Progress {
-  const { started, isWorking, lines } = facts
+  const { started, isWorking, lines, wakes, watched, pullRequest: pr } = facts
   if (!isWorking && started?.ticket === t.id && started.status === 'stopped') return { ticket: t.id, mark: '▲', tone: 'over', step: 'Stopped', detail: short(started.summary ?? 'the session was stopped'), button: 'ticket' }
   const step = t.status === 'In progress' ? 'Building' : 'Working'
-  if (!isWorking) return { ticket: t.id, mark: '◆', tone: 'warn', step: 'Your turn', detail: `${step.toLowerCase()} is paused until you send a message`, button: 'board' }
+  if (!isWorking) {
+    const waiting = { ticket: t.id, mark: '◇', tone: 'accent', button: 'board' } as const
+    if (wakes !== undefined) return { ...waiting, step: 'Waiting', detail: `nothing to do, Claude carries on after: ${short(wakes)}` }
+    if (watched !== undefined && pr?.number === watched && pr.state === 'open' && pr.ci === 'pending') return { ...waiting, step: 'Waiting for CI', detail: `nothing to do, Claude carries on when PR #${watched} reports` }
+    return { ticket: t.id, mark: '◆', tone: 'warn', step: 'Your turn', detail: 'Claude stopped: press Continue, or type what to do next', button: 'continue' }
+  }
   return { ticket: t.id, mark: '◆', tone: 'accent', step, detail: short(t.title), keep: join(lines === null ? undefined : plural(lines, 'line'), `est. ${t.size}`), button: 'board' }
 }
 

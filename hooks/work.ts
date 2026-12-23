@@ -513,7 +513,7 @@ export async function heardSessionStopped($: EngineInterface, value: unknown): P
 }
 
 /** What a prompt of the mod's own is for (TCK-112): the audit trail names it, never the text. */
-export type PromptKind = 'turn-end' | 'fix-round' | 'ticking' | 'approval' | 'breakdown' | 'pane-r' | 'pane-f' | 'no-checkout'
+export type PromptKind = 'turn-end' | 'fix-round' | 'ticking' | 'approval' | 'breakdown' | 'pane-r' | 'pane-f' | 'band-continue' | 'no-checkout'
 
 /** A prompt the gate held back: logged with its kind and why, and noted for the turn end's entry. */
 async function holdPrompt($: EngineInterface, kind: PromptKind, why: string): Promise<void> {

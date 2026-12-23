@@ -39,7 +39,30 @@ test('building: the title and changed lines while a turn runs, and your turn whe
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
   await shows($, seen, 'Building', 'Persist checkout step in session', 'board', true)
-  await shows($, seen, 'Your turn', 'building is paused until you send a message', 'board')
+  await shows($, seen, 'Your turn', 'Claude stopped: press Continue, or type what to do next', 'continue')
+})
+
+test('a stopped turn that something will wake says there is nothing to do, and Continue prompts Claude when nothing will', async ($, on) => {
+  const seen = engine(on, { lines: 12 })
+  on('classic.Stop', () => ({}))
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  const stop = (tasks: { id: string; type: string; status: string; description: string }[]) => $.classic.Stop({ stop_hook_active: false, background_tasks: tasks, session_crons: [] })
+  await stop([{ id: 'b1', type: 'shell', status: 'running', description: 'Run the full test suite' }])
+  await shows($, seen, 'Waiting', 'nothing to do, Claude carries on after: Run the full test suite', 'board')
+  await stop([])
+  const band = await $.ui.mount({ plugin: 'tick-it', surface: 'desktop', ...BAND, props: { ...BAND.props, isWorking: false } })
+  await band.press({ key: 'continue' })
+  expect(seen.submitted).toEqual(['Carry on with TCK-143.'])
+  await band.unmount()
+})
+
+test('a watched pull request with CI running is waited for, not handed to the person', () => {
+  const taken = { id: 'TCK-1', title: 't', size: 'S', status: 'In progress' } as Ticket
+  const facts: ProgressFacts = { taken, steward: null, reviewNext: null, started: null, runs: [], lines: null, isWorking: false, pullRequest: { number: 12, state: 'open', ci: 'pending' } as PullRequestView }
+  expect(progressOf({ ...facts, watched: 12 })?.step).toBe('Waiting for CI')
+  expect(progressOf(facts)?.step).toBe('Your turn')
+  expect(progressOf({ ...facts, watched: 11 })?.step).toBe('Your turn')
 })
 
 test('a narrow band cuts the title short while building, and the words after the step otherwise, with the button still beside it', async ($, on) => {
@@ -49,14 +72,14 @@ test('a narrow band cuts the title short while building, and the words after the
   for (const surface of ['terminal', 'desktop'] as const) {
     for (const isWorking of [true, false]) {
       const band = await $.ui.mount({ plugin: 'tick-it', surface, ...BAND, props: { ...BAND.props, isWorking } })
-      const detail = isWorking ? 'Persist checkout step in session' : 'building is paused until you send a message'
+      const detail = isWorking ? 'Persist checkout step in session' : 'Claude stopped: press Continue, or type what to do next'
       expect((await band.find({ type: 'Text', text: detail }))?.props.wrap).toBe('truncate-end')
       expect((await band.find({ type: 'Text', text: '· 12 lines · est. XS' }))?.props.wrap).toBeUndefined()
       const boxes = await band.findAll({ type: 'Box' })
       for (const box of boxes) expect(box.props.flexWrap).toBeUndefined()
       // The words take the room left and give it up when there is too little; the button's box does neither, so it stays at the right.
       expect(boxes.filter(box => box.props.flexGrow === 1 && box.props.flexShrink === 1 && box.props.minWidth === 0)).toHaveLength(1)
-      expect(boxes.find(box => box.text === 'Board')?.props.flexShrink).toBe(0)
+      expect(boxes.find(box => box.text === (isWorking ? 'Board' : 'Continue'))?.props.flexShrink).toBe(0)
       await band.unmount()
     }
   }
