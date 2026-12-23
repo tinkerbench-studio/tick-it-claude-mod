@@ -48,13 +48,14 @@ test('CI turning failing raises one toast and opens the board, again only after 
   await $.turn.complete({ turnId: 't2d', reason: 'answer', answer: 'ok', durationMs: 1 } as never)
   expect(seen.toasts.filter(t => t.includes('CI is failing'))).toHaveLength(1)
   expect(seen.toasts.find(t => t.includes('CI is failing'))).toContain('CI is failing on #12 open for TCK-143.')
-  expect(seen.opened.filter(id => id === 'tick-it-board')).toHaveLength(1)
+  // One open as the session started (the repository has tickets), one for the failure.
+  expect(seen.opened.filter(id => id === 'tick-it-board')).toHaveLength(2)
   net.pullRequests = [{ number: 12, state: 'open', draft: false, ci: 'success' }]
   await $.turn.complete({ turnId: 't2e', reason: 'answer', answer: 'ok', durationMs: 1 } as never)
   net.pullRequests = [{ number: 12, state: 'open', draft: false, ci: 'failure' }]
   await $.turn.complete({ turnId: 't2f', reason: 'answer', answer: 'ok', durationMs: 1 } as never)
   expect(seen.toasts.filter(t => t.includes('CI is failing'))).toHaveLength(2)
-  expect(seen.opened.filter(id => id === 'tick-it-board')).toHaveLength(2)
+  expect(seen.opened.filter(id => id === 'tick-it-board')).toHaveLength(3)
 
   net.pullRequests = 'unreachable'
   await $.turn.complete({ turnId: 't3', reason: 'answer', answer: 'ok', durationMs: 1 } as never)
