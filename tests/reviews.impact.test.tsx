@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { earlierBlockers, openRounds, openVerdictLines, parseFinding, readVerdicts, withTickit } from '../hooks/reviews'
+import { earlierBlockers, openRounds, openVerdictLines, parseFinding, readImpact, readVerdicts, withTickit } from '../hooks/reviews'
 import { RUN, SKILLS, engine, finishTurn, start } from './helpers'
 
 const review = async ($: Parameters<typeof start>[0], on: Parameters<typeof engine>[0], first: string) => {
@@ -52,11 +52,20 @@ for (const [name, tail, impact] of [
 test('the marker is read through bold, code and a full stop, is kept off an OPTIONAL finding, and leaves a bare verdict its word as reason', () => {
   expect(parseFinding('BLOCKING: the name misleads **[Low impact]**.')).toEqual({ severity: 'blocking', text: 'the name misleads', impact: 'low' })
   expect(parseFinding('BLOCKING: a.ts:1 see `x` `[low impact]`')).toEqual({ severity: 'blocking', file: 'a.ts', line: 1, text: 'see `x`', impact: 'low' })
+  expect(parseFinding('BLOCKING: the name misleads [low impact].**')).toEqual({ severity: 'blocking', text: 'the name misleads', impact: 'low' })
+  expect(readVerdicts('FINDING: 1 open still [impacting].**', [{ text: 'Bug' }])).toEqual([{ text: 'Bug', verdict: 'open', reason: 'still', impact: 'impacting' }])
   expect(parseFinding('OPTIONAL: rename it [low impact]')).toEqual({ severity: 'optional', text: 'rename it' })
   expect(parseFinding('BLOCKING: the [low impact] marker is not read')).toEqual({ severity: 'blocking', text: 'the [low impact] marker is not read' })
   const verdicts = readVerdicts('FINDING: 1 open [impacting]', [{ text: 'Bug' }])
   expect(verdicts).toEqual([{ text: 'Bug', verdict: 'open', reason: 'open', impact: 'impacting' }])
   expect(openVerdictLines(verdicts)).toEqual(['BLOCKING: Bug (still open: open)'])
+})
+
+test('a long run of spaces in a line does not stall the reading of its marker', () => {
+  // A bracket at each end: the one pattern this replaced took seconds on it, past the test's time limit.
+  const long = `[impacting]${' '.repeat(200_000)}]`
+  expect(readImpact(long)).toEqual({ text: long })
+  expect(readImpact(`${long} [low impact]`)).toEqual({ text: long, impact: 'low' })
 })
 
 const run = (round: number, extra: Record<string, unknown>) => ({ agentId: `a${round}`, ticket: 'TCK-1', epic: 'E', round, skill: 'principal', model: 'm', startedAt: round, status: 'done', ...extra }) as never

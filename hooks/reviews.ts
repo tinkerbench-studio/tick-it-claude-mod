@@ -261,11 +261,21 @@ export const tailOf = (answer: string): string => quote(failure(answer, 'answer'
 
 export type Impact = 'low' | 'impacting'
 
-/** The impact marker a reviewer ends a line with, "[low impact]" or "[impacting]" (the bases in skills/review-agents/bases), and the line without it. Marks round it and a full stop after it go with it. */
-const IMPACT = /(?:\s+[*_`]+)?\s*\[(low impact|impacting)\][*_`]*\.?\s*$/i
+/** The impact marker a reviewer ends a line with, "[low impact]" or "[impacting]" (the bases in skills/review-agents/bases), and the line without it. Marks round it and full stops after it go with it. Read from the end by hand: a line is not clipped yet, and one pattern for all of it backtracks on a long run of spaces. */
 export const readImpact = (line: string): { text: string; impact?: Impact } => {
-  const m = IMPACT.exec(line)
-  return m === null ? { text: line } : { text: line.slice(0, m.index), impact: m[1]!.toLowerCase() === 'impacting' ? 'impacting' : 'low' }
+  const back = (from: number, over: RegExp) => {
+    let i = from
+    while (i > 0 && over.test(line[i - 1]!)) i--
+    return i
+  }
+  const end = back(line.length, /[\s*_`.]/)
+  const m = /\[(low impact|impacting)\]$/i.exec(line.slice(Math.max(0, end - '[low impact]'.length), end))
+  if (m === null) return { text: line }
+  let start = end - m[0].length
+  // Marks just before it are its own when a space sets them off; otherwise they close something in the text.
+  const marks = back(start, /[*_`]/)
+  if (/\s/.test(line[marks - 1] ?? '')) start = marks
+  return { text: line.slice(0, start).trimEnd(), impact: m[1]!.toLowerCase() === 'impacting' ? 'impacting' : 'low' }
 }
 
 /** A BLOCKING or OPTIONAL line as a finding: "BLOCKING: path/file.ts:12 what is wrong" gives its file and line; otherwise it is all text. The impact marker is left out of the text, and kept as the impact of a blocking finding. */
