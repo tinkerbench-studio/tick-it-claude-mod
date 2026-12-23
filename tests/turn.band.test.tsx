@@ -24,7 +24,8 @@ test('taking a ticket puts its brief in the system prompt and the band', async (
 
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ plugin: 'tick-it', surface, ...BAND, props: { ...BAND.props, isWorking: true } })
-    expect(await ui.find({ type: 'Text', text: 'Persist checkout step in session · 12 lines · est. XS' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'Persist checkout step in session' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '· 12 lines · est. XS' })).toBeDefined()
     await ui.unmount()
   }
 })
@@ -82,7 +83,8 @@ test('the band is the key, the step, title, diff and Board, and the key opens th
 
   const band = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...BAND, props: { ...BAND.props, isWorking: true } })
   expect(await band.find({ type: 'Text', text: 'Building' })).toBeDefined()
-  expect(await band.find({ type: 'Text', text: 'Persist checkout step in session · 12 lines · est. XS' })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: 'Persist checkout step in session' })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: '· 12 lines · est. XS' })).toBeDefined()
   expect(await band.find({ key: 'board' })).toBeDefined()
   expect(await band.find({ key: 'done' })).toBeUndefined()
   expect(await band.find({ key: 'pull-request' })).toBeUndefined()

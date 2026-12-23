@@ -1,8 +1,8 @@
 import type { PullRequestView, ReviewRun, StartedSession, Steward, Ticket } from '../types'
 import { COLOR } from './state'
 
-/** What the band says of the session's ticket: the current step, a little more about it, and the one button beside it (TCK-159). */
-export type Progress = { ticket: string; mark: '◆' | '◇' | '▲' | '✓'; tone: keyof typeof COLOR; step: string; detail: string; button: 'board' | 'ticket' | 'review' }
+/** `detail` is cut short when the band is narrow; `keep`, after it, is not. What the band says of the session's ticket: the current step, a little more about it, and the one button beside it (TCK-159). */
+export type Progress = { ticket: string; mark: '◆' | '◇' | '▲' | '✓'; tone: keyof typeof COLOR; step: string; detail: string; keep?: string; button: 'board' | 'ticket' | 'review' }
 
 /** Everything the band reads: all of it already held by the mod, so drawing asks neither Tick-it nor GitHub. */
 export type ProgressFacts = {
@@ -63,7 +63,7 @@ function building(facts: ProgressFacts, t: Ticket): Progress {
   if (!isWorking && started?.ticket === t.id && started.status === 'stopped') return { ticket: t.id, mark: '▲', tone: 'over', step: 'Stopped', detail: short(started.summary ?? 'the session was stopped'), button: 'ticket' }
   const step = t.status === 'In progress' ? 'Building' : 'Working'
   if (!isWorking) return { ticket: t.id, mark: '◆', tone: 'warn', step: 'Your turn', detail: `${step.toLowerCase()} is paused until you send a message`, button: 'board' }
-  return { ticket: t.id, mark: '◆', tone: 'accent', step, detail: join(short(t.title), lines === null ? undefined : plural(lines, 'line'), `est. ${t.size}`), button: 'board' }
+  return { ticket: t.id, mark: '◆', tone: 'accent', step, detail: short(t.title), keep: join(lines === null ? undefined : plural(lines, 'line'), `est. ${t.size}`), button: 'board' }
 }
 
 function reviewing({ runs, spend }: ProgressFacts, s: Steward): Progress {
