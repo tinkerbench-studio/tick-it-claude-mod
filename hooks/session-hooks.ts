@@ -96,7 +96,7 @@ export const registerSession: Register = on => {
     await $.command.register({
       name: 'tick-it',
       description: 'Tick-it: board, take a ticket, finish it',
-      argumentHint: 'board | take <id> | done | drop | add <size> <title> | attach <id> <note> <file> | log [n] | log why | log sessions | log attach <id> <note> | upload <id> <folder>',
+      argumentHint: 'board | take <id> | done | drop | budget [<dollars> <reason>] | add <size> <title> | attach <id> <note> <file> | log [n] | log why | log sessions | log attach <id> <note> | upload <id> <folder>',
     })
     // How Claude runs one reviewer again and has it recorded: a reviewer it starts itself is not. A session that cannot register it still starts.
     await $.tool

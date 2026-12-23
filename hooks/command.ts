@@ -1,5 +1,5 @@
 import { atom, read } from 'claude-code'
-import type { Register } from 'claude-code'
+import type { EngineInterface, PromptOrigin, Register } from 'claude-code'
 import type { TicketSize } from '../types'
 import { PANE, groupsOf, SIZES, USAGE } from './state'
 import { callTickit, repositoryHere, briefOf, freshBriefOf } from './tickit'
@@ -15,6 +15,39 @@ const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
 const current = atom({ plugin: 'tick-it', key: 'current' } as const, null)
 const boardError = atom({ plugin: 'tick-it', key: 'boardError' } as const, null)
 const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
+const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null)
+const takenIn = atom({ plugin: 'tick-it', key: 'takenIn' } as const, null as { ticket: string; repository: string; local?: string } | null)
+
+const BUDGET_USAGE = 'Usage: /tick-it budget [<dollars> <reason>]'
+/** Where a command a person typed comes from: the terminal, Remote Control or an SDK host. A plugin, a schedule or another session is none of these, and raises no budget. */
+const PERSON: PromptOrigin['kind'][] = ['composer', 'bridge', 'sdk']
+const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+
+/** /tick-it budget: with a figure and a reason, raises the session's ticket's review budget; with neither, shows the spend, the budget and the figure Tick-it suggests. */
+async function budgetCommand($: EngineInterface, typed: string, origin: PromptOrigin): Promise<string> {
+  const [, figure, reason = ''] = /^\S+(?:\s+(\S+)(?:\s+([\s\S]+))?)?$/.exec(typed) ?? []
+  const amount = figure === undefined ? undefined : Number(/^\$?(\d+(?:\.\d+)?)$/.exec(figure)?.[1] ?? Number.NaN)
+  if (amount !== undefined && (Number.isNaN(amount) || reason.trim() === '')) return BUDGET_USAGE
+  if (amount !== undefined && !PERSON.includes(origin.kind)) return 'Only a person raises a review budget: type /tick-it budget <dollars> <reason> yourself.'
+  const ticket = (await read($, current)) ?? (await read($, steward))?.ticket ?? (await read($, startedSession))?.ticket
+  if (ticket === undefined) return 'This session has no ticket, so there is no review budget to raise or show.'
+  // A ticket stays in the repository it was taken in, after its review too.
+  const held = await read($, takenIn)
+  const repository = held?.ticket === ticket ? held.repository : await repositoryHere($)
+  if (repository === undefined) return `This folder has no GitHub origin remote, so tick-it does not know which repository ${ticket} is in.`
+
+  if (amount !== undefined) {
+    const raised = await callTickit($, 'raise_review_budget', { repository, key: ticket, budget: amount, reason: reason.trim() })
+    return raised.ok ? `${ticket}: the review budget is now ${dollars.format(amount)}.` : `Could not raise the review budget of ${ticket}: ${raised.why}`
+  }
+  const got = await callTickit($, 'get_ticket', { repository, key: ticket, include: [] })
+  if (!got.ok) return `Could not read the review budget of ${ticket}: ${got.why}`
+  const { reviewSpend: spend, reviewRecommendation: recommended } = (got.value.ticket ?? {}) as { reviewSpend?: { costUsd?: unknown; budget?: unknown } | null; reviewRecommendation?: { raiseToUsd?: unknown } | null }
+  const spent = typeof spend?.costUsd === 'number' ? dollars.format(spend.costUsd) : 'unknown'
+  const budget = typeof spend?.budget === 'number' ? dollars.format(spend.budget) : typeof spend?.costUsd === 'number' ? 'none set' : 'unknown'
+  const suggested = typeof recommended?.raiseToUsd === 'number' ? `Suggested budget: ${dollars.format(recommended.raiseToUsd)}.` : 'Tick-it suggests no figure.'
+  return `${ticket}: review spend ${spent}, budget ${budget}. ${suggested}`
+}
 
 export const registerCommand: Register = on => {
   on('command.run', { command: 'tick-it' }, async ($, e) => {
@@ -82,6 +115,8 @@ export const registerCommand: Register = on => {
         const started = await startRound($, t, 1, undefined, 'steward-command')
         return { text: stale.note === undefined ? started : `${stale.note}\n${started}`, ...((await read($, steward))?.noCheckout === true ? { context: [`tick-it: ${started}`] } : {}) }
       }
+      case 'budget':
+        return { text: await budgetCommand($, e.args.trim(), e.origin) }
       case 'reviews':
         return { text: `${await reviewReport($, rest[0])}\n${await syncLine($)}` }
       case 'sync':
