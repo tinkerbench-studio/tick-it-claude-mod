@@ -326,7 +326,7 @@ A review skill (`paths` lists the globs of the files it applies to: on one line 
 ---
 name: principal
 description: Second principal engineer on every change
-model: claude-sonnet-5-6 # optional; the session's model otherwise
+model: claude-sonnet-5-6 # optional; the session's model otherwise. Where Claude Code takes only the short name (`sonnet`), that is used
 sizes: S, M, L # optional; every size otherwise
 changes: authentication, database, src/billing/** # optional; the kinds of change that run it whatever the size (see Security areas below)
 paths: apps/mcp/migrations/**, docs/** # optional; globs on one line (commas or spaces), an inline list or a block list; {ts,tsx} groups are expanded; every path otherwise
