@@ -24,13 +24,14 @@ const pullRequest = atom({ plugin: 'tick-it', key: 'pullRequest' } as const, nul
 const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
 /** Whether the stewarding pane lists the round's optional findings; they stay behind a key until asked for. */
 const showOptional = atom({ plugin: 'tick-it', key: 'showOptional' } as const, false)
-/** The ticket the details pane shows, by key; the taken ticket when it is null or no longer on the board. */
+/** The link to the session last started from the ticket pane. */
 const sessionLink = atom({ plugin: 'tick-it', key: 'sessionLink' } as const, null as { ticket: string; href: string } | null)
 const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null)
 const takenIn = atom({ plugin: 'tick-it', key: 'takenIn' } as const, null as { ticket: string; repository: string; local?: string } | null)
 const reviewNext = atom({ plugin: 'tick-it', key: 'reviewNext' } as const, null)
 const reviews = atom({ plugin: 'tick-it', key: 'reviews' } as const, [])
 const approvalsTaken = atom({ plugin: 'tick-it', key: 'approvalsTaken' } as const, [] as string[])
+/** The ticket the ticket pane shows, by key; the taken ticket when it is null or no longer on the board. */
 const viewed = atom({ plugin: 'tick-it', key: 'viewed' } as const, null as string | null)
 
 const viewTicket = async ($: EngineInterface, id: string) => {
@@ -39,6 +40,9 @@ const viewTicket = async ($: EngineInterface, id: string) => {
   await update($, viewed, () => id)
   await $.ui.open({ id: TICKET_PANE, title: id })
 }
+
+/** The failing output's colour, on both surfaces' tinted ground (the ModTicket and DeskTicket boards). */
+const FAILING_TEXT = '#F4A08F'
 
 const STATUS_COLOR: Partial<Record<TicketStatus, string>> = { 'In progress': COLOR.accent, 'In review': COLOR.warn, 'Ready to merge': COLOR.ok }
 
@@ -275,10 +279,16 @@ export const registerUi: Register = on => {
     const id = (await read($, viewed)) ?? taken
     const t = board.find(one => one.id === id)
     if (t === undefined) return <Text color={COLOR.dim}>No ticket is shown.</Text>
-    // The pull request and the diff read are the taken ticket's.
+    // The pull request and the diff read are those of the session's ticket: the one taken, or the one it stewards. The actions act on the taken one only.
     const mine = t.id === taken
-    const pr = mine ? await read($, pullRequest) : null
-    const lines = mine ? await read($, diffLines) : null
+    const s = await read($, steward)
+    const ours = mine || s?.ticket === t.id
+    const found = ours ? await read($, pullRequest) : null
+    const pr = found?.ticket === t.id ? found : null
+    const lines = ours ? await read($, diffLines) : null
+    // The boards draw the terminal in characters and the app in its own controls.
+    const inTerminal = e.surface === 'terminal'
+    const failing = pr?.ci === 'failure' ? (pr.failedChecks ?? []) : []
     const milestone = milestoneOf(await read($, milestones), t)
     const link = await read($, sessionLink)
     // Another ticket: pressing it shows that ticket here; one off the board links to its page, built from this ticket's.
@@ -302,10 +312,19 @@ export const registerUi: Register = on => {
     }
     const section = (name: string, rows: unknown) => (
       <Box key={`section-${name}`} flexDirection="column">
-        <Text color={COLOR.dim}>{name}</Text>
+        {inTerminal ? (
+          <Text color={COLOR.dim}>{name}</Text>
+        ) : (
+          <Text color={COLOR.dim} size="footnote" weight="semibold">
+            {name}
+          </Text>
+        )}
         {rows as never}
       </Box>
     )
+    const card = inTerminal ? {} : { borderStyle: 'round', borderColor: '#3A3934', paddingX: 1 }
+    // The terminal writes each action's key before its words; the app leaves it to the hotkey.
+    const actionLabel = (hotkey: string, words: string) => (inTerminal ? `${hotkey}: ${words}` : words)
     const waitingOn = t.blockedBy ?? []
     const blocks = t.blocks ?? []
     const labels = t.labels ?? []
@@ -319,9 +338,15 @@ export const registerUi: Register = on => {
     return (
       <Box flexDirection="column" gap={1}>
         <Box key="head" flexDirection="column">
-          <Text bold>
-            {t.id} {t.title}
-          </Text>
+          {inTerminal ? (
+            <Text bold>
+              {t.id} {t.title}
+            </Text>
+          ) : (
+            <Text size="heading" weight="semibold">
+              {t.id} {t.title}
+            </Text>
+          )}
           <Box flexDirection="row" gap={1} flexWrap="wrap">
             <Text color={STATUS_COLOR[t.status] ?? COLOR.dim}>{t.status}</Text>
             <Text color={COLOR.dim}>{[t.size, t.epic, ...(milestone === undefined ? [] : [milestone])].join(' · ')}</Text>
@@ -335,19 +360,51 @@ export const registerUi: Register = on => {
           )}
           <Box flexDirection="row" gap={2}>
             {t.url !== undefined && <Link key="ticket-link" href={t.url} label="Open in Tick-it" />}
-            {pr?.url !== undefined && <Link key="pr-link" href={pr.url} label="Open PR on GitHub" />}
           </Box>
-          {!mine && !['Done', 'Superseded', 'Dropped'].includes(t.status) && (
+          {!mine && !(s?.ticket === t.id && s.phase !== 'stopped') && !['Done', 'Superseded', 'Dropped'].includes(t.status) && (
             <Box flexDirection="row" gap={2}>
-              <Button key="start-session" label="t Start a session on this ticket" onPress={async () => void $.ui.toast(await startSession($, t.id))} />
+              <Button key="start-session" hotkey="t" label={inTerminal ? 't Start a session on this ticket' : 'Start a session on this ticket'} onPress={async () => void $.ui.toast(await startSession($, t.id))} />
               {link?.ticket === t.id && <Link key="session-link" href={link.href} label="Open the new session" />}
             </Box>
           )}
         </Box>
+        {failing.length > 0 &&
+          section(
+            'FAILING CHECKS',
+            <Box key="failing-checks" flexDirection="column" gap={1}>
+              {failing.map((check, i) => (
+                <Box key={`check-${i}`} flexDirection="column">
+                  <Text bold color={inTerminal ? COLOR.over : FAILING_TEXT} wrap="wrap">
+                    {check.name}
+                  </Text>
+                  {check.lines.length > 0 && (
+                    <Box flexDirection="row">
+                      {inTerminal && <Box width={1} flexShrink={0} backgroundColor={COLOR.over} />}
+                      <Box flexDirection="column" flexGrow={1} paddingX={1} backgroundColor={inTerminal ? '#1E1513' : '#2E1612'} {...(inTerminal ? {} : { mono: true })}>
+                        {check.lines.map((line, j) => (
+                          <Text key={`check-${i}-line-${j}`} color={FAILING_TEXT} wrap="wrap">
+                            {line}
+                          </Text>
+                        ))}
+                      </Box>
+                    </Box>
+                  )}
+                </Box>
+              ))}
+              {pr?.failedMore !== undefined && <Text color={COLOR.dim}>{`and ${pr.failedMore} more failed`}</Text>}
+            </Box>,
+          )}
+        {mine && pr !== null && (
+          <Box key="pr-actions" flexDirection="row" gap={1} flexWrap="wrap">
+            {pr.ci === 'failure' && <Button key="fix-ci" hotkey="f" variant="primary" label={actionLabel('f', 'Fix with Claude')} onPress={async () => void $.ui.toast(await fixCi($))} />}
+            <Button key="rerun-ci" hotkey="r" label={actionLabel('r', 'Re-run failed')} onPress={async () => void $.ui.toast(await rerunFailed($))} />
+            <Button key="open-pr" hotkey="g" label={actionLabel('g', 'Open PR on GitHub')} onPress={async () => void $.ui.toast(await openPullRequest($))} />
+          </Box>
+        )}
         {open !== undefined &&
           section(
             'WAITING FOR APPROVAL',
-            <Box key="approval-open" flexDirection="column">
+            <Box key="approval-open" flexDirection="column" {...card}>
               <Text bold wrap="wrap">{open.subject}</Text>
               <Text color={COLOR.dim} wrap="wrap">{itemCounts(open)}</Text>
               <Text wrap="wrap">{`Who may answer: ${open.reviewer}`}</Text>
@@ -358,7 +415,7 @@ export const registerUi: Register = on => {
         {answered !== undefined &&
           section(
             'APPROVAL ANSWERED',
-            <Box key="approval-answered" flexDirection="column">
+            <Box key="approval-answered" flexDirection="column" {...card}>
               <Text bold wrap="wrap">{answered.subject}</Text>
               <Text>{`Decision: ${answered.state}`}</Text>
               <Text>{`Asked of: ${answered.reviewer}`}</Text>
@@ -373,7 +430,23 @@ export const registerUi: Register = on => {
         {waitingOn.length > 0 && section('WAITING ON', waitingOn.map(ref))}
         {blocks.length > 0 && section('BLOCKS', blocks.map(ref))}
         {t.description !== undefined && section('DESCRIPTION', <Markdown key="description" text={t.description} />)}
-        {t.acceptance.length > 0 && section('ACCEPTANCE', <Markdown key="acceptance" text={t.acceptance.map(a => `- ${a}`).join('\n')} />)}
+        {t.acceptanceItems !== undefined
+          ? section(
+              'ACCEPTANCE',
+              <Box key="acceptance" flexDirection="column">
+                {t.acceptanceItems.map(item => (
+                  <Box key={`check-item-${item.id}`} flexDirection="row" gap={1}>
+                    <Box flexShrink={0}>
+                      <Text color={item.checked ? COLOR.ok : COLOR.dim}>{inTerminal ? (item.checked ? '[✓]' : '[ ]') : item.checked ? '☑' : '☐'}</Text>
+                    </Box>
+                    <Box flexShrink={1} minWidth={0}>
+                      <Text wrap="wrap">{item.text}</Text>
+                    </Box>
+                  </Box>
+                ))}
+              </Box>,
+            )
+          : t.acceptance.length > 0 && section('ACCEPTANCE', <Markdown key="acceptance" text={t.acceptance.map(a => `- ${a}`).join('\n')} />)}
         {labels.length > 0 && section('LABELS', <Text>{labels.join(' · ')}</Text>)}
       </Box>
     )

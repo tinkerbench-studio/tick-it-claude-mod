@@ -120,6 +120,11 @@ export const registerTools: Register = on => {
     if (!(await isTickitTool($, e.tool))) return next(e)
     const ran = await next(e)
     if (!('result' in ran) || ran.isError === true) return ran
+    // A tick Tick-it took shows in the ticket pane without waiting for the ticket to be read again.
+    const { criterion, checked } = e as { criterion?: unknown; checked?: unknown }
+    if (typeof criterion === 'string' && typeof checked === 'boolean') {
+      await update($, tickets, list => list.map(one => (one.acceptanceItems?.some(i => i.id === criterion) === true ? { ...one, acceptanceItems: one.acceptanceItems.map(i => (i.id === criterion ? { ...i, checked } : i)) } : one)))
+    }
     try {
       await heardSessionStopped($, JSON.parse(resultText(ran.result)))
     } catch {

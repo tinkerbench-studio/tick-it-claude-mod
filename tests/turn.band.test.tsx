@@ -30,7 +30,7 @@ test('taking a ticket puts its brief in the system prompt and the band', async (
   }
 })
 
-test('CI turning failing raises one toast and opens the board, again only after it left failing', async ($, on) => {
+test('CI turning failing raises one toast and opens the ticket pane, again only after it left failing', async ($, on) => {
   const net: Net = { pullRequests: [{ number: 12, state: 'open', draft: true, ci: 'pending' }] }
   const seen = engine(on, { lines: 12 }, true, {}, net)
   await start($)
@@ -49,14 +49,16 @@ test('CI turning failing raises one toast and opens the board, again only after 
   await $.turn.complete({ turnId: 't2d', reason: 'answer', answer: 'ok', durationMs: 1 } as never)
   expect(seen.toasts.filter(t => t.includes('CI is failing'))).toHaveLength(1)
   expect(seen.toasts.find(t => t.includes('CI is failing'))).toContain('CI is failing on #12 open for TCK-143.')
-  // One open as the session started (the repository has tickets), one for the failure.
-  expect(seen.opened.filter(id => id === 'tick-it-board')).toHaveLength(2)
+  // The board opens as the session starts (the repository has tickets); the failure opens the ticket pane.
+  expect(seen.opened.filter(id => id === 'tick-it-board')).toHaveLength(1)
+  expect(seen.opened.filter(id => id === 'tick-it-ticket')).toHaveLength(1)
   net.pullRequests = [{ number: 12, state: 'open', draft: false, ci: 'success' }]
   await $.turn.complete({ turnId: 't2e', reason: 'answer', answer: 'ok', durationMs: 1 } as never)
   net.pullRequests = [{ number: 12, state: 'open', draft: false, ci: 'failure' }]
   await $.turn.complete({ turnId: 't2f', reason: 'answer', answer: 'ok', durationMs: 1 } as never)
   expect(seen.toasts.filter(t => t.includes('CI is failing'))).toHaveLength(2)
-  expect(seen.opened.filter(id => id === 'tick-it-board')).toHaveLength(3)
+  expect(seen.opened.filter(id => id === 'tick-it-ticket')).toHaveLength(2)
+  expect(seen.opened.filter(id => id === 'tick-it-board')).toHaveLength(1)
 
   net.pullRequests = 'unreachable'
   await $.turn.complete({ turnId: 't3', reason: 'answer', answer: 'ok', durationMs: 1 } as never)
@@ -97,7 +99,7 @@ test('the band is the key, the step, title, diff and Board, and the key opens th
   expect(await pane.find({ type: 'Text', text: 'XS · One-page checkout · Checkout launch before the holiday freeze' })).toBeDefined()
   expect(await pane.find({ type: 'Text', text: 'checkout · api' })).toBeDefined()
   expect(await pane.find({ type: 'Link', text: 'Open in Tick-it' })).toBeDefined()
-  expect(await pane.find({ type: 'Link', text: 'Open PR on GitHub' })).toBeDefined()
+  expect(await pane.find({ type: 'Button', key: 'open-pr' })).toBeDefined()
   expect(await pane.find({ type: 'Markdown', text: 'Keep the **step** across reloads.' })).toBeDefined()
   expect(await pane.find({ type: 'Markdown', text: '- GET /checkout resumes at stored step' })).toBeDefined()
   await pane.unmount()

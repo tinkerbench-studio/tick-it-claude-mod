@@ -32,6 +32,9 @@ export type Approval = {
   answeredAt: string | null
 }
 
+/** One acceptance check of a ticket, as get_ticket names it. */
+export type AcceptanceItem = { id: string; text: string; checked: boolean }
+
 export type Ticket = {
   id: string
   title: string
@@ -43,6 +46,8 @@ export type Ticket = {
   /** What the ticket is for, as markdown; absent when none was written. */
   description?: string
   acceptance: string[]
+  /** The acceptance checks with their ticks (acceptanceItems of get_ticket); absent when Tick-it sent none, so the ticket pane lists the checks plainly. */
+  acceptanceItems?: AcceptanceItem[]
   /** Keys of the tickets that must be Done first, and of those waiting on this one. */
   blockedBy?: string[]
   blocks?: string[]
