@@ -88,6 +88,8 @@ export const UNLINKED_KEY = 'unlinked'
 export const STOPS_KEY = 'unsent-stops'
 /** The store key of the memories a Tick-it session named; one per session, so a parallel session's are left alone. */
 export const memoriesKey = (session: string) => `memories-used:${session}`
+/** The store key of a Claude session's starting context size (TCM-199). */
+export const startingContextKey = (claudeSession: string) => `starting-context:${claudeSession}`
 export const KEEP_DROPPED = 100
 /** Runs to a record_runs call: Tick-it takes at most 500, and a call over it is refused whole. */
 export const BATCH_SIZE = 100

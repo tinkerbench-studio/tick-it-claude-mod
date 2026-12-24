@@ -3,6 +3,7 @@ import type { EngineInterface, ProcessRunInit, ProcessRunResult } from 'claude-c
 import type { AttachmentRef, MemoryRef, Ticket, TicketSize } from '../types'
 
 import { heardHalt, setLimits } from './backstops'
+import { sendReport } from './starting-context'
 import { log, noteTurn } from './log'
 import { buildRulesLines, findSkills } from './reviews'
 import { brief, servedConfig, storeServed } from './board'
@@ -48,17 +49,23 @@ export async function sendTickit($: EngineInterface, tool: string, args: Record<
     // Every report_session call names the mod release, the same string get_mod_config gets, so a problem on a session can be checked against an old mod.
     return tool === REPORT_TOOL ? { ...made, modVersion: version } : made
   }
+  // A report_session call also carries the session's starting context size until Tick-it has it (TCM-199).
+  const call = (server: string, place: 'local' | 'cloud') => {
+    const made = given(place)
+    const send = (body: Record<string, unknown>) => $.mcp.call(server, tool, body)
+    return tool === REPORT_TOOL ? sendReport($, made, send) : send(made)
+  }
   const own = await $.mcp.connect(TICKIT_SERVER)
   if (own.isConnected) {
     try {
-      return { ok: true, result: await $.mcp.call(own.server, tool, given('local')) }
+      return { ok: true, result: await call(own.server, 'local') }
     } catch (error) {
       return { ok: false, why: `could not reach Tick-it (${error instanceof Error ? error.message : String(error)})` }
     }
   }
   for (const connector of TICKIT_CONNECTORS) {
     try {
-      return { ok: true, result: await $.mcp.call(connector, tool, given(connector === 'Tick-It' ? 'cloud' : 'local')) }
+      return { ok: true, result: await call(connector, connector === 'Tick-It' ? 'cloud' : 'local') }
     } catch {
       // Not a server of this session: try the next name.
     }

@@ -11,6 +11,7 @@ import { checkoutDir, runThere } from './tickit'
 import { log, noteTurn, saveReport, takeTurn } from './log'
 import { addSpend, stoppedBy } from './backstops'
 import { saveResume } from './resume'
+import { noteStartingContext } from './starting-context'
 import { stewardSetting } from './upload-reports'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
@@ -222,6 +223,13 @@ export const registerTurn: Register = on => {
     if (typeof agentId === 'string' && typeof message === 'string' && 'result' in ran && ran.isError !== true) await update($, handedBack, held => ({ ...held, [agentId]: message }))
     return ran
   }).catch(($, e, next) => next(e))
+
+  // The main loop's model calls: the first one's size is the session's starting context (TCM-199). Keeping it never fails the call.
+  on('turn.step', async function* ($, e, next) {
+    const result = yield* next(e)
+    if (e.agentId === undefined && result.usage !== null) await noteStartingContext($, result.usage).catch(() => undefined)
+    return result
+  })
 
   // A review agent's run ends here: its time and tokens, its findings, and
   // whether the round is over. The main loop's turn ending while a fix round
