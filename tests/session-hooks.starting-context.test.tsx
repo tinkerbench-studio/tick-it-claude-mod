@@ -115,3 +115,18 @@ test('a report made while the one carrying the figure is still on its way does n
   expect(sizes(seen).filter(n => n !== undefined)).toEqual([25_003])
   expect(reports(seen).length).toBeGreaterThan(2)
 })
+
+test('two reports made at once carry the figure once', async ($, on) => {
+  // Each read of the started session takes a while, so the two reports overlap where they decide who carries the figure.
+  let slow = false
+  on('state.get', async (_$, e, next) => {
+    if (slow && JSON.stringify(e).includes('"started"')) for (let i = 0; i < 2000; i++) await null
+    return next(e)
+  })
+  const { seen } = await setUp($, on)
+  await step($)
+  slow = true
+  await Promise.all([endTurn($, seen, 'Built it.'), endTurn($, seen, 'Built more of it.')])
+  expect(reports(seen).length).toBeGreaterThan(2)
+  expect(sizes(seen).filter(n => n !== undefined)).toEqual([25_003])
+})

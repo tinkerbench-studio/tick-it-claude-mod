@@ -30,10 +30,13 @@ export async function noteStartingContext($: EngineInterface, usage: TurnUsage):
  */
 export async function sendReport($: EngineInterface, args: Record<string, unknown>, call: (body: Record<string, unknown>) => Promise<Answer>): Promise<Answer> {
   const claudeSession = await $.session.id()
-  const kept = await keptOf($, claudeSession)
-  if (kept === undefined || kept.sent === true || sending.has(claudeSession) || (await read($, startedSession))?.id !== args.session) return call(args)
+  const started = await read($, startedSession)
+  // Nothing is awaited between the check and the claim, so of two reports at once only one goes on to carry the figure.
+  if (started?.id !== args.session || sending.has(claudeSession)) return call(args)
   sending.add(claudeSession)
   try {
+    const kept = await keptOf($, claudeSession)
+    if (kept === undefined || kept.sent === true) return await call(args)
     let answer = await call({ ...args, startingContextTokens: kept.tokens })
     const refused = answer.isError === true && /startingContextTokens/.test(textOf(answer))
     if (refused) answer = await call(args)
