@@ -6,8 +6,6 @@ import { test } from 'node:test'
 // Holds the ways-of-working pin, the rules file that says the mod uses it, and the overlay it points to.
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 const OVERLAY = '.claude/skills/one-home-for-a-fact/SKILL.md'
-// Named by the overlay as not written yet: the first change that keeps a copy makes it.
-const NOT_YET = new Set(['.claude/skills/one-home-for-a-fact/kept-copies.md'])
 const RELEASE_TAG = /^v\d+\.\d+\.\d+$/
 
 /** The `ref` of the ways-of-working marketplace in the settings file. */
@@ -51,8 +49,8 @@ test('the overlay names the shared skill, says to follow it first, names the reg
   assert.ok(!/ways-of-working-one-home-for-a-fact/.test(overlay), 'the overlay names the shared skill by its package name')
 })
 
-test('every file or folder the overlay and CLAUDE.md name exists, except the register not written yet', () => {
-  const missing = [...pathsIn(read(OVERLAY)), ...pathsIn(read('CLAUDE.md'))].filter(p => !NOT_YET.has(p) && !existsSync(new URL(`../${p}`, import.meta.url)))
+test('every file or folder the overlay and CLAUDE.md name exists', () => {
+  const missing = [...pathsIn(read(OVERLAY)), ...pathsIn(read('CLAUDE.md'))].filter(p => !existsSync(new URL(`../${p}`, import.meta.url)))
   assert.deepEqual(missing, [], `named but missing: ${missing.join(', ')}`)
 })
 

@@ -1773,19 +1773,36 @@ export const pullRequestFindings = (pr: PullRequestView | null, here: string | u
 }
 
 /**
+ * A check's name as `waitsOnBugs` holds it: a kept copy of Tick-it's `normaliseCheck` (tinkerbench-studio/tick-it, apps/mcp/src/ci-failure.ts).
+ * A wait on a known flake holds the raw name, so both sides go through it. A name it leaves nothing of stays as it is, so two of those never match.
+ */
+const checkAsListed = (name: string): string =>
+  name
+    .toLowerCase()
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, '#')
+    .replace(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/g, '#')
+    .replace(/(["`]).*?\1/g, '#')
+    .replace(/\d+(?:\.\d+)*/g, '#')
+    .replace(/[^a-z0-9#]+/g, ' ')
+    .replace(/(?:# ?)+#/g, '#')
+    .trim()
+    .slice(0, 120)
+    .trim() || name
+
+/**
  * The bug tickets to wait on in place of a CI fix: the keys, when every failing check of the pull request is one the ticket waits on a bug for
- * (`waitsOnBugs` of get_ticket, matched by check name) and nothing else blocks it (no conflict, not behind). Undefined otherwise, and when Tick-it
+ * (`waitsOnBugs` of get_ticket, matched by check name as `checkAsListed` gives it) and nothing else blocks it (no conflict, not behind). Undefined otherwise, and when Tick-it
  * names no failing check, sends no `waitsOnBugs` or cannot be read: the failure is then fixed. Read each time, so a bug no longer listed counts at once.
  */
 async function waitedBugs($: EngineInterface, ticket: string, pr: PullRequestView | null, here: string | undefined): Promise<string[] | undefined> {
   if (pr === null || pr.state !== 'open' || pr.ci !== 'failure' || ciUnconfirmed(pr, here) || pr.conflicting || needsBaseMerge(pr)) return undefined
-  const failing = pr.failedNames ?? []
+  const failing = (pr.failedNames ?? []).map(checkAsListed)
   const repository = failing.length === 0 ? undefined : await repositoryHere($)
   if (repository === undefined) return undefined
   const got = await callTickit($, 'get_ticket', { repository, key: ticket, include: [] }).catch(() => undefined)
   const listed = got?.ok === true ? (got.value.ticket as { waitsOnBugs?: unknown } | undefined)?.waitsOnBugs : undefined
   if (!Array.isArray(listed)) return undefined
-  const bugs = (listed as ({ key?: unknown; check?: unknown } | null)[]).flatMap(b => (typeof b?.key === 'string' && /^[A-Za-z]{3}-[1-9]\d*$/.test(b.key) && typeof b.check === 'string' ? [{ key: b.key, check: b.check }] : []))
+  const bugs = (listed as ({ key?: unknown; check?: unknown } | null)[]).flatMap(b => (typeof b?.key === 'string' && /^[A-Za-z]{3}-[1-9]\d*$/.test(b.key) && typeof b.check === 'string' ? [{ key: b.key, check: checkAsListed(b.check) }] : []))
   if (!failing.every(name => bugs.some(b => b.check === name))) return undefined
   return [...new Set(bugs.filter(b => failing.includes(b.check)).map(b => b.key))]
 }

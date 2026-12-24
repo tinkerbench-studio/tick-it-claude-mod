@@ -45,6 +45,21 @@ test('when every failing check waits on a bug no fix is asked for, the person is
   expect(needs(seen)).toHaveLength(0)
 })
 
+// Tick-it lists a reported check normalised (lower case, numbers as `#`, punctuation as spaces); a wait on a known flake lists the raw name.
+for (const [name, listed] of [['Application / qa', 'application qa'], ['Report', 'report'], ['type-check (node 22.4)', 'type check node #'], ['e2e 1f3a9c2d', 'e#e #'], ['build `web` "eu"', 'build #'], ['Unit / Node 20', 'Unit / Node 20']] as const) {
+  test(`a failing check "${name}" waits on the bug listed for "${listed}"`, async ($, on) => {
+    const { seen } = await round($, on, { checks: [fail(name)], waits: [{ key: 'TCK-900', check: listed }] })
+    expect(asked(seen)).toHaveLength(0)
+    expect(told(seen)).toHaveLength(1)
+  })
+}
+
+test('two check names that normalising leaves nothing of do not match each other', async ($, on) => {
+  const { seen } = await round($, on, { checks: [fail('测试')], waits: [{ key: 'TCK-900', check: '构建' }] })
+  expect(asked(seen)).toHaveLength(1)
+  expect(asked(seen)[0]).toContain('[ci]')
+})
+
 test('the person is told once: a later round that still waits on the same bug says nothing more', async ($, on) => {
   const { seen } = await round($, on)
   await claudeMovesToReview($)
@@ -63,7 +78,7 @@ test('a failing check with no bug is fixed, though another waits on one', async 
 })
 
 test('a failing check past the ten named, with no bug, is fixed', async ($, on) => {
-  const names = Array.from({ length: 11 }, (_, i) => `job-${i}`)
+  const names = Array.from({ length: 11 }, (_, i) => `job-${'abcdefghijk'[i]}`)
   const waits = names.slice(0, 10).map(check => ({ key: 'TCK-900', check }))
   const { seen } = await round($, on, { checks: names.map(fail), waits })
   expect(asked(seen)).toHaveLength(1)
