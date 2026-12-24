@@ -151,6 +151,8 @@ export type Net = {
   during?: (tool: string, args: Record<string, unknown>) => Promise<unknown> | undefined
   /** A report_session call that carries a heartbeat is refused with this text (a Tick-it without the field). */
   heartbeatRefusal?: string
+  /** A report_session call that carries startingContextTokens is refused with this text (a Tick-it that will not take the field). */
+  startingContextRefusal?: string
   /** The next this many report_session calls are refused (Tick-it is down). */
   reportFails?: number
   /** The next this many report_session calls fail to reach Tick-it at all (the call throws). */
@@ -295,6 +297,7 @@ export const engine = (
       if (e.tool === 'report_review_agents') return answer({ agents: a.agents })
       if (e.tool === 'report_session' && net.doneRefusal !== undefined && a.status === 'done') return refuse(net.doneRefusal)
       if (e.tool === 'report_session' && a.heartbeat !== undefined && net.heartbeatRefusal !== undefined) return refuse(net.heartbeatRefusal)
+      if (e.tool === 'report_session' && a.startingContextTokens !== undefined && net.startingContextRefusal !== undefined) return refuse(net.startingContextRefusal)
       if (refusing) {
         net.reportFails = (net.reportFails ?? 1) - 1
         return refuse('Tick-it is down')
