@@ -33,4 +33,4 @@ A change that touches one of them brings it up to date and does not convert it.
 
 ## The register of kept copies
 
-The register is `.claude/skills/one-home-for-a-fact/kept-copies.md`. It does not exist yet: the first change that writes a kept copy makes it, with the columns the shared skill names.
+The register is `.claude/skills/one-home-for-a-fact/kept-copies.md`. It has the columns the shared skill names.

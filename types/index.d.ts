@@ -178,6 +178,8 @@ export type PullRequestView = {
   queueOn?: boolean | null
   /** Tick-it has already told the ticket's session about CI failing on the current head commit. */
   ciInstructed: boolean
+  /** The name of every failing check as Tick-it gave it, the ones `failedChecks` leaves out included: matched against the ticket's `waitsOnBugs`. */
+  failedNames?: string[]
   /** Tick-it carries the review of an earlier commit over to this head, which only merged the base (reviewCarriedOver of list_pull_requests); absent when false or when an older Tick-it does not say. */
   reviewCarriedOver?: boolean
   /** Its page on GitHub; absent on one read by an older mod. */
@@ -273,6 +275,8 @@ export type Steward = {
   resumed?: true
   /** Blocking findings raised in a round the CI wait's limit stopped (TCK-157): `r`, or Tick-it's resume, sends them to be fixed. */
   unfixed?: string[]
+  /** Stopped because every failing check is one the ticket waits on a bug for: the move to In review that follows is a round as any other, not the one review after a stop. */
+  bugWait?: true
   /** For a blocking finding (skill, file and text) a person decided (decide_finding), the round the mod first saw the decision in: appearances up to it no longer count towards the two-fix-round limit (TCK-80). */
   decidedFrom?: Record<string, number>
 }
@@ -359,6 +363,8 @@ declare module 'claude-code' {
       resumeAsked: boolean
       /** The `next` the last check-in submitted as a prompt, so the same one is never submitted twice in a row. */
       lastNext: string | null
+      /** The `<ticket> <bug key>` pairs the person has been told the pull request's CI waits on. */
+      bugsTold: string[]
       /** Finished runs not yet accepted by Tick-it. */
       outbox: OutboxRun[]
       /** Why the last send to Tick-it failed; null once one succeeds. */
