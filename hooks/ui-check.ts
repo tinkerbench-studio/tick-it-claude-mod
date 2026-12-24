@@ -5,6 +5,9 @@ import { MAX_OUTPUT_BYTES, OverLimit, REQUIRED_TIMEOUT_MAX_MS, REQUIRED_TIMEOUT_
 import { callTickit, designHere, repositoryHere, runThere } from './tickit'
 import type { Design } from './ui-evidence'
 
+/** What a refusal for a missing required picture says before anything else: only what differs, or is new, is uploaded. */
+const COMPARE_FIRST = "First run the repository's comparison on the before and after pictures: an entry it marks unchanged needs no upload."
+
 /** A confirmed picture of a ticket, as Tick-it's list_screenshots names it. */
 export type Picture = { key: string; name: string }
 
@@ -40,7 +43,7 @@ export function uiEvidenceProblems(input: { ticket: string; changed: readonly st
   // When pictures are missing (not when the command could not say), how to make them follows the list, once however many there are.
   const why = design.requiredPictures?.why
   if (input.requiredMissing === true && required.length > 0)
-    problems[problems.length - 1] += `\nFor the required pictures:${why === undefined ? '' : ` ${why}`} ${how}.`
+    problems[problems.length - 1] += `\nFor the required pictures: ${COMPARE_FIRST}${why === undefined ? '' : ` ${why}`} ${how}.`
   return problems
 }
 

@@ -6,6 +6,8 @@ argument-hint: <ticket key> <picture folder>
 
 Upload the picture files in a folder for a ticket (`$ARGUMENTS`: the ticket key, then the folder; the repository is the `origin` remote's owner/name).
 
+Upload only pictures that differ, or that are of something new. First run the repository's comparison on the before and after pictures, and take what it reports unchanged out of the folder: a required entry it marks `unchanged` needs no upload. Something new has no before: upload it under the required name itself, since an `-after` with no `-before` covers nothing.
+
 In one step: `/tick-it upload <ticket key> <dir>` presigns, PUTs and confirms the pictures in the folder, 100 to a call, and names any that failed with why (a mod command; it needs the mod). Without the mod, or to see each step, do these four:
 
 1. `node ${CLAUDE_PLUGIN_ROOT}/scripts/upload-screenshots.mjs plan <dir>` prints the `{ name, type }` of each picture.
