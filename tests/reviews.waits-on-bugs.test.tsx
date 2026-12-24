@@ -118,3 +118,31 @@ test('when Tick-it names no failing check the failure is fixed as before', async
   expect(asked(seen)).toHaveLength(1)
   expect(asked(seen)[0]).toContain('[ci]')
 })
+
+test('waiting on a bug in the one review after a stop still lets the next move to In review start a round', async ($, on) => {
+  // Round 1 costs the whole budget, so the mod stops itself with a blocking finding open.
+  const net: Net = {
+    modConfig: { sizeBudgets: { XS: 11, S: 22, M: 33, L: 44 }, defaultReviewRounds: { XS: 2, S: 3, M: 5, L: 6 }, maxReviewRounds: 10, briefLines: { memories: 'm', memoryTools: 't', deferredTools: 'd', done: 'x', branch: 'b', addToTicket: ['a'] }, reviewRounds: 3, reviewBudget: 3 },
+    reviewSpend: { size: 'XS', runs: 1, costUsd: 3, unpriced: 0, lowerBound: false, budget: 3, remaining: 0, overBudget: false },
+    pullRequests: [{ number: 12, state: 'open', draft: false, ci: 'failure', checks: [fail('unit')] } as never],
+  }
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL_ONLY, net)
+  on('clock.every', () => new Promise<{ value: undefined }>(() => undefined) as never)
+  const ticket = seen.server.find(t => t.key === 'TCK-143') as unknown as { waitsOnBugs?: Waits }
+  ticket.waitsOnBugs = [BUG]
+  await start($)
+  await $.prompt.submit(typed(STARTED.replace('TCK-151', 'TCK-143')))
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: still wrong'))
+  await claudeMovesToReview($)
+  await $.turn.complete(finishTurn(undefined, 'Fixed it and pushed.'))
+  await $.turn.complete(finishTurn('agent-2', 'VERDICT: clean'))
+  expect(told(seen)).toHaveLength(1)
+  expect(asked(seen)).toHaveLength(0)
+  delete ticket.waitsOnBugs
+  await claudeMovesToReview($)
+  await $.turn.complete(finishTurn(undefined, 'Merged the base.'))
+  await $.turn.complete(finishTurn('agent-3', 'VERDICT: clean'))
+  expect(asked(seen)).toHaveLength(1)
+  expect(asked(seen)[0]).toContain('[ci]')
+})

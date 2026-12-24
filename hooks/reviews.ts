@@ -2061,7 +2061,7 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
     const fresh = bugs.filter(key => !told.includes(`${t.id} ${key}`))
     if (fresh.length > 0) await update($, bugsTold, list => [...list, ...fresh.map(key => `${t.id} ${key}`)])
     const todo = `nothing while the bug is open: Tick-it takes ${t.id} up again when its fix merges`
-    await setSteward($, { ...s, phase: 'stopped', stoppedBy: 'mod', bugWait: true, note }, { code: STOP_CODES.other, round: s.round, ...(here === undefined ? {} : { head: here }) }, { blocking: blocking.length, todo, silent: fresh.length === 0 })
+    await setSteward($, { ...s, phase: 'stopped', stoppedBy: 'mod', afterStop: undefined, bugWait: true, note }, { code: STOP_CODES.other, round: s.round, ...(here === undefined ? {} : { head: here }) }, { blocking: blocking.length, todo, silent: fresh.length === 0 })
     if (fresh.length > 0) $.ui.toast(`tick-it: ${t.id} waits on ${bugs.join(', ')} for its failing CI, so no fix is asked for.`)
     return
   }
