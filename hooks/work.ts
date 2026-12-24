@@ -1244,7 +1244,8 @@ async function fixAfterStop($: EngineInterface, key: string, e: ToolCallInput, n
   if (now === null || now.phase !== 'stopped' || now.stoppedBy !== 'mod' || now.ticket !== key) return ran
   // The ticket is already In review with its changed lines and UI evidence from the first move: only its pull request is recorded again, as the fix may have opened one.
   await recordPullRequest($, key).catch(() => undefined)
-  await setSteward($, { ticket: key, round: now.round, phase: 'fixing', maxRounds: Math.max(now.maxRounds, now.round + 1), ticking: false, afterStop: true, note: `Reviewing the fix made after stewarding stopped: round ${now.round + 1} starts when this turn ends.` })
+  await setSteward($, { ticket: key, round: now.round, phase: 'fixing', maxRounds: Math.max(now.maxRounds, now.round + 1), ticking: false, ...(now.bugWait === true ? {} : { afterStop: true }), note: `Reviewing the fix made after stewarding stopped: round ${now.round + 1} starts when this turn ends.` })
+  if (now.bugWait === true) return { ...ran, context: [...(ran.context ?? []), `tick-it: stewarding of ${key} waited on a bug. Round ${now.round + 1} starts when this turn ends.`] }
   return { ...ran, context: [...(ran.context ?? []), `tick-it: stewarding of ${key} had stopped. Its fix is reviewed once when this turn ends (round ${now.round + 1}); if that still has blocking findings it stops again and a person is asked.`] }
 }
 

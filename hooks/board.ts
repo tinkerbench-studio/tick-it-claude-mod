@@ -423,7 +423,7 @@ const clean = (text: string, max: number): string => {
 }
 
 /** The failing checks of list_pull_requests' `checks` (name, result, failure: the first failing lines): kept to 10 checks and 20 lines each, control characters out, a check that did not fail left out (TCK-130). Empty when there are none. */
-export const failedChecksOf = (checks: unknown): Pick<PullRequestView, 'failedChecks' | 'failedMore'> => {
+export const failedChecksOf = (checks: unknown): Pick<PullRequestView, 'failedChecks' | 'failedMore' | 'failedNames'> => {
   if (!Array.isArray(checks)) return {}
   const failed = checks.filter((c): c is { name: string; failure?: unknown } => typeof c === 'object' && c !== null && (c as { result?: unknown }).result === 'failure' && typeof (c as { name?: unknown }).name === 'string')
   if (failed.length === 0) return {}
@@ -431,7 +431,7 @@ export const failedChecksOf = (checks: unknown): Pick<PullRequestView, 'failedCh
     name: clean(c.name, MAX_NAME),
     lines: typeof c.failure === 'string' ? c.failure.split(/\r?\n/).slice(0, MAX_LINES).map(l => clean(l, MAX_LINE)).filter(l => l !== '') : [],
   }))
-  return { failedChecks: kept, ...(failed.length > MAX_CHECKS ? { failedMore: failed.length - MAX_CHECKS } : {}) }
+  return { failedChecks: kept, failedNames: failed.map(c => c.name), ...(failed.length > MAX_CHECKS ? { failedMore: failed.length - MAX_CHECKS } : {}) }
 }
 
 /** The failing checks as the instruction gives them, marked as data (as the pull request body is in the reviewers' prompt); undefined when Tick-it holds none, so the wording falls back to gh. */

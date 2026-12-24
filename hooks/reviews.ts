@@ -43,6 +43,7 @@ const resumeAsked = atom({ plugin: 'tick-it', key: 'resumeAsked' } as const, fal
 /** See hooks/work.ts: the mod's own prompts stop while this says stopped. */
 const promptLoop = atom({ plugin: 'tick-it', key: 'promptLoop' } as const, { count: 0, stopped: false })
 const lastNext = atom({ plugin: 'tick-it', key: 'lastNext' } as const, null as string | null)
+const bugsTold = atom({ plugin: 'tick-it', key: 'bugsTold' } as const, [] as string[])
 const settling = atom({ plugin: 'tick-it', key: 'settling' } as const, null as string | null)
 
 // ---- Stewarding --------------------------------------------------------------
@@ -881,7 +882,7 @@ async function decided($: EngineInterface, level: 'debug' | 'warn', event: strin
 
 /** The steward as a person's action leaves it: what marks a stop the mod made, or the review of a fix after it, belongs to that stop only. */
 export const withoutStopMarks = (s: Steward): Steward => {
-  const { stoppedBy: _by, byPerson: _person, afterStop: _after, tickitStopped: _said, waitingOn: _waiting, unticked: _unticked, unreviewed: _unreviewed, noVerdict: _noVerdict, ciWait: _ci, unfixed: _unfixed, ...rest } = s
+  const { stoppedBy: _by, byPerson: _person, afterStop: _after, tickitStopped: _said, waitingOn: _waiting, unticked: _unticked, unreviewed: _unreviewed, noVerdict: _noVerdict, ciWait: _ci, unfixed: _unfixed, bugWait: _bugs, ...rest } = s
   return rest
 }
 
@@ -1771,6 +1772,24 @@ export const pullRequestFindings = (pr: PullRequestView | null, here: string | u
   return found
 }
 
+/**
+ * The bug tickets to wait on in place of a CI fix: the keys, when every failing check of the pull request is one the ticket waits on a bug for
+ * (`waitsOnBugs` of get_ticket, matched by check name) and nothing else blocks it (no conflict, not behind). Undefined otherwise, and when Tick-it
+ * names no failing check, sends no `waitsOnBugs` or cannot be read: the failure is then fixed. Read each time, so a bug no longer listed counts at once.
+ */
+async function waitedBugs($: EngineInterface, ticket: string, pr: PullRequestView | null, here: string | undefined): Promise<string[] | undefined> {
+  if (pr === null || pr.state !== 'open' || pr.ci !== 'failure' || ciUnconfirmed(pr, here) || pr.conflicting || needsBaseMerge(pr)) return undefined
+  const failing = pr.failedNames ?? []
+  const repository = failing.length === 0 ? undefined : await repositoryHere($)
+  if (repository === undefined) return undefined
+  const got = await callTickit($, 'get_ticket', { repository, key: ticket, include: [] }).catch(() => undefined)
+  const listed = got?.ok === true ? (got.value.ticket as { waitsOnBugs?: unknown } | undefined)?.waitsOnBugs : undefined
+  if (!Array.isArray(listed)) return undefined
+  const bugs = (listed as ({ key?: unknown; check?: unknown } | null)[]).flatMap(b => (typeof b?.key === 'string' && /^[A-Za-z]{3}-[1-9]\d*$/.test(b.key) && typeof b.check === 'string' ? [{ key: b.key, check: b.check }] : []))
+  if (!failing.every(name => bugs.some(b => b.check === name))) return undefined
+  return [...new Set(bugs.filter(b => failing.includes(b.check)).map(b => b.key))]
+}
+
 /** The commit checked out here; undefined when git does not say. */
 async function checkedOut($: EngineInterface): Promise<string | undefined> {
   const here = (await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim()
@@ -2030,6 +2049,20 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
     const todo = unconfirmedCi && pr !== null ? `check that the checked-out commit is the head of pull request #${pr.number} and that CI ran on it, ${again}` : pr === null || pr.state !== 'open' ? `open a pull request for this branch, or reopen it, ${again}` : pr.ci === 'pending' ? undefined : `check CI on pull request #${pr.number} and whether its branch is behind its base, ${again}`
     await stopByMod($, s, STOP_CODES.ciPending, note, note, undefined, todo === undefined ? {} : { todo })
     $.ui.toast(`tick-it: ${what} for ${t.id}, so it is not read as clean. Over to you.`)
+    return
+  }
+  // Every failing check waits on a bug: a fix turn would change nothing, so none is asked for and the round stops, not clean. No need: Tick-it takes the ticket up again when the bug's fix merges.
+  const bugs = reviewed.length === 0 && !failed ? await waitedBugs($, t.id, pr, here) : undefined
+  if (bugs !== undefined) {
+    if (!(await stillReviewing())) return
+    await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'stopped-waiting-on-bug', bugs: bugs.join(',') })
+    const note = `CI is failing on pull request #${pr?.number} only in checks ${t.id} already waits on a bug for (${bugs.join(', ')}), so no fix is asked for and the round is not clean.`
+    const told = await read($, bugsTold)
+    const fresh = bugs.filter(key => !told.includes(`${t.id} ${key}`))
+    if (fresh.length > 0) await update($, bugsTold, list => [...list, ...fresh.map(key => `${t.id} ${key}`)])
+    const todo = `nothing while the bug is open: Tick-it takes ${t.id} up again when its fix merges`
+    await setSteward($, { ...s, phase: 'stopped', stoppedBy: 'mod', bugWait: true, note }, { code: STOP_CODES.other, round: s.round, ...(here === undefined ? {} : { head: here }) }, { blocking: blocking.length, todo, silent: fresh.length === 0 })
+    if (fresh.length > 0) $.ui.toast(`tick-it: ${t.id} waits on ${bugs.join(', ')} for its failing CI, so no fix is asked for.`)
     return
   }
   if (blocking.length === 0) {
