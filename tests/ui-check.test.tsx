@@ -297,15 +297,23 @@ const refusalWith = async ($: never, on: never, config: unknown[], required = an
   return deny as string
 }
 
+const COMPARE = "First run the repository's comparison on the before and after pictures: an entry it marks unchanged needs no upload."
+
+test('a refusal for a missing required picture says to compare first and that an unchanged entry needs no upload', async ($, on) => {
+  const deny = await refusalWith($ as never, on as never, withDesign({}))
+  expect(deny).toContain("First run the repository's comparison on the before and after pictures")
+  expect(deny).toContain('an entry it marks unchanged needs no upload')
+})
+
 test('a refusal for a missing required picture says requiredPictures.why and names design.workflow, once', async ($, on) => {
   const deny = await refusalWith($ as never, on as never, withDesign({ requiredPictures: { command: REQUIRED_COMMAND, why: 'Run design-tool shots and upload each.' } }))
-  expect(deny.endsWith(`)\nFor the required pictures: Run design-tool shots and upload each. ${WORKFLOW}${ELSE}`)).toBe(true)
+  expect(deny.endsWith(`)\nFor the required pictures: ${COMPARE} Run design-tool shots and upload each. ${WORKFLOW}${ELSE}`)).toBe(true)
   expect(deny.split('For the required pictures:')).toHaveLength(2)
 })
 
 test('with no requiredPictures.why and no design.workflow the refusal says where else to look', async ($, on) => {
   const deny = await refusalWith($ as never, on as never, withDesign({ workflow: undefined }))
-  expect(deny.endsWith(`)\nFor the required pictures: This repository's ux-evidence review skill says what they show${ELSE}`)).toBe(true)
+  expect(deny.endsWith(`)\nFor the required pictures: ${COMPARE} This repository's ux-evidence review skill says what they show${ELSE}`)).toBe(true)
 })
 
 test('a requiredPictures command that could not say adds nothing about making pictures', async ($, on) => {

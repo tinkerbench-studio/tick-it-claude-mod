@@ -333,6 +333,11 @@ test('draft-ticket and plan-epic aim for S, name the reason for an M or L and re
   expect(read('README.md')).toContain('reports the `splitHint`')
 })
 
+test('upload-screenshots skill says to upload only pictures that differ or are of something new', () => {
+  const skill = read('skills/upload-screenshots/SKILL.md')
+  for (const words of ['Upload only pictures that differ, or that are of something new.', "First run the repository's comparison on the before and after pictures", 'marks `unchanged` needs no upload']) expect(skill).toContain(words)
+})
+
 test('upload-screenshots skill describes the batch form of both tools, up to 100 a call, with each failure named', () => {
   const skill = read('skills/upload-screenshots/SKILL.md')
   for (const words of ['(repository, ticket, `pictures`) once per 100 pictures', '(repository, ticket, `names`) once per 100 names', 'name each refused picture with its `error`', '`confirmed` for each']) expect(skill).toContain(words)
