@@ -4,7 +4,7 @@ import type { ReviewRun, ReviewUsage, Steward, WorkRun } from '../types'
 import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS, RERUN_TOOL, STOP_CODES, KEEP_REVIEWS } from './state'
 import { findCurrent, refreshPullRequest, statusOnTickit, showStatus } from './board'
 import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish, stopHeartbeat, parkOnQuestion, handOverQuestionAnswer, releaseHold } from './work'
-import { gaveVerdict, stillWorking, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, withoutStopMarks, costOf, openVerdictLines, checkoutProblem, readFindings, readVerdicts, parseFinding, readImpact, saveReviews, setSteward, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere, askForTurn, recordedReviews, lastRecordedRound, otherReviewingSession, spawnOnModel } from './reviews'
+import { gaveVerdict, stillWorking, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, costOf, openVerdictLines, checkoutProblem, readFindings, readVerdicts, parseFinding, readImpact, saveReviews, setSteward, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere, askForTurn, headMovedSinceReview, offerBreakdown, recordedReviews, lastRecordedRound, otherReviewingSession, spawnOnModel } from './reviews'
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
 import { checkoutDir, runThere } from './tickit'
@@ -431,7 +431,7 @@ export const registerTurn: Register = on => {
         await update($, steward, v => (v === null ? v : { ...v, fixing: false }))
         await saveResume($)
       }
-      const suggested = fixingNow?.phase === 'fixing' ? (await read($, pendingInstructions)).filter(i => i.startsWith(BREAKDOWN_SUGGESTION)) : []
+      const suggested = fixingNow?.phase === 'fixing' && (await read($, pendingInstructions)).some(i => i.startsWith(BREAKDOWN_SUGGESTION))
       if (fixingNow?.noCheckout === true && (await checkoutDir($)) !== null) {
         // The checkout a round waited for is found: it starts, numbered from the rounds Tick-it has.
         const t = (await read($, tickets)).find(one => one.id === fixingNow.ticket)
@@ -448,14 +448,9 @@ export const registerTurn: Register = on => {
         // The question the prompt was held for is no longer waited on (parkOnQuestion returned above while it was): it goes now, and no round starts before its turn (TCK-169).
         const { heldAsk, ...rest } = fixingNow
         await askForTurn($, rest, heldAsk.text, heldAsk.kind)
-      } else if (fixingNow?.phase === 'fixing' && suggested.length > 0) {
-        // Tick-it suggests breaking the ticket down: no further fix round starts. Claude offers the breakdown to the person, and r starts the next round if they decline.
-        const note = `Breakdown suggested for ${fixingNow.ticket} after ${fixingNow.round} rounds; it stays In review until you decide (r starts round ${fixingNow.round + 1}).`
-        // The offer is a turn of its own: fixing stays true while it runs, as for the stop button, so r then waits for its end rather than queueing a turn of nothing to fix.
-        await setSteward($, { ...withoutStopMarks(fixingNow), phase: 'stopped', note, fixing: true }, undefined, { todo: `accept or decline the suggested breakdown; if you decline it, press r to start round ${fixingNow.round + 1}` })
-        // Bounded, so the gap never holds the offer; only a backstop's stop does, and the suggestion then stays queued (TCK-99).
-        const offered = await submitPrompt($, suggested.join('\n\n'), { kind: 'breakdown', allowStopped: true, bounded: true })
-        if (offered !== 'held' && offered !== 'waits') await update($, pendingInstructions, pending => pending.filter(i => !i.startsWith(BREAKDOWN_SUGGESTION)))
+      } else if (fixingNow?.phase === 'fixing' && suggested && !(await headMovedSinceReview($, fixingNow.ticket))) {
+        // Tick-it suggests breaking the ticket down and nothing was committed since the last review: no further round starts. A fix that moved HEAD is reviewed once first, below (TCM-204).
+        await offerBreakdown($, fixingNow)
       } else if (fixingNow?.phase === 'fixing') {
         const t = (await read($, tickets)).find(one => one.id === fixingNow.ticket)
         if (t !== undefined) await startRound($, t, fixingNow.round + 1, fixingNow.ticking, fixingNow.afterStop === true ? 'after-stop' : 'after-fix')
