@@ -162,6 +162,29 @@ test('a fix not pushed when the turn ends waits for the pull request head the sa
   expect(seen.spawned).toHaveLength(2)
 })
 
+const stops = (seen: ReturnType<typeof engine>) => seen.ticketCalls.filter(c => c.tool === 'report_session' && c.args.status === 'stopped').map(c => c.args.stop)
+
+/** The fix turn of round 1 ends with the round still held, is asked to finish, and ends the same way: the mod stops. */
+const heldTwice = async ($: $, on: Parameters<typeof engine>[0], held: Partial<NonNullable<Diff>>) => {
+  const diff: Diff = { lines: 10, changed: ['hooks/a.ts'] }
+  const { seen } = await reviewing($, on, diff)
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: hooks/a.ts:1 wrong'))
+  Object.assign(diff, held)
+  await $.turn.complete(finishTurn(undefined, 'Fixed.'))
+  await queuedTurn($, seen.submitted.at(-1) ?? '', 'Nothing more to do.')
+  return seen
+}
+
+test('a round still held because the pull request head differs stops with head-differs and the checked-out commit', async ($, on) => {
+  const seen = await heldTwice($, on, { headNow: OTHER, unpushed: true })
+  expect(stops(seen)).toMatchObject([{ code: 'head-differs', round: 1, head: OTHER }])
+})
+
+test('a round still held over a dirty tree stops with other', async ($, on) => {
+  const seen = await heldTwice($, on, { dirty: true })
+  expect(stops(seen)).toMatchObject([{ code: 'other', round: 1, head: HEAD }])
+})
+
 test('/tick-it steward during the fix turn starts no round; the turn\'s end does', async ($, on) => {
   const diff: Diff = { lines: 10, changed: ['hooks/a.ts'] }
   const { seen } = await reviewing($, on, diff)
