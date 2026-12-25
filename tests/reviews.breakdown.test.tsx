@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { PANE, PRINCIPAL, RUN, STARTED, engine, finishTurn, start, typed, reports } from './helpers'
+import { PANE, PRINCIPAL, RUN, SKILLS, STARTED, engine, finishTurn, start, typed, reports } from './helpers'
 import type { Net } from './helpers'
 import type { EngineInterface, On } from 'claude-code'
 
@@ -133,3 +133,103 @@ for (const [name, pr, noHeadSha] of [
     await ui.unmount()
   })
 }
+
+// With a second reviewer done on the head, a suggestion still queued would take the place of the round r starts.
+const TWO = { ...PRINCIPAL, '.tick-it/skills/security/SKILL.md': SKILLS['.tick-it/skills/security/SKILL.md'] ?? '' }
+
+/** Round 1 blocks, the breakdown is suggested, the fix is pushed, and round 2's principal (agent-3) finds nothing while security (agent-4) still runs. */
+async function halfReviewed($: EngineInterface, on: On, net: Net = {}) {
+  const diff: { lines: number; headNow?: string; dirty?: boolean } = { lines: 10 }
+  const seen = engine(on, diff, true, TWO, net)
+  await start($)
+  await $.prompt.submit(typed(STARTED.replace('TCK-151', 'TCK-143')))
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  net.reportInstructions = [SUGGESTION]
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: still wrong'))
+  await $.turn.complete(finishTurn('agent-2', 'VERDICT: clean'))
+  diff.headNow = FIX
+  await $.turn.complete(finishTurn(undefined, 'Tried to fix it.'))
+  await $.turn.complete(finishTurn('agent-3', 'VERDICT: clean'))
+  return Object.assign(seen, { diff })
+}
+
+/** r, then the end of the turn it starts: the next round starts, unless a suggestion still queued is offered in its place. */
+async function reviewAgain($: EngineInterface) {
+  const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+  await ui.press({ key: 'review-again' })
+  await $.turn.complete(finishTurn(undefined, 'Nothing to do.'))
+  await ui.unmount()
+}
+
+test('a round after the suggestion with a reviewer that gives no verdict stops, and r starts the next round instead of offering the breakdown', async ($, on) => {
+  const seen = await halfReviewed($, on)
+  // Asked once for the verdict line, then run again in full, then the stop.
+  for (const agent of ['agent-4', 'agent-5', 'agent-6']) await $.turn.complete(finishTurn(agent, 'No verdict here.'))
+  expect(reports(seen).at(-1)).toMatchObject({ status: 'stopped', stop: { code: 'reviewer-no-verdict' } })
+  await reviewAgain($)
+  expect(offers(seen)).toEqual([])
+  expect(reports(seen).some(r => r.summary === 'Review round 3.')).toBe(true)
+})
+
+test('a round after the suggestion stopped at the round limit on the checkout offers no breakdown when r is pressed', async ($, on) => {
+  const seen = await halfReviewed($, on, { reviewRounds: { XS: 1, S: 1, M: 1, L: 1 } })
+  seen.diff.dirty = true
+  await $.turn.complete(finishTurn('agent-4', 'VERDICT: clean'))
+  expect(reports(seen).at(-1)).toMatchObject({ status: 'stopped', stop: { code: 'rounds-exhausted' } })
+  seen.diff.dirty = false
+  await reviewAgain($)
+  expect(offers(seen)).toEqual([])
+  expect(reports(seen).some(r => r.summary === 'Review round 3.')).toBe(true)
+})
+
+test('a round after the suggestion that waits for a commit asks for it, and offers no breakdown in place of the next round', async ($, on) => {
+  const seen = await halfReviewed($, on)
+  seen.diff.dirty = true
+  await $.turn.complete(finishTurn('agent-4', 'VERDICT: clean'))
+  expect(seen.submitted.at(-1)).toContain('does not start yet')
+  await $.turn.complete(finishTurn(undefined, 'Cannot commit it.'))
+  expect(offers(seen)).toEqual([])
+})
+
+test('a rerun with another reviewer still unmet after the suggestion offers no breakdown when r is pressed', async ($, on) => {
+  on('clock.every', () => new Promise<{ value: undefined }>(() => undefined) as never)
+  const headSha = 'ab12'.repeat(10)
+  const net: Net = { timeline: [{ type: 'review', round: 2, agents: [{ skill: 'principal', blocking: 1, optional: 0, headSha }, { skill: 'security', blocking: 0, optional: 0, headSha, failed: true }] }] }
+  const seen = engine(on, { lines: 10 }, true, TWO, net)
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  seen.server.find(t => t.key === 'TCK-143')!.status = 'In review'
+  net.reportInstructions = [SUGGESTION]
+  await $.tool.call({ tool: 'mcp__tick-it__rerun_reviewer', tool_use_id: 'tu-rerun', skill: 'security' } as never)
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  expect(reports(seen).at(-1)?.summary).toContain('only security ran again on TCK-143')
+  await reviewAgain($)
+  expect(offers(seen)).toEqual([])
+})
+
+test('a round after the suggestion that CI never finishes for, with nothing found by the others, offers no breakdown when r is pressed', async ($, on) => {
+  const waits: (() => void)[] = []
+  on('clock.every', () => new Promise<{ value: undefined }>(resolve => void waits.push(() => resolve({ value: undefined }))) as never)
+  const headSha = 'ab12'.repeat(10)
+  const pr = { number: 12, state: 'open' as const, draft: false, ci: 'success', behind: false, headSha }
+  const diff: { lines: number; headNow?: string } = { lines: 10 }
+  const net: Net = { pullRequests: [pr as never] }
+  const skills = { ...PRINCIPAL, '.tick-it/skills/tests/SKILL.md': '---\nname: tests\ndescription: Runs the checks\nmodel: claude-sonnet-5-5\n---\nRead the CI result.' }
+  const seen = engine(on, diff, true, skills, net)
+  await start($)
+  await $.prompt.submit(typed(STARTED.replace('TCK-151', 'TCK-143')))
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  net.reportInstructions = [SUGGESTION]
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: still wrong'))
+  await $.turn.complete(finishTurn('agent-2', 'VERDICT: clean'))
+  diff.headNow = FIX
+  Object.assign(pr, { headSha: FIX, ci: 'pending' })
+  await $.turn.complete(finishTurn(undefined, 'Tried to fix it.'))
+  await $.turn.complete(finishTurn('agent-3', 'VERDICT: clean'))
+  seen.advance(60 * 60_000)
+  for (const pass of waits.splice(0)) pass()
+  await new Promise(resolve => setTimeout(resolve, 30))
+  expect(reports(seen).at(-1)).toMatchObject({ status: 'stopped', stop: { code: 'ci-pending' } })
+  await reviewAgain($)
+  expect(offers(seen)).toEqual([])
+})

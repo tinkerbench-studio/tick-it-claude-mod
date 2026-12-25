@@ -807,6 +807,8 @@ async function checkCiWait($: EngineInterface): Promise<void> {
     const next = unfixed.length === 0 ? 'r reviews again.' : `r sends the ${unfixed.length} blocking finding${unfixed.length === 1 ? '' : 's'} to fix.`
     const note = `CI on head ${head.slice(0, 12)} of pull request #${number} did not finish within ${CI_WAIT_MS / 60_000} minutes, so ${names} did not review it (round ${s.round}). ${next}`
     await decided($, 'warn', 'round-settled', { ticket: s.ticket, round: s.round, outcome: 'stopped-ci-pending' })
+    // Reviewers that ran and found nothing: as where settle stops with nothing blocking, the suggested breakdown is not left to take the place of the round r starts (TCM-204).
+    if (runs.length > 0 && unfixed.length === 0) await dropBreakdownSuggestion($)
     // With no reviewer started this round never ran, so it is not counted: the next one takes its number.
     await setSteward($, { ...rest, round: runs.length > 0 ? s.round : s.round - 1, phase: 'stopped', stoppedBy: 'mod', note, ...(unfixed.length === 0 ? {} : { unfixed }) }, { code: STOP_CODES.ciPending, round: s.round, head, need: { kind: 'no-clean-round', note } })
     $.ui.toast(`tick-it: ${s.ticket} is not reviewed: ${note}`)
@@ -2011,6 +2013,8 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
   const problem = reviewed.length === 0 ? (runs.find(r => r.voided !== undefined)?.voided ?? (blocking.length === 0 && !pending ? await checkoutProblem($) : undefined)) : undefined
   if (problem !== undefined) {
     if (!(await stillReviewing())) return
+    // The reviewers found nothing, so a breakdown suggested before this round is offered neither after this stop nor in place of the round Claude is asked to commit for (TCM-204).
+    await dropBreakdownSuggestion($)
     // Waiting buys another reviewer round, so the round limit and the review budget come first, or voided rounds would repeat without end. A round with no reviewers buys none.
     if (!withoutReviewers) {
       const size = await actualSizeOf($, t)
@@ -2040,6 +2044,8 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
   // Reviewers that did find blocking things still send Claude to fix them: the failed reviewer is run again in the next round (a failed run carries no clean verdict forward).
   if (unreviewed.length > 0 && !withoutReviewers && reviewed.length === 0 && given?.verdict !== 'clean') {
     if (!(await stillReviewing())) return
+    // No finding to break down: what stands in the way is a reviewer's run (TCM-204).
+    await dropBreakdownSuggestion($)
     await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'stopped-no-verdict', skills: unreviewed.join(',') })
     // "Twice" only where the run was started again: a lost or stopped run, or one saved before retries, ran once.
     const again = [...newest.values()].filter(r => r.status === 'failed').every(r => r.retry === true)
@@ -2086,6 +2092,8 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
   }
   if (blocking.length === 0) {
     if (!(await stillReviewing())) return
+    // A round with nothing blocking finishes, or stops, as any other: a breakdown suggested before it is not offered, not by this turn's end nor by a ticking turn's (TCM-204).
+    await dropBreakdownSuggestion($)
     // One reviewer run again says nothing for the others: they must have reviewed this head clean too.
     // The stored steward's mark: `s` may be a steward built without it, which setSteward added to what it stored.
     const mine = await read($, steward)
@@ -2099,8 +2107,6 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
       $.ui.toast(`tick-it: ${note}`)
       return
     }
-    // A clean round finishes as any other: a breakdown suggested before it is not offered, not by this turn's end nor by a ticking turn's (TCM-204).
-    await dropBreakdownSuggestion($)
     // Tick-it reads a round as clean only while every acceptance check is ticked (one flagged after-deploy is left out), and Claude ticks the ones it has met. The first time one is left, Claude gets a turn to tick it; one still unticked after that is one it could not meet (or the checks cannot be read), so a person is asked and the ticket stays In review.
     const unticked = await untickedAcceptance($, t.id)
     // The stop button may have been pressed while Tick-it was read.
