@@ -603,3 +603,32 @@ for (const [when, arrange] of [
     expect(movedDone(seen)).toBe(false)
   })
 }
+
+test("a person's stop pressed after the rerun settles and before the follow-up round starts stays theirs", async ($, on) => {
+  let press: (() => Promise<unknown>) | undefined
+  let audit: (() => boolean) | undefined
+  // The decision to start the follow-up round is logged before the round starts: the press lands once that entry is written.
+  on('env.get', async (_$, e) => {
+    if (press !== undefined && e.name === 'TICK_IT_LOG_FILE' && audit?.()) {
+      const now = press
+      press = undefined
+      await now()
+    }
+    return { value: e.name === 'HOME' ? '/home/me' : undefined }
+  })
+  const { seen } = await rerunAfterRound($, on, { findings: [] }, since('api/a.ts'))
+  const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+  audit = () => [...seen.audit.files.values()].some(f => f.text.includes('others-unreviewed'))
+  press = () => ui.press({ key: 'stop-stewarding' })
+  const before = seen.spawned.length
+  const recorded = seen.recorded.length
+  const noClean = () => seen.ticketCalls.filter(c => c.tool === 'set_needs_human' && c.args.kind === 'no-clean-round').length
+  const raised = noClean()
+  await $.turn.complete(finishTurn('agent-4', 'VERDICT: clean'))
+  expect(press).toBeUndefined()
+  expect(seen.spawned).toHaveLength(before)
+  expect(seen.recorded.slice(recorded).flatMap(r => r.args.runs).filter(r => r.round === 3)).toHaveLength(0)
+  expect(noClean()).toBe(raised)
+  expect(reports(seen).at(-1)?.summary).toContain('Stopped after round')
+  expect(movedDone(seen)).toBe(false)
+})

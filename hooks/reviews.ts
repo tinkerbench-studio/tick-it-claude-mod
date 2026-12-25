@@ -1196,7 +1196,8 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   // The ticket may not have been taken in this session: the repository's settings are read afresh as its rounds begin, before the stop check below.
   if (fromRound === 1) await fetchInstructions($).catch(() => undefined)
   // A person's stop (the pane's s) pressed while this round is being started stays theirs: nothing below writes over it. One from before is what this start restarts.
-  const stoppedBefore = (await read($, steward))?.byPerson === true
+  // The round after a clean rerun restarts none: it is started only from a steward still reviewing, so a stop found here was pressed since.
+  const stoppedBefore = trigger !== 'rerun-unmet' && (await read($, steward))?.byPerson === true
   const stoppedMeanwhile = async (round: number) => {
     if (stoppedBefore || (await stewardNow($))?.byPerson !== true) return undefined
     await saveResume($)
@@ -1381,6 +1382,9 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   const skills = eligible.filter(f => !forwarded.includes(f) && !kept.has(f.folder))
   const skipped = only !== undefined ? [] : all.filter(f => !skills.includes(f) && !kept.has(f.folder) && (sized.includes(f) || forwarded.includes(f)))
   if (skipped.length > 0) {
+    // A round a person stopped records nothing.
+    const pressed = await stoppedMeanwhile(round)
+    if (pressed !== undefined) return pressed
     // Recorded on the round as not applicable, with the reason; they hold nothing up.
     const session = await $.session.id()
     const now = await $.clock.now()
