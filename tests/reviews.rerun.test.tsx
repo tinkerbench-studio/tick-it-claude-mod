@@ -356,6 +356,7 @@ test('in the fix round after a rerun no reviewer carries its clean verdict forwa
 const API_AND_SECURITY = { '.tick-it/skills/api/SKILL.md': '---\nname: api\npaths: api/**\n---\nReview the API.', '.tick-it/skills/security/SKILL.md': TWO['.tick-it/skills/security/SKILL.md'] ?? '' }
 
 /** TCK-143 after a first round (api clean, security gave no verdict) and a rerun of security, whose reviewer is `agent-4`; the fix since changed only README.md, which api's paths do not match. `moved` sets the first round's head and what changed since each reviewer's own. */
+type Diff = Parameters<typeof engine>[1]
 const rerunAfterRound = async ($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<typeof engine>[0], extra: Net = {}, moved: { first: string; sinceBy?: Record<string, string[]> } = { first: OTHER_HEAD }) => {
   timers(on)
   const network = net([], { reviewRounds: ROUNDS, ...extra })
@@ -370,7 +371,7 @@ const rerunAfterRound = async ($: Parameters<Parameters<typeof test>[1]>[0], on:
   // A new commit after api's clean run: api/a.ts changed since it.
   diff.headNow = undefined
   await rerun($, 'security')
-  return { seen, network }
+  return { seen, network, diff: diff as Diff }
 }
 const both = (round: number) => [`tick-it review: api on TCK-143, round ${round}`, `tick-it review: security on TCK-143, round ${round}`]
 
@@ -565,3 +566,40 @@ test('a follow-up round that cannot start stops for a person, as one with no roo
   expect(reports(seen).at(-1)?.summary).toContain('from: api.')
   expect(reports(seen).at(-1)?.summary).toContain('s_another1234')
 })
+
+// Where a follow-up round's start can still be when the person presses s: looking for another session, having found one, and past it with a reviewer about to be refused.
+for (const [when, arrange] of [
+  ['while another session is looked for', (network: Net, _diff: Diff, _seen: Seen, press: () => Promise<unknown>) => void (network.during = tool => (tool === 'list_sessions' ? press() : undefined))],
+  ['as another session is found reviewing', (network: Net, _diff: Diff, _seen: Seen, press: () => Promise<unknown>) => {
+    network.sessions = [{ id: 's_another1234', status: 'reviewing', live: true }]
+    network.during = tool => (tool === 'list_sessions' ? press() : undefined)
+  }],
+  ['as the reviewers are started and refused', (network: Net, diff: Diff, seen: Seen, press: () => Promise<unknown>) => {
+    const from = seen.ticketCalls.length
+    let pressed = false
+    diff.refuse = () => 'no room'
+    network.during = tool => {
+      if (pressed || tool === 'list_sessions' || !seen.ticketCalls.slice(from).some(c => c.tool === 'list_sessions')) return undefined
+      pressed = true
+      return press()
+    }
+  }],
+] as const) {
+  test(`a person's stop pressed ${when} in the follow-up round stays theirs`, async ($, on) => {
+    const { seen, network, diff } = await rerunAfterRound($, on, { findings: [] }, since('api/a.ts'))
+    const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+    let pressed: Promise<unknown> | undefined
+    arrange(network, diff, seen, () => (pressed ??= ui.press({ key: 'stop-stewarding' })))
+    const before = seen.spawned.length
+    const noClean = () => seen.ticketCalls.filter(c => c.tool === 'set_needs_human' && c.args.kind === 'no-clean-round').length
+    const raised = noClean()
+    await $.turn.complete(finishTurn('agent-4', 'VERDICT: clean'))
+    await pressed
+    expect(pressed).toBeDefined()
+    expect(seen.spawned).toHaveLength(before)
+    expect(noClean()).toBe(raised)
+    expect(seen.toasts.filter(x => x.includes('Not clean'))).toHaveLength(0)
+    expect(reports(seen).at(-1)?.summary).toContain('Stopped after round')
+    expect(movedDone(seen)).toBe(false)
+  })
+}
