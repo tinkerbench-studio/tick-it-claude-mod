@@ -328,8 +328,9 @@ test('a rerun stays a rerun when its fix only merges the base and the review car
   expect(seen.submitted.at(-1)).toContain('[base]')
   Object.assign(pr, { behind: false, reviewCarriedOver: true })
   await $.turn.complete(finishTurn(undefined, 'merged the base'))
+  // principal is still unmet, so a round starts for it: one that runs reviewers, not the carried-over review, which would leave it unmet again.
   expect(movedDone(seen)).toBe(false)
-  expect(reports(seen).at(-1)?.summary).toContain('from: principal.')
+  expect(seen.spawned.map(x => x.description)).toContain('tick-it review: principal on TCK-143, round 4')
 })
 
 test('in the fix round after a rerun no reviewer carries its clean verdict forward', async ($, on) => {
@@ -354,11 +355,11 @@ test('in the fix round after a rerun no reviewer carries its clean verdict forwa
 
 const API_AND_SECURITY = { '.tick-it/skills/api/SKILL.md': '---\nname: api\npaths: api/**\n---\nReview the API.', '.tick-it/skills/security/SKILL.md': TWO['.tick-it/skills/security/SKILL.md'] ?? '' }
 
-/** TCK-143 after a first round (api clean, security gave no verdict) and a rerun of security, whose reviewer is `agent-4`; the commits since changed `since` (by default only README.md, which api's paths do not match). */
-const rerunAfterRound = async ($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<typeof engine>[0], extra: Net = {}, since = ['README.md']) => {
+/** TCK-143 after a first round (api clean, security gave no verdict) and a rerun of security, whose reviewer is `agent-4`; the fix since changed only README.md, which api's paths do not match. `moved` sets the first round's head and what changed since each reviewer's own. */
+const rerunAfterRound = async ($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<typeof engine>[0], extra: Net = {}, moved: { first: string; sinceBy?: Record<string, string[]> } = { first: OTHER_HEAD }) => {
   timers(on)
   const network = net([], { reviewRounds: ROUNDS, ...extra })
-  const diff = { lines: 10, changed: ['api/a.ts'], since, headNow: OTHER_HEAD as string | undefined }
+  const diff = { lines: 10, changed: ['api/a.ts'], since: ['README.md'], sinceBy: moved.sinceBy, headNow: moved.first as string | undefined }
   const seen = engine(on, diff, true, API_AND_SECURITY, network)
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
@@ -473,44 +474,51 @@ test('a review report in a repository with no review skill and no ticket says no
 })
 
 const spend = (costUsd: number) => ({ size: 'XS', runs: 2, costUsd, unpriced: 0, lowerBound: false, budget: 3, remaining: 3 - costUsd, overBudget: costUsd > 3 })
-const needed = (seen: Seen) => seen.ticketCalls.some(c => c.tool === 'set_needs_human')
+const needs = (seen: Seen) => seen.ticketCalls.filter(c => c.tool === 'set_needs_human').length
+/** What get_mod_config serves for a ticket with a $3 review budget. */
+const BUDGET = { sizeBudgets: { XS: 11, S: 22, M: 33, L: 44 }, defaultReviewRounds: ROUNDS, maxReviewRounds: 10, briefLines: { memories: 'm', memoryTools: 't', deferredTools: 'd', done: 'x', branch: 'b', addToTicket: ['a'] }, reviewRounds: 6, reviewBudget: 3 }
+/** A first round on a commit other than the merge base: since it api's files changed (`api`) or only README.md did, and nothing changed since the rerun's own head. */
+const FIRST = 'ef56'.repeat(10)
+const since = (api: string) => ({ first: FIRST, sinceBy: { [FIRST]: [api], [HEAD]: [] } })
 
 test('a clean rerun with another reviewer unmet on the head starts a round that covers it, and raises no need', async ($, on) => {
-  const { seen } = await rerunAfterRound($, on, {}, ['api/a.ts'])
+  const { seen } = await rerunAfterRound($, on, { findings: [] }, since('api/a.ts'))
   const before = seen.spawned.length
+  const raised = needs(seen)
   await $.turn.complete(finishTurn('agent-4', 'VERDICT: clean'))
   expect(seen.spawned.slice(before).map(x => x.description)).toEqual(['tick-it review: api on TCK-143, round 3'])
   await $.turn.complete(finishTurn('agent-5', 'VERDICT: clean'))
-  expect(needed(seen)).toBe(false)
-  expect(reports(seen).some(r => r.status === 'stopped')).toBe(false)
+  expect(needs(seen)).toBe(raised)
+  expect(reports(seen).at(-1)?.status).toBe('done')
   expect(movedDone(seen)).toBe(true)
 })
 
 test('after a clean rerun an unmet reviewer with nothing relevant changed carries its clean verdict forward and is not run again', async ($, on) => {
-  const { seen } = await rerunAfterRound($, on)
+  const { seen } = await rerunAfterRound($, on, { findings: [] }, since('README.md'))
   const before = seen.spawned.length
+  const raised = needs(seen)
   await $.turn.complete(finishTurn('agent-4', 'VERDICT: clean'))
   expect(seen.spawned).toHaveLength(before)
   const carried = seen.recorded.flatMap(r => r.args.runs).filter(r => r.skill === 'api' && r.round === 3)
   expect(carried).toHaveLength(1)
   expect(carried[0]?.notApplicable).toContain('carries forward')
-  expect(needed(seen)).toBe(false)
+  expect(needs(seen)).toBe(raised)
   expect(movedDone(seen)).toBe(true)
 })
 
 test('a clean rerun in the last round of the limit still starts the one round past it', async ($, on) => {
-  const { seen } = await rerunAfterRound($, on, { reviewRounds: { XS: 2, S: 2, M: 2, L: 2 } }, ['api/a.ts'])
+  const { seen } = await rerunAfterRound($, on, { findings: [], reviewRounds: { XS: 2, S: 2, M: 2, L: 2 } }, since('api/a.ts'))
   await $.turn.complete(finishTurn('agent-4', 'VERDICT: clean'))
   expect(seen.spawned.at(-1)?.description).toBe('tick-it review: api on TCK-143, round 3')
 })
 
 for (const [why, extra, then] of [
   ['past the round limit', { reviewRounds: { XS: 1, S: 1, M: 1, L: 1 } }, {}],
-  ['at the review budget', {}, { reviewSpend: spend(3) }],
-  ['with no budget left for another round', {}, { reviewSpend: spend(2.5) }],
+  ['at the review budget', { modConfig: BUDGET }, { reviewSpend: spend(3) }],
+  ['with no budget left for another round', { modConfig: BUDGET }, { reviewSpend: spend(2.5) }],
 ] as const) {
   test(`a clean rerun ${why} starts no round for the unmet reviewer: the steward stops and names it`, async ($, on) => {
-    const { seen, network } = await rerunAfterRound($, on, { reviewBudgets: { XS: 3, S: 3, M: 3, L: 3 }, ...extra }, ['api/a.ts'])
+    const { seen, network } = await rerunAfterRound($, on, { findings: [], reviewBudgets: { XS: 3, S: 3, M: 3, L: 3 }, ...extra }, since('api/a.ts'))
     const before = seen.spawned.length
     Object.assign(network, then)
     await $.turn.complete(finishTurn('agent-4', 'VERDICT: clean'))
@@ -524,11 +532,11 @@ for (const [why, extra, then] of [
 
 test('a clean rerun with every other reviewer already clean on the head finishes with no further round', async ($, on) => {
   timers(on)
-  const seen = engine(on, { lines: 10 }, true, TWO, net(round2(agent('principal'), agent('security', { failed: true })), { reviewRounds: ROUNDS }))
+  const seen = engine(on, { lines: 10 }, true, TWO, net(round2(agent('principal'), agent('security', { failed: true })), { findings: [], reviewRounds: ROUNDS }))
   await take($, seen)
   await rerun($, 'security')
   await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
   expect(seen.spawned.map(x => x.description)).toEqual(['tick-it review: security on TCK-143, round 3'])
   expect(movedDone(seen)).toBe(true)
-  expect(needed(seen)).toBe(false)
+  expect(needs(seen)).toBe(0)
 })
