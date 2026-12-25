@@ -4,7 +4,7 @@ import { withUiEvidence } from './ui-evidence'
 import { SECURE_CODING_LINE } from './security-areas'
 import type { Design } from './ui-evidence'
 import type { AcceptanceItem, Approval, AttachmentRef, MemoryRef, MilestoneView, PullRequestView, Ticket, TicketSize, TicketStatus } from '../types'
-import { PANE, TICKET_PANE, STORE_KEY, STORE_REPOSITORY_KEY, MONTHS, NAME_MEMORIES_TOOL } from './state'
+import { PANE, TICKET_PANE, STORE_KEY, STORE_REPOSITORY_KEY, MONTHS, NAME_MEMORIES_TOOL, SAFE_BRANCH } from './state'
 import { callTickit, repositoryHere, runThere } from './tickit'
 import { submitPrompt } from './work'
 
@@ -359,6 +359,29 @@ export async function refreshBoard($: EngineInterface): Promise<void> {
 }
 
 /**
+ * The checked-out commit, when the pull request's branch on origin is at it and Tick-it still names another head: Tick-it has not caught up with the push (TCM-202).
+ * Undefined otherwise, and when git or the remote cannot be read.
+ */
+async function pushedAhead($: EngineInterface, view: PullRequestView): Promise<string | undefined> {
+  const { headSha, branch } = view
+  if (view.state !== 'open' || headSha === undefined || branch === undefined || !SAFE_BRANCH.test(branch)) return undefined
+  const git = (argv: string[]) => runThere($, ['git', ...argv], { timeoutMs: 10_000 }).then(out => (out.exitCode === 0 ? out.stdout.trim() : undefined), () => undefined)
+  const here = await git(['rev-parse', 'HEAD'])
+  if (here === undefined || here === headSha) return undefined
+  const listed = await git(['ls-remote', '--heads', 'origin', `refs/heads/${branch}`])
+  return listed?.split('\n').includes(`${here}\trefs/heads/${branch}`) === true ? here : undefined
+}
+
+/**
+ * The pull request as it stands for a pushed head Tick-it has not caught up with: the head is that commit, and what Tick-it said of the old one says nothing of it.
+ * CI is pending (none, where none had reported), and whether the branch is behind or conflicts is not known.
+ */
+function atPushedHead(view: PullRequestView, headSha: string): PullRequestView {
+  const { failedChecks: _checks, failedMore: _more, failedNames: _names, reviewCarriedOver: _carried, ...rest } = view
+  return { ...rest, headSha, ci: view.ci === null ? null : 'pending', behind: null, conflicting: false, ciInstructed: false }
+}
+
+/**
  * Reads the ticket's newest pull request from Tick-it for the pane. On failure
  * the last one stays and pullRequestError says why; a ticket with none clears it.
  */
@@ -378,8 +401,10 @@ export async function refreshPullRequest($: EngineInterface, id: string, of?: st
   const states = ['open', 'closed', 'merged', 'unknown']
   const cis = ['pending', 'success', 'failure']
   const failed = found === undefined ? {} : failedChecksOf((found as { checks?: unknown }).checks)
-  const view: PullRequestView | null =
+  const given: PullRequestView | null =
     found === undefined ? null : { number: found.number, state: states.includes(found.state) ? found.state : 'unknown', draft: found.draft === true, ci: cis.includes(found.ci as string) ? found.ci : null, behind: typeof found.behind === 'boolean' ? found.behind : null, conflicting: (found as { mergeState?: string }).mergeState === 'conflicting', queued: (found as { mergeQueue?: unknown }).mergeQueue != null, ciInstructed: found.ciInstructed === true, ...((found as { reviewCarriedOver?: unknown }).reviewCarriedOver === true ? { reviewCarriedOver: true } : {}), url: typeof found.url === 'string' ? found.url : `https://github.com/${repository}/pull/${found.number}`, ...(typeof found.headSha === 'string' && /^[0-9a-f]{40}$/.test(found.headSha) ? { headSha: found.headSha } : {}), ...(typeof found.branch === 'string' && found.branch !== '' ? { branch: found.branch } : {}), ...failed }
+  const ahead = given === null ? undefined : await pushedAhead($, given)
+  const view = given === null || ahead === undefined ? given : atPushedHead(given, ahead)
   // Whether the repository's queue is on matters only to a pull request that is merely behind (TCK-120); any other answer, or none, leaves it as off.
   if (view !== null && view.state === 'open' && view.behind === true && !view.conflicting && !view.queued) {
     const settings = await callTickit($, 'get_repository_settings', { repository }).catch(() => undefined)

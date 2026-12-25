@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { OutboxRun, PullRequestView, ReviewRun, ReviewUsage, Steward, Ticket, TicketSize, TickitRound } from '../types'
-import { SIZES, REVIEWS_KEY, SKILLS_DIR, OLD_SKILLS_DIR, BASES_DIR, KEEP_REVIEWS, MAX_FINDING_TEXT, PRICES, WARN_AT, RERUN_TOOL, STOP_CODES } from './state'
+import { SIZES, REVIEWS_KEY, SKILLS_DIR, OLD_SKILLS_DIR, BASES_DIR, KEEP_REVIEWS, MAX_FINDING_TEXT, PRICES, WARN_AT, RERUN_TOOL, STOP_CODES, SAFE_BRANCH } from './state'
 import type { StopCode } from './state'
 import { callTickit, fetchInstructions, fetchModConfig, hasModLimits, madeHere, repositoryHere, reviewBudgetOf, roundLimit, actualSizeOf, checkoutDir, noCheckoutText, runThere } from './tickit'
 import { stoppedBy } from './backstops'
@@ -1021,9 +1021,6 @@ export async function changedSince($: EngineInterface, sha: string): Promise<str
   if (others === undefined || others.exitCode !== 0 || others.isStdoutTruncated) return null
   return [...diff.stdout.split('\0'), ...others.stdout.split('\0')].filter(f => f !== '')
 }
-
-/** A branch name safe to pass to git as an argument: no option, no range, no ref syntax git refuses. */
-const SAFE_BRANCH = /^(?!-)(?!.*\.\.)(?!.*\/\/)[A-Za-z0-9._/-]{1,200}$/
 
 /** Runs git and answers its stdout when it exits 0, else undefined. */
 async function git($: EngineInterface, argv: string[]): Promise<string | undefined> {
