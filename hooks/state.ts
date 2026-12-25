@@ -218,3 +218,6 @@ export const MAX_FILES = 5000
 export const MAX_PATH = 500
 
 export const MAX_FILE_LINES = 1_000_000
+
+/** A branch name safe to pass to git as an argument: no option, no range, no ref syntax git refuses. */
+export const SAFE_BRANCH = /^(?!-)(?!.*\.\.)(?!.*\/\/)[A-Za-z0-9._/-]{1,200}$/

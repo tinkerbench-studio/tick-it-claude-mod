@@ -184,7 +184,10 @@ export type PullRequestView = {
   reviewCarriedOver?: boolean
   /** Its page on GitHub; absent on one read by an older mod. */
   url?: string
-  /** The commit its branch is at on GitHub (headSha of list_pull_requests); absent when Tick-it did not say. */
+  /**
+   * The commit its branch is at on GitHub (headSha of list_pull_requests); absent when Tick-it did not say. When Tick-it names another commit but origin's branch is at the
+   * checked-out one, it is the checked-out one (Tick-it has not caught up with the push), and `ci`, `behind`, `conflicting` and the failed checks say nothing of the old head.
+   */
   headSha?: string
   /** Its head branch (branch of list_pull_requests); absent when Tick-it did not say. */
   branch?: string
