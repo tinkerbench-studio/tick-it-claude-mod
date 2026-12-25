@@ -1050,6 +1050,12 @@ export async function checkOutHead($: EngineInterface, pr: PullRequestView): Pro
   return (await git($, ['rev-parse', 'HEAD']))?.trim() === pr.headSha
 }
 
+/** The reason a checkout that is not the pull request's head is held for. */
+const headDiffersProblem = (here: string, number: number | undefined, head: string): string => `the checkout is at ${here}, but pull request #${number} is at ${head}`
+
+/** Whether a round is held for that reason, with a commit checked out to name: Tick-it then clears the stop itself once the pull request head is that commit. */
+const isHeadDiffers = (problem: string): boolean => /^the checkout is at [0-9a-f]+, but pull request #/.test(problem)
+
 /** Why the working tree is not what a commit holds (TCK-152): tracked files have uncommitted changes, or git cannot say. Undefined when it is clean; untracked files do not count. */
 async function uncommitted($: EngineInterface): Promise<string | undefined> {
   const status = await git($, ['status', '--porcelain', '--untracked-files=no'])
@@ -1069,7 +1075,7 @@ export async function checkoutProblem($: EngineInterface, reviewed?: string): Pr
   const head = pr !== null && pr.state === 'open' && (await read($, pullRequestError)) === null ? pr.headSha : undefined
   if (head === undefined && reviewed === undefined) return undefined
   const here = await checkedOut($)
-  if (head !== undefined && here !== head) return `the checkout is at ${here ?? 'an unknown commit'}, but pull request #${pr?.number} is at ${head}`
+  if (head !== undefined && here !== head) return headDiffersProblem(here ?? 'an unknown commit', pr?.number, head)
   return reviewed !== undefined && here !== reviewed ? `HEAD moved from ${reviewed} to ${here ?? 'an unknown commit'} during the review` : undefined
 }
 
@@ -1084,7 +1090,7 @@ async function awaitCommit($: EngineInterface, s: Steward, problem: string, aske
   const stored = await read($, steward)
   if (stored?.note === note) {
     const why = `Round ${s.round + 1} did not start: ${problem}, still so after Claude was asked to commit and push. r tries again.`
-    await stopByMod($, waiting, STOP_CODES.other, why)
+    await stopByMod($, waiting, isHeadDiffers(problem) ? STOP_CODES.headDiffers : STOP_CODES.other, why)
     $.ui.toast(`tick-it: ${why} Over to you.`)
     return why
   }
@@ -1141,7 +1147,7 @@ async function headGate($: EngineInterface, ticket: string): Promise<RoundGate> 
     if (here !== pr.headSha) {
       // A session started on another commit (a recovery session starts on the default branch) checks out the head itself, when that loses no work, and reviews it.
       const moved = await checkOutHead($, pr).catch(() => false)
-      const problem = `the checkout is at ${here}, but pull request #${pr.number} is at ${pr.headSha}`
+      const problem = headDiffersProblem(here, pr.number, pr.headSha)
       if (!moved) return { why: 'head-differs', problem, stop: `No review started: ${problem}. Check out or push the pull request's head, then review again.`, changed }
       await log($, 'info', 'head-checked-out', { ticket, pullRequest: pr.number, from: here, to: pr.headSha })
       const after = await changedSinceBase($).catch(() => null)
