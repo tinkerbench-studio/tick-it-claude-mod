@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { OutboxRun, PullRequestView, ReviewRun, ReviewUsage, Steward, Ticket, TicketSize, TickitRound } from '../types'
-import { SIZES, REVIEWS_KEY, SKILLS_DIR, OLD_SKILLS_DIR, BASES_DIR, KEEP_REVIEWS, MAX_FINDING_TEXT, PRICES, WARN_AT, RERUN_TOOL, STOP_CODES } from './state'
+import { SIZES, REVIEWS_KEY, SKILLS_DIR, OLD_SKILLS_DIR, BASES_DIR, KEEP_REVIEWS, MAX_FINDING_TEXT, PRICES, WARN_AT, RERUN_TOOL, STOP_CODES, BREAKDOWN_SUGGESTION } from './state'
 import type { StopCode } from './state'
 import { callTickit, fetchInstructions, fetchModConfig, hasModLimits, madeHere, repositoryHere, reviewBudgetOf, roundLimit, actualSizeOf, checkoutDir, noCheckoutText, runThere } from './tickit'
 import { stoppedBy } from './backstops'
@@ -26,6 +26,7 @@ const current = atom({ plugin: 'tick-it', key: 'current' } as const, null)
 const reviewNext = atom({ plugin: 'tick-it', key: 'reviewNext' } as const, null)
 const baseCommit = atom({ plugin: 'tick-it', key: 'baseCommit' } as const, null)
 const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
+const pendingInstructions = atom({ plugin: 'tick-it', key: 'pendingInstructions' } as const, [] as string[])
 const turnRunning = atom({ plugin: 'tick-it', key: 'turnRunning' } as const, false)
 const runningTurn = atom({ plugin: 'tick-it', key: 'runningTurn' } as const, null as string | null)
 /** What reviewSpend.afterMerge says of the review rounds on a head that only merged the base in: tracked apart from costUsd and the round ceiling (tinkerbench-studio/tick-it#TCK-1641). */
@@ -2097,6 +2098,8 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
       $.ui.toast(`tick-it: ${note}`)
       return
     }
+    // A clean round finishes as any other: a breakdown suggested before it is not offered, not by this turn's end nor by a ticking turn's (TCM-204).
+    await dropBreakdownSuggestion($)
     // Tick-it reads a round as clean only while every acceptance check is ticked (one flagged after-deploy is left out), and Claude ticks the ones it has met. The first time one is left, Claude gets a turn to tick it; one still unticked after that is one it could not meet (or the checks cannot be read), so a person is asked and the ticket stays In review.
     const unticked = await untickedAcceptance($, t.id)
     // The stop button may have been pressed while Tick-it was read.
@@ -2162,6 +2165,13 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
     $.ui.toast(why === undefined ? `tick-it: ${t.id} is Done. Round ${s.round} reviews were clean (${spent}).` : waitsForMerge ? `tick-it: round ${s.round} reviews of ${t.id} were clean (${spent}). ${why}` : `tick-it: round ${s.round} reviews of ${t.id} were clean (${spent}), but Tick-it did not take it to Done: ${why}. /tick-it steward ${t.id} to try again.`)
     return
   }
+  // With a breakdown suggested, a round that still blocks asks for no fix: the breakdown is offered instead, ahead of the limits (TCM-204).
+  if ((await read($, pendingInstructions)).some(i => i.startsWith(BREAKDOWN_SUGGESTION))) {
+    if (!(await stillReviewing())) return
+    await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'stopped-for-breakdown', blocking: blocking.length })
+    await offerBreakdown($, s, blocking.length)
+    return
+  }
   // A finding still open after FIX_ROUNDS_PER_FINDING rounds of fixes is fixed again by default (TCK-119): the fix prompt names it and the one way to a person, a recommendation to accept.
   let repeated: { id?: string; skill: string; file?: string; text: string; reason?: string }[] = []
   if (reviewed.length > 0 && !withoutReviewers) {
@@ -2215,6 +2225,31 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
   const ask = [`Round ${s.round} review of ${t.id} found ${blocking.length} blocking finding${blocking.length === 1 ? '' : 's'}. ` + (readOnly ? `Fix each one within the ticket, then stop. No reviewer round is left (${beyondLimit ? 'the round limit is passed' : 'the review budget has no room'}), so tick-it reads the pull request again when you finish: it is clean when CI passes and the branch is not conflicting or behind its base (a branch that is only behind is left to the merge queue where it is on).` : 'Fix each one within the ticket, then stop. tick-it reviews again when you finish.') + ` ${ONE_PUSH}` + (pastLimit && !readOnly ? ` The next review, round ${s.round + 1}, is the last: ${limit} rounds are the limit and it goes past it.` : ''), ...blocking.map(line => `- ${line}`), ...reportLines(reviewed.length > 0 ? runs : []), ...repeatedLines(repeated), ...(afterFix === undefined ? [] : [afterFix])].join('\n')
   const asked = await askForTurn($, { ...s, phase: 'fixing', ticking: false, ...(readOnly ? { pullRequestOnly: true } : {}), ...(pastLimit && !readOnly ? { maxRounds: s.round + 1, note: `Still blocking after ${s.round} rounds; round ${s.round + 1} goes past the limit.` } : {}) }, ask, 'fix-round')
   await tellAsked($, t.id, s.round, 'fixes asked for', asked, blocking.length)
+}
+
+/**
+ * Whether HEAD moved since the last reviewed round (TCM-204): the head of the newest run that finished, this session's, else Tick-it's record. False when either head cannot be told.
+ */
+export async function headMovedSinceReview($: EngineInterface, ticket: string): Promise<boolean> {
+  const here = (await hereRuns($)).filter(r => r.ticket === ticket && r.status === 'done' && r.headSha !== undefined).sort((a, b) => a.round - b.round || a.startedAt - b.startedAt)
+  const reviewed = here.at(-1)?.headSha ?? ((await recordedReviews($, ticket)) ?? []).flatMap(r => r.agents).findLast(a => a.headSha !== undefined && a.failed !== true)?.headSha
+  const head = reviewed === undefined ? undefined : await checkedOut($)
+  return head !== undefined && head !== reviewed
+}
+
+/** Stops the stewarding after round `s.round` and hands Claude Tick-it's suggested breakdown to offer the person: no further fix round starts, and `r` starts the next round if they decline. */
+export async function offerBreakdown($: EngineInterface, s: Steward, blocking?: number): Promise<void> {
+  const suggested = (await read($, pendingInstructions)).filter(i => i.startsWith(BREAKDOWN_SUGGESTION))
+  const note = `Breakdown suggested for ${s.ticket} after ${s.round} rounds; it stays In review until you decide (r starts round ${s.round + 1}).`
+  // The offer is a turn of its own: fixing stays true while it runs, as for the stop button, so r then waits for its end rather than queueing a turn of nothing to fix.
+  await setSteward($, { ...withoutStopMarks(s), phase: 'stopped', note, fixing: true }, undefined, { todo: `accept or decline the suggested breakdown; if you decline it, press r to start round ${s.round + 1}`, ...(blocking === undefined ? {} : { blocking }) })
+  // Bounded, so the gap never holds the offer; only a backstop's stop does, and the suggestion then stays queued (TCK-99).
+  const offered = await submitPrompt($, suggested.join('\n\n'), { kind: 'breakdown', allowStopped: true, bounded: true })
+  if (offered !== 'held' && offered !== 'waits') await dropBreakdownSuggestion($)
+}
+
+async function dropBreakdownSuggestion($: EngineInterface): Promise<void> {
+  await update($, pendingInstructions, pending => pending.filter(i => !i.startsWith(BREAKDOWN_SUGGESTION)))
 }
 
 /** Runs the reviewers Tick-it's `incomplete` round names (those that failed, when it names none) again, each once; false when none can start, and the round is then read by the mod's own rules. */
