@@ -2059,6 +2059,8 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
   }
   if (pending) {
     if (!(await stillReviewing())) return
+    // The reviewers found nothing, so a breakdown suggested before this round is not offered by a later turn's end either (TCM-204).
+    await dropBreakdownSuggestion($)
     await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'stopped-ci-pending' })
     const what = unconfirmedCi && pr !== null ? `CI of pull request #${pr.number} is not confirmed for the checked-out commit (Tick-it reports it failing for ${pr.headSha === undefined ? 'no head commit' : pr.headSha.slice(0, 7)})` : pr === null || pr.state !== 'open' ? 'no open pull request is found' : pr.ci === 'pending' ? `CI is still pending on pull request #${pr.number}` : `CI or the branch of pull request #${pr.number} is not confirmed (CI ${pr.ci ?? 'not reported'}, ${pr.behind === null ? 'behind unknown' : pr.behind ? 'behind its base' : 'up to date'})`
     const note = `${what[0]?.toUpperCase() ?? ''}${what.slice(1)} ${withoutReviewers ? 'after the fix, and no reviewer round is left (round limit or review budget)' : `after round ${s.round}, where the reviewers found nothing`}: not read as clean. r reads the pull request again.`
@@ -2073,6 +2075,8 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
   const bugs = reviewed.length === 0 && !failed ? await waitedBugs($, t.id, pr, here) : undefined
   if (bugs !== undefined) {
     if (!(await stillReviewing())) return
+    // As for CI still pending: what stands in the way is the bug's, not work to break down (TCM-204).
+    await dropBreakdownSuggestion($)
     await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'stopped-waiting-on-bug', bugs: bugs.join(',') })
     const note = `CI is failing on pull request #${pr?.number} only in checks ${t.id} already waits on a bug for (${bugs.join(', ')}), so no fix is asked for and the round is not clean.`
     const told = await read($, bugsTold)

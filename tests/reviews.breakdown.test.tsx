@@ -103,3 +103,33 @@ test('a round that started no reviewer here takes the reviewed head from Tick-it
   expect(seen.spawned).toHaveLength(1)
   await ui.unmount()
 })
+
+for (const [name, pr, noHeadSha] of [
+  ['waits on a bug for its failing check', { checks: [{ name: 'unit', result: 'failure', failure: 'FAIL a test' }] }, false],
+  ['has CI it cannot confirm', {}, true],
+] as const) {
+  test(`a round after the suggestion whose pull request ${name} stops with no offer, and r starts the next round`, async ($, on) => {
+    const diff: { lines: number; headNow?: string } = { lines: 10 }
+    const net: Net = {}
+    const seen = engine(on, diff, true, PRINCIPAL, net)
+    ;(seen.server.find(t => t.key === 'TCK-143') as unknown as { waitsOnBugs: unknown }).waitsOnBugs = [{ key: 'TCK-900', check: 'unit' }]
+    await start($)
+    await $.prompt.submit(typed(STARTED.replace('TCK-151', 'TCK-143')))
+    await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+    net.reportInstructions = [SUGGESTION]
+    await $.turn.complete(finishTurn('agent-1', 'BLOCKING: still wrong'))
+    diff.headNow = FIX
+    await $.turn.complete(finishTurn(undefined, 'Tried to fix it.'))
+    net.noHeadSha = noHeadSha
+    net.pullRequests = [{ number: 12, state: 'open', draft: false, ci: 'failure', ...(noHeadSha ? {} : { headSha: FIX }), ...pr } as never]
+    await $.turn.complete(finishTurn('agent-2', 'VERDICT: clean'))
+    expect(reports(seen).at(-1)).toMatchObject({ status: 'stopped' })
+    // r reads the pull request again: a suggestion still pending would be offered at that turn's end in place of the round.
+    const ui = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+    await ui.press({ key: 'review-again' })
+    await $.turn.complete(finishTurn(undefined, 'Nothing to do.'))
+    expect(offers(seen)).toEqual([])
+    expect(reports(seen).some(r => r.summary === 'Review round 3.')).toBe(true)
+    await ui.unmount()
+  })
+}
