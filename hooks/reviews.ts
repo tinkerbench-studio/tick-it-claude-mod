@@ -1198,7 +1198,6 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   // A person's stop (the pane's s) pressed while this round is being started stays theirs: nothing below writes over it. One from before is what this start restarts.
   const stoppedBefore = (await read($, steward))?.byPerson === true
   const stoppedMeanwhile = async (round: number) => {
-    $.ui.toast(`DBG r=${round} before=${stoppedBefore} byPerson=${(await read($, steward))?.byPerson} phase=${(await read($, steward))?.phase} DBGEND`)
     if (stoppedBefore || (await stewardNow($))?.byPerson !== true) return undefined
     await saveResume($)
     await decided($, 'debug', 'round-not-started', { ticket: t.id, round, why: 'stopped' })
