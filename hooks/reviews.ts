@@ -1355,7 +1355,11 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   }
   // A resumed round that took the next number (freeRound, the head moved) is still the whole round: nothing is carried forward into it (TCK-180).
   const movedOn = resumed && round !== fromRound
-  const forwarded = eligible.filter(({ folder, skill }) => only === undefined && !movedOn && reviewedBefore(folder) && blockersOf(folder).length === 0 && sinceOwnRun(folder)?.some(f => skill.paths === undefined || skill.paths.some(g => globMatches(g, f))) === false)
+  // The round after a clean rerun also takes what Tick-it records as clean on this head, whichever session ran it: that run stands. Judged as unmetReviewers judges it, so it runs only what that left unmet.
+  const cover = trigger === 'rerun-unmet' ? { recorded: await recordedReviews($, t.id), findings: await ticketFindings($, t.id), head: await checkedOut($) } : undefined
+  const stands = (folder: string) => cover?.recorded !== undefined && cover.findings !== undefined && cover.head !== undefined && reviewedClean(cover.recorded, folder, cover.head, acceptedOf(cover.findings))
+  const unchanged = ({ folder, skill }: (typeof eligible)[number]) => reviewedBefore(folder) && sinceOwnRun(folder)?.some(f => skill.paths === undefined || skill.paths.some(g => globMatches(g, f))) === false
+  const forwarded = eligible.filter(f => only === undefined && !movedOn && blockersOf(f.folder).length === 0 && (stands(f.folder) || unchanged(f)))
   const skills = eligible.filter(f => !forwarded.includes(f) && !kept.has(f.folder))
   const skipped = only !== undefined ? [] : all.filter(f => !skills.includes(f) && !kept.has(f.folder) && (sized.includes(f) || forwarded.includes(f)))
   if (skipped.length > 0) {
@@ -1372,7 +1376,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
       startedAt: now,
       status: 'done',
       durationMs: 0,
-      notApplicable: (forwarded.some(c => c.folder === folder) ? `Clean before and no changed file since its last run matches its paths (${(skill.paths ?? []).join(', ') || 'every file'}): its clean verdict carries forward.` : `No changed file matches its paths (${(skill.paths ?? []).join(', ')}).`).slice(0, 300),
+      notApplicable: (forwarded.some(c => c.folder === folder) && stands(folder) ? 'Clean on this head in a recorded run: its clean verdict carries forward.' : forwarded.some(c => c.folder === folder) ? `Clean before and no changed file since its last run matches its paths (${(skill.paths ?? []).join(', ') || 'every file'}): its clean verdict carries forward.` : `No changed file matches its paths (${(skill.paths ?? []).join(', ')}).`).slice(0, 300),
     }))
     await queue($, runs)
     await flush($).catch(() => undefined)
@@ -1526,6 +1530,9 @@ export async function ticketHere($: EngineInterface): Promise<string | undefined
   return (await read($, current)) ?? (await read($, reviewNext)) ?? (await read($, steward))?.ticket ?? (await read($, startedSession))?.ticket
 }
 
+/** The blockers a person accepted that a round raised for a skill: its run of that round still counts them. */
+const acceptedOf = (findings: NonNullable<Awaited<ReturnType<typeof ticketFindings>>>) => (skill: string, round: number) => findings.filter(f => f.skill === skill && f.round === round && f.required === true && f.decision === 'accepted').length
+
 /** The other review skills with no clean run of the checked-out head on record, or with a blocking finding still open; every one of them when Tick-it cannot say. */
 async function unmetReviewers($: EngineInterface, ticket: string, rerun: { skill: string; others: string[]; head?: string }): Promise<string[]> {
   const recorded = await recordedReviews($, ticket)
@@ -1533,9 +1540,7 @@ async function unmetReviewers($: EngineInterface, ticket: string, rerun: { skill
   const head = rerun.head ?? (await checkedOut($))
   if (recorded === undefined || findings === undefined || head === undefined) return rerun.others
   const open = openBySkill(findings)
-  // The blockers a person accepted that a round raised for the skill: its run of that round still counts them.
-  const accepted = (skill: string, round: number) => findings.filter(f => f.skill === skill && f.round === round && f.required === true && f.decision === 'accepted').length
-  return [...new Set([...rerun.others.filter(f => !reviewedClean(recorded, f, head, accepted)), ...[...open.keys()].filter(f => f !== rerun.skill)])]
+  return [...new Set([...rerun.others.filter(f => !reviewedClean(recorded, f, head, acceptedOf(findings))), ...[...open.keys()].filter(f => f !== rerun.skill)])]
 }
 
 /** Whether the rounds recorded, with one on `head`, would pass the round ceiling and its one further round: rounds on the same head as the one before count once, as Tick-it counts them. */
@@ -2100,13 +2105,17 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
       if (!(await stillReviewing())) return
       if (!past && over === undefined) {
         await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'others-unreviewed', skills: unmet.join(',') })
-        $.ui.toast(`tick-it: only ${rerun?.skill} ran again on ${t.id}, so round ${s.round + 1} starts for the others.`)
+        $.ui.toast(`tick-it: only ${rerun?.skill} ran again on ${t.id}, so the next round covers ${unmet.join(', ')}.`)
         await startRound($, t, s.round + 1, s.ticking, 'rerun-unmet')
-        return
       }
+      // A round that could not start (another session reviewing, every reviewer refused) left a stop with no need: it stops for a person as one with no room does. A person's stop stays theirs.
+      const after = await read($, steward)
+      const failed = !past && over === undefined
+      if (failed && (after?.ticket !== t.id || after.phase !== 'stopped' || after.stoppedBy !== undefined)) return
       await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'stopped-others-unreviewed', skills: unmet.join(',') })
-      const note = `Not clean: only ${rerun?.skill} ran again on ${t.id}. No clean review of this head, or an open blocking finding, from: ${unmet.join(', ')}.`
-      await stopByMod($, s, STOP_CODES.other, note)
+      const why = `Not clean: only ${rerun?.skill} ran again on ${t.id}. No clean review of this head, or an open blocking finding, from: ${unmet.join(', ')}.`
+      const note = failed && after?.note !== undefined ? `${why} ${after.note}`.slice(0, 450) : why
+      await stopByMod($, failed && after !== null ? after : s, STOP_CODES.other, note)
       $.ui.toast(`tick-it: ${note}`)
       return
     }

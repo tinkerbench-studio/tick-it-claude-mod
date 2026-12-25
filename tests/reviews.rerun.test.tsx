@@ -540,3 +540,28 @@ test('a clean rerun with every other reviewer already clean on the head finishes
   expect(movedDone(seen)).toBe(true)
   expect(needs(seen)).toBe(0)
 })
+
+test('after a clean rerun a reviewer whose clean run of the head is only in Tick-it is carried, not run again', async ($, on) => {
+  timers(on)
+  const skills = { ...TWO, '.tick-it/skills/api/SKILL.md': API_AND_SECURITY['.tick-it/skills/api/SKILL.md'] }
+  const seen = engine(on, { lines: 10, changed: ['api/a.ts'], since: [] }, true, skills, net(round2(agent('principal'), agent('api', { headSha: OTHER_HEAD }), agent('security', { failed: true })), { findings: [], reviewRounds: ROUNDS }))
+  await take($, seen)
+  await rerun($, 'security')
+  await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
+  expect(seen.spawned.map(x => x.description)).toEqual(['tick-it review: security on TCK-143, round 3', 'tick-it review: api on TCK-143, round 4'])
+  const carried = seen.recorded.flatMap(r => r.args.runs).filter(r => r.skill === 'principal' && r.round === 4)
+  expect(carried[0]?.notApplicable).toContain('Clean on this head')
+})
+
+test('a follow-up round that cannot start stops for a person, as one with no room does', async ($, on) => {
+  const { seen, network } = await rerunAfterRound($, on, { findings: [] }, since('api/a.ts'))
+  network.sessions = [{ id: 's_another1234', status: 'reviewing', live: true }]
+  const raised = needs(seen)
+  const before = seen.spawned.length
+  await $.turn.complete(finishTurn('agent-4', 'VERDICT: clean'))
+  expect(seen.spawned).toHaveLength(before)
+  expect(needs(seen)).toBe(raised + 1)
+  expect(reports(seen).at(-1)?.status).toBe('stopped')
+  expect(reports(seen).at(-1)?.summary).toContain('from: api.')
+  expect(reports(seen).at(-1)?.summary).toContain('s_another1234')
+})
