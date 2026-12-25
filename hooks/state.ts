@@ -39,6 +39,8 @@ export const STOP_CODES = {
   unseenHeadRepeated: 'unseen-head-repeated',
   doneRefusedRepeated: 'done-refused-repeated',
   personStopped: 'person-stopped',
+  headDiffers: 'head-differs',
+  decideFinding: 'decide-finding',
   other: 'other',
 } as const
 export type StopCode = (typeof STOP_CODES)[keyof typeof STOP_CODES]
