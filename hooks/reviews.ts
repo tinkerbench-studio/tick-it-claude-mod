@@ -1010,8 +1010,8 @@ export async function changedSinceBase($: EngineInterface): Promise<string[] | n
   return [...diff.stdout.split('\0'), ...others.stdout.split('\0')].filter(f => f !== '')
 }
 
-/** What began a round, as the log says it: the done command, the steward command, Claude's own move to In review, the fix turn ending, Tick-it saying the head is one no review has seen, or Claude asking for one reviewer again. */
-export type RoundTrigger = 'done-command' | 'steward-command' | 'moved-by-claude' | 'after-fix' | 'after-stop' | 'head-unseen' | 'rerun'
+/** What began a round, as the log says it: the done command, the steward command, Claude's own move to In review, the fix turn ending, Tick-it saying the head is one no review has seen, Claude asking for one reviewer again, or that rerun coming back clean with others still to review the head. */
+export type RoundTrigger = 'done-command' | 'steward-command' | 'moved-by-claude' | 'after-fix' | 'after-stop' | 'head-unseen' | 'rerun' | 'rerun-unmet'
 
 /** The files changed since a commit (the working tree against it, untracked files included), or null when they cannot be listed. */
 export async function changedSince($: EngineInterface, sha: string): Promise<string[] | null> {
@@ -2091,6 +2091,18 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
     const unmet = rerun === undefined ? [] : await unmetReviewers($, t.id, rerun)
     if (!(await stillReviewing())) return
     if (unmet.length > 0) {
+      // A full round covers them, carrying forward those with nothing relevant changed, while the round limit and the review budget have room for one.
+      const size = await actualSizeOf($, t)
+      const past = s.round > (await roundLimit($, size, t.id, t.size)) || s.afterStop === true
+      const over = past ? undefined : await budgetStop($, t.id, Math.max(await reviewedRounds($, t.id), 1), size, t.size)
+      // The stop button may have been pressed while Tick-it was read.
+      if (!(await stillReviewing())) return
+      if (!past && over === undefined) {
+        await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'others-unreviewed', skills: unmet.join(',') })
+        $.ui.toast(`tick-it: only ${rerun?.skill} ran again on ${t.id}, so round ${s.round + 1} starts for the others.`)
+        await startRound($, t, s.round + 1, s.ticking, 'rerun-unmet')
+        return
+      }
       await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'stopped-others-unreviewed', skills: unmet.join(',') })
       const note = `Not clean: only ${rerun?.skill} ran again on ${t.id}. No clean review of this head, or an open blocking finding, from: ${unmet.join(', ')}.`
       await stopByMod($, s, STOP_CODES.other, note)
