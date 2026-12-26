@@ -364,6 +364,27 @@ test('a listed story that changed is refused for its missing picture while an un
   expect(inReview(seen)).toBe(false)
 })
 
+const NOTHING = { touched: [], required: [] }
+
+test('a ticket with no picture is not refused for having none when the command lists nothing', async ($, on) => {
+  const { moved, seen } = await gate($ as never, on as never, answer(NOTHING), [])
+  expect(moved.deny).toBeUndefined()
+  expect(inReview(seen)).toBe(true)
+})
+
+test('a ticket with no picture is still refused when the command lists a touched entry and no required one', async ($, on) => {
+  const { moved, seen } = await gate($ as never, on as never, answer({ touched: REQUIRED.touched, required: [] }), [])
+  expect(moved.deny).toContain('TCK-151 has no confirmed picture in Tick-it')
+  expect(inReview(seen)).toBe(false)
+})
+
+test('a design.pictures rule that matches a changed path still asks for its picture when the command lists nothing', async ($, on) => {
+  const rule = { when: ['apps/web/src/**'], name: 'board-beside-story-*' }
+  const deny = await refusalWith($ as never, on as never, withDesign({ pictures: [rule] }), answer(NOTHING))
+  expect(deny).toContain('this repository asks for a picture named board-beside-story-*')
+  expect(deny).not.toContain('has no confirmed picture')
+})
+
 test('with no requiredPictures command the design.pictures rules apply unchanged and no command runs', async ($, on) => {
   const ran: { argv: string[]; stdin: unknown; timeoutMs?: unknown }[] = []
   const seen = engine(on, { lines: 5, numstatZ: UI_FILES, pictures: [], required: answer(REQUIRED), ran }, true, {}, DESIGNED)
@@ -394,6 +415,10 @@ test('a command that does not finish in time refuses the move naming the command
 
 test('a command that prints output that is not the contract refuses the move naming the command and why', async ($, on) => {
   await refused($ as never, on as never, answer('{"touched": 1}'), 'its output is not the contract: a touched list of kind, id and file, and a required list of for and name')
+})
+
+test('a command whose output is not JSON refuses the move naming the command and why', async ($, on) => {
+  await refused($ as never, on as never, answer(''), 'its output is not JSON')
 })
 
 // The size of the change that hit the old 500-entry cap: 577 stories and pages, three pictures each.
