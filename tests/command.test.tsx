@@ -203,7 +203,6 @@ for (const [what, input, why] of [
   ['no ticket', { folder: 'shots' }, 'name the ticket key, such as ABC-12, as a string'],
   ['a ticket that is not a string', { ticket: 143, folder: 'shots' }, 'name the ticket key, such as ABC-12, as a string'],
   ['a blank ticket', { ticket: ' ', folder: 'shots' }, 'name the ticket key, such as ABC-12, as a string'],
-  ['a ticket that is not a key', { ticket: 'TCK-143; rm -rf /', folder: 'shots' }, 'the ticket is not a ticket key, such as ABC-12'],
   ['no folder', { ticket: 'TCK-143' }, 'name the folder the pictures are in, as a string'],
   ['a folder that is not a string', { ticket: 'TCK-143', folder: ['shots'] }, 'name the folder the pictures are in, as a string'],
   ['a blank folder', { ticket: 'TCK-143', folder: '  ' }, 'name the folder the pictures are in, as a string'],
@@ -216,3 +215,10 @@ for (const [what, input, why] of [
     expect(puts).toEqual([])
   })
 }
+
+test('the upload_pictures tool takes a ticket key of any prefix, as /tick-it upload does', async ($, on) => {
+  const { seen } = many(on, 1)
+  await start($)
+  expect((await upload($, { ticket: 'tickit-12', folder: 'shots' })).result).toBe('Uploaded 1 of 1 pictures to TICKIT-12.')
+  expect(seen.ticketCalls.find(c => c.tool === 'presign_screenshot_upload')?.args.ticket).toBe('TICKIT-12')
+})

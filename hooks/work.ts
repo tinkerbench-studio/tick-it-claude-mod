@@ -110,9 +110,8 @@ export async function uploadPicturesTool($: EngineInterface, input: { ticket?: u
   const { ticket, folder } = input
   if (typeof ticket !== 'string' || ticket.trim() === '') return 'Nothing uploaded: name the ticket key, such as ABC-12, as a string.'
   if (typeof folder !== 'string' || folder.trim() === '') return 'Nothing uploaded: name the folder the pictures are in, as a string.'
-  const key = ticket.trim().toUpperCase()
-  if (!/^[A-Z]{3}-[1-9]\d*$/.test(key)) return 'Nothing uploaded: the ticket is not a ticket key, such as ABC-12.'
-  return uploadPictures($, key, folder, true)
+  // Which keys exist is Tick-it's to say, as for the command: no key shape is checked here.
+  return uploadPictures($, ticket.trim().toUpperCase(), folder, true)
 }
 
 /** The entries of a batch answer by the picture name each carries. */

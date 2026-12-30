@@ -124,7 +124,7 @@ export const registerSession: Register = on => {
       .register({
         name: 'upload_pictures',
         description: 'Uploads the picture files (PNG, JPEG, GIF, WebP, up to 4 MB each) directly in a folder to a Tick-it ticket and confirms them, without their URLs passing through you. Answers with how many were uploaded and why each failed one failed. Use it instead of calling presign_screenshot_upload and confirm_screenshot yourself.',
-        inputSchema: { type: 'object', properties: { ticket: { type: 'string', description: 'The ticket key, such as ABC-12.' }, folder: { type: 'string', description: 'The folder the pictures are in: an absolute path, or one relative to the folder the session started in.' } }, required: ['ticket', 'folder'] },
+        inputSchema: { type: 'object', properties: { ticket: { type: 'string', description: 'The ticket key, such as ABC-12.' }, folder: { type: 'string', description: 'The folder the pictures are in: an absolute path, or one relative to the session’s current working directory.' } }, required: ['ticket', 'folder'] },
         isDeferred: false,
       })
       .catch(error => log($, 'warn', 'tool-not-registered', { tool: UPLOAD_TOOL, why: (error instanceof Error ? error.message : String(error)).replace(/[^A-Za-z0-9_.:#/,-]+/g, '-').slice(0, 100) }))
