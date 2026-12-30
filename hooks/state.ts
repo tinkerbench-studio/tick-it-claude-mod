@@ -151,6 +151,8 @@ export const RECORD_TOOL = 'record_runs'
 export const RERUN_TOOL = 'mcp__tick-it__rerun_reviewer'
 /** How a taken session names the recalled memories it relied on (TCM-197): it may not call report_session, so the mod sends them as memoriesUsed on its own reports. */
 export const NAME_MEMORIES_TOOL = 'mcp__tick-it__name_memories'
+/** The mod's own tool that uploads a folder of pictures as `/tick-it upload` does, so their URLs stay out of the model's context. */
+export const UPLOAD_TOOL = 'mcp__tick-it__upload_pictures'
 /** The most ids report_session takes as memoriesUsed. */
 export const MAX_MEMORIES_USED = 50
 export const AGENTS_TOOL = 'report_review_agents'

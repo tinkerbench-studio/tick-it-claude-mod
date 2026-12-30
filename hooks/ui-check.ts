@@ -4,6 +4,7 @@ import { globToRegExp, isTestOnlyChange } from '../scripts/ui-paths.mjs'
 import { MAX_OUTPUT_BYTES, OverLimit, REQUIRED_TIMEOUT_MAX_MS, REQUIRED_TIMEOUT_MS, commandText, parseRequired, plain, uncovered, uncoveredLines } from '../scripts/required-pictures.mjs'
 import { callTickit, designHere, repositoryHere, runThere } from './tickit'
 import type { Design } from './ui-evidence'
+import { UPLOAD_TOOL } from './state'
 
 /** What a refusal for a missing required picture says before anything else: only what differs, or is new, is uploaded. */
 const COMPARE_FIRST = "First run the repository's comparison on the before and after pictures: an entry it marks unchanged needs no upload."
@@ -28,7 +29,7 @@ export function uiEvidenceProblems(input: { ticket: string; changed: readonly st
   const problems: string[] = []
   // When the design command listed nothing at all, or only entries ui:compare reports as no visible change, no picture is needed.
   if (input.pictures.length === 0 && input.noneNeeded !== true)
-    problems.push(`${input.ticket} has no confirmed picture in Tick-it (list_screenshots). Upload the before/after pictures of what changed with presign_screenshot_upload and confirm_screenshot: pictures are uploaded, never committed. ${how}.`)
+    problems.push(`${input.ticket} has no confirmed picture in Tick-it (list_screenshots). Upload the before/after pictures of what changed with the ${UPLOAD_TOOL} tool (a ticket key and a folder), or without it with presign_screenshot_upload and confirm_screenshot: pictures are uploaded, never committed. ${how}.`)
   for (const rule of design.pictures) {
     const whens = rule.when.map(globToRegExp)
     const touched = input.changed.filter(p => whens.some(g => g.test(p)))
