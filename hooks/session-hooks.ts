@@ -1,11 +1,11 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 import type { DroppedRun, OutboxRun, PendingLink, PendingStop, ReviewRun, StartedSession, Ticket } from '../types'
-import { APPROVAL_MESSAGE, answeredIds, STORE_KEY, STORE_REPOSITORY_KEY, STARTED_KEY, START_LINE, CONTINUE_LINE, MERGE_ONLY_MARKER, BREAKDOWN_LINE, BREAKDOWN_KEY, PANE, REPORT_TOOL, REVIEWS_KEY, OUTBOX_KEY, DROPPED_KEY, UNLINKED_KEY, STOPS_KEY, RECORD_TOOL, AGENTS_TOOL, RERUN_TOOL, NAME_MEMORIES_TOOL, QUESTION_ANSWER, UNRECORDED_REPORT } from './state'
+import { APPROVAL_MESSAGE, answeredIds, STORE_KEY, STORE_REPOSITORY_KEY, STARTED_KEY, START_LINE, CONTINUE_LINE, MERGE_ONLY_MARKER, BREAKDOWN_LINE, BREAKDOWN_KEY, PANE, REPORT_TOOL, REVIEWS_KEY, OUTBOX_KEY, DROPPED_KEY, UNLINKED_KEY, STOPS_KEY, RECORD_TOOL, AGENTS_TOOL, RERUN_TOOL, NAME_MEMORIES_TOOL, UPLOAD_TOOL, QUESTION_ANSWER, UNRECORDED_REPORT } from './state'
 import { callTickit, originHere, checkoutBeside, freshBriefOf, repositoryHere, sameRepository, runThere } from './tickit'
 import { isTickitTool } from './tickit-tools'
 import { refreshBoard, showStatus } from './board'
-import { reportsForItself, instructionsOf, take, resume, noteTakeSession, report, stopWatching, watchApproval, startHeartbeat, nameMemories } from './work'
+import { reportsForItself, instructionsOf, take, resume, noteTakeSession, report, stopWatching, watchApproval, startHeartbeat, nameMemories, uploadPicturesTool } from './work'
 import { reportAgents, flush } from './outbox'
 import { failRuns, rerunReviewer } from './reviews'
 import { log, takeTurn } from './log'
@@ -119,6 +119,15 @@ export const registerSession: Register = on => {
         isDeferred: false,
       })
       .catch(error => log($, 'warn', 'tool-not-registered', { tool: NAME_MEMORIES_TOOL, why: (error instanceof Error ? error.message : String(error)).replace(/[^A-Za-z0-9_.:#/,-]+/g, '-').slice(0, 100) }))
+    // How Claude uploads pictures without their presigned URLs passing through its context.
+    await $.tool
+      .register({
+        name: 'upload_pictures',
+        description: 'Uploads the picture files (PNG, JPEG, GIF, WebP, up to 4 MB each) directly in a folder to a Tick-it ticket and confirms them, without their URLs passing through you. Answers with how many were uploaded and why each failed one failed. Use it instead of calling presign_screenshot_upload and confirm_screenshot yourself.',
+        inputSchema: { type: 'object', properties: { ticket: { type: 'string', description: 'The ticket key, such as ABC-12.' }, folder: { type: 'string', description: 'The folder the pictures are in: an absolute path, or one relative to the folder the session started in.' } }, required: ['ticket', 'folder'] },
+        isDeferred: false,
+      })
+      .catch(error => log($, 'warn', 'tool-not-registered', { tool: UPLOAD_TOOL, why: (error instanceof Error ? error.message : String(error)).replace(/[^A-Za-z0-9_.:#/,-]+/g, '-').slice(0, 100) }))
     await showStatus($)
     const started = await next(e)
     await refreshBoard($).catch(() => undefined)
@@ -304,6 +313,8 @@ export const registerSession: Register = on => {
   })
 
   on('tool.run', { tool: 'mcp__tick-it__name_memories' }, async ($, e) => ({ result: await nameMemories($, (e as unknown as { memories?: unknown }).memories) }))
+
+  on('tool.run', { tool: 'mcp__tick-it__upload_pictures' }, async ($, e) => ({ result: await uploadPicturesTool($, e as unknown as { ticket?: unknown; folder?: unknown }) }))
 
   on('session.end', async ($, e, next) => {
     stopWatching()

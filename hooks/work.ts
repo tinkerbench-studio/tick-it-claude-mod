@@ -105,6 +105,16 @@ const UPLOAD_BATCH = 100
 type Picture = { name: string; type: string; content: string }
 type BatchEntry = { name?: unknown; error?: unknown; url?: unknown; headers?: unknown; key?: unknown; confirmed?: unknown }
 
+/** The upload_pictures tool: uploadPictures as /tick-it upload runs it, its input checked, answering with the count and the failures only. */
+export async function uploadPicturesTool($: EngineInterface, input: { ticket?: unknown; folder?: unknown }): Promise<string> {
+  const { ticket, folder } = input
+  if (typeof ticket !== 'string' || ticket.trim() === '') return 'Nothing uploaded: name the ticket key, such as ABC-12, as a string.'
+  if (typeof folder !== 'string' || folder.trim() === '') return 'Nothing uploaded: name the folder the pictures are in, as a string.'
+  const key = ticket.trim().toUpperCase()
+  if (!/^[A-Z]{3}-[1-9]\d*$/.test(key)) return 'Nothing uploaded: the ticket is not a ticket key, such as ABC-12.'
+  return uploadPictures($, key, folder, true)
+}
+
 /** The entries of a batch answer by the picture name each carries. */
 const byName = (value: Record<string, unknown>) =>
   new Map((Array.isArray(value.pictures) ? (value.pictures as (BatchEntry | null)[]) : []).flatMap(p => (typeof p?.name === 'string' ? [[p.name, p] as const] : [])))
@@ -113,9 +123,11 @@ const byName = (value: Record<string, unknown>) =>
  * Uploads the picture files directly in a folder to a ticket in one step, up to UPLOAD_BATCH at a time: one
  * presign_screenshot_upload for the batch, a PUT of each file to the url given for it (with its headers), then one
  * confirm_screenshot for those stored. A picture that fails at any step is named with why and is not confirmed; the
- * others go on. What happened, as lines.
+ * others go on. What happened, as lines: the count, then a line for each picture, or with `failuresOnly` for each failed
+ * one only (the upload_pictures tool, whose answer goes into the model's context). No line carries a URL: a reason can
+ * quote a presigned one, which is a credential.
  */
-export async function uploadPictures($: EngineInterface, ticket: string, dir: string): Promise<string> {
+export async function uploadPictures($: EngineInterface, ticket: string, dir: string, failuresOnly = false): Promise<string> {
   const repository = await repositoryHere($)
   if (repository === undefined) return 'This folder has no GitHub origin remote, so tick-it does not know where to upload to.'
   let names: string[]
@@ -127,7 +139,7 @@ export async function uploadPictures($: EngineInterface, ticket: string, dir: st
   if (names.length === 0) return `No picture files (png, jpg, gif, webp) in ${dir}.`
   const lines = new Map<string, string>()
   let done = 0
-  const failed = (name: string, why: string) => lines.set(name, `${name}: not uploaded, ${why.replace(/\.$/, '')}.`)
+  const failed = (name: string, why: string) => lines.set(name, `${name}: not uploaded, ${why.replace(/https?:\/\/\S+/g, '(url)').replace(/\.$/, '')}.`.replace(/[\r\n]+/g, ' '))
 
   const upload = async (batch: Picture[]) => {
     const presigned = await callTickit($, 'presign_screenshot_upload', { repository, ticket, pictures: batch.map(({ name, type }) => ({ name, type })) })
@@ -182,7 +194,7 @@ export async function uploadPictures($: EngineInterface, ticket: string, dir: st
         continue
       }
       done++
-      lines.set(name, `${name}: uploaded and confirmed.`)
+      if (!failuresOnly) lines.set(name, `${name}: uploaded and confirmed.`)
     }
   }
 
@@ -211,7 +223,7 @@ export async function uploadPictures($: EngineInterface, ticket: string, dir: st
     }
   }
   if (batch.length > 0) await upload(batch)
-  return `Uploaded ${done} of ${names.length} pictures to ${ticket}.\n${names.map(name => lines.get(name)).join('\n')}`
+  return [`Uploaded ${done} of ${names.length} pictures to ${ticket}.`, ...names.flatMap(name => lines.get(name) ?? [])].join('\n')
 }
 
 /** Lines in a text, as wc -l counts them, and a last line with no newline too. */

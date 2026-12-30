@@ -342,3 +342,15 @@ test('upload-screenshots skill describes the batch form of both tools, up to 100
   const skill = read('skills/upload-screenshots/SKILL.md')
   for (const words of ['(repository, ticket, `pictures`) once per 100 pictures', '(repository, ticket, `names`) once per 100 names', 'name each refused picture with its `error`', '`confirmed` for each']) expect(skill).toContain(words)
 })
+
+test('upload-screenshots skill tells a session to use the upload_pictures tool, and keeps the manual steps for one without the mod', () => {
+  const skill = read('skills/upload-screenshots/SKILL.md')
+  const [withMod, without] = skill.split('Without the mod (the session has no such tool)')
+  for (const words of ['With the tick-it mod, call its `mcp__tick-it__upload_pictures` tool', 'Do not call `presign_screenshot_upload` or `confirm_screenshot` yourself.']) expect(withMod).toContain(words)
+  assert.equal(without.split('\n').filter(l => /^[1-4]\. /.test(l)).length, 4)
+})
+
+test('the ux-evidence sample says pictures go up with the upload_pictures tool, or the skill’s steps without the mod', () => {
+  const sample = read('skills/review-agents/samples/ux-evidence/SKILL.md')
+  for (const words of ['the `mcp__tick-it__upload_pictures` tool', 'without the mod, follow the four steps of the `tick-it:upload-screenshots` skill']) expect(sample).toContain(words)
+})

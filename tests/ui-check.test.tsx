@@ -14,6 +14,7 @@ test('a UI change whose ticket has no confirmed picture is refused, naming the u
   await $.prompt.submit(typed(STARTED))
   const moved = await finishReview($ as never)
   expect(moved.deny).toContain('TCK-151 has no confirmed picture in Tick-it')
+  expect(moved.deny).toContain('mcp__tick-it__upload_pictures')
   expect(moved.deny).toContain('presign_screenshot_upload')
   expect(moved.deny).toContain('confirm_screenshot')
   // The repository's own workflow doc, never a tool or command of the mod's.

@@ -160,3 +160,59 @@ test('/tick-it upload with no folder, or a folder with no pictures, uploads noth
   expect((await $.command.run({ ...RUN, command: 'tick-it', args: 'upload TCK-143 shots' })).text).toBe('No picture files (png, jpg, gif, webp) in shots.')
   expect(seen.ticketCalls.filter(c => /screenshot/.test(c.tool))).toEqual([])
 })
+
+const upload = ($: { tool: { call: (e: never) => Promise<unknown> } }, input: Record<string, unknown>) =>
+  $.tool.call({ tool: 'mcp__tick-it__upload_pictures', tool_use_id: 'tu-upload', ...input } as never) as Promise<{ result?: string }>
+
+test('session start registers the upload_pictures tool for Claude, with a required ticket and folder', async ($, on) => {
+  const seen = engine(on, { lines: 0 })
+  await start($)
+  expect(seen.tools.find(t => t.name === 'upload_pictures')?.inputSchema).toMatchObject({ properties: { ticket: { type: 'string' }, folder: { type: 'string' } }, required: ['ticket', 'folder'] })
+})
+
+test('the upload_pictures tool uploads and confirms a folder, answering with the count alone when all are stored', async ($, on) => {
+  const { seen, puts } = many(on, 101)
+  await start($)
+  expect((await upload($, { ticket: 'tck-143', folder: 'shots' })).result).toBe('Uploaded 101 of 101 pictures to TCK-143.')
+  expect(sizes(seen)).toEqual(['presign 100', 'confirm 100', 'presign 1', 'confirm 1'])
+  expect(puts.length).toBe(101)
+})
+
+test('the upload_pictures tool answers with one line for each failed picture and none for a stored one', async ($, on) => {
+  many(on, 1, {}, ['bad.png', 'gone.png'])
+  await start($)
+  expect((await upload($, { ticket: 'TCK-143', folder: 'shots' })).result).toBe(
+    ['Uploaded 1 of 3 pictures to TCK-143.', 'bad.png: not uploaded, presign_screenshot_upload: No such picture type.', 'gone.png: not uploaded, the PUT answered 403.'].join('\n'),
+  )
+})
+
+test('the upload_pictures tool keeps the upload URL out of a failed PUT’s reason, on one line', async ($, on) => {
+  engine(on, { lines: 0, binary: { 'shots/after.png': btoa('x') } })
+  // A refusal's words reach the plugin as the error it catches, as a transport failure's message does.
+  on('http.fetch', (_$, e) => ({ deny: `fetch failed for ${e.url}?X-Amz-Signature=secret\nsocket hang up` }) as never)
+  await start($)
+  const result = (await upload($, { ticket: 'TCK-143', folder: 'shots' })).result ?? ''
+  expect(result).toContain('after.png: not uploaded, the PUT failed: ')
+  expect(result).toContain('(url) socket hang up.')
+  expect(result).not.toContain('https:')
+  expect(result).not.toContain('secret')
+  expect(result.split('\n').length).toBe(2)
+})
+
+for (const [what, input, why] of [
+  ['no ticket', { folder: 'shots' }, 'name the ticket key, such as ABC-12, as a string'],
+  ['a ticket that is not a string', { ticket: 143, folder: 'shots' }, 'name the ticket key, such as ABC-12, as a string'],
+  ['a blank ticket', { ticket: ' ', folder: 'shots' }, 'name the ticket key, such as ABC-12, as a string'],
+  ['a ticket that is not a key', { ticket: 'TCK-143; rm -rf /', folder: 'shots' }, 'the ticket is not a ticket key, such as ABC-12'],
+  ['no folder', { ticket: 'TCK-143' }, 'name the folder the pictures are in, as a string'],
+  ['a folder that is not a string', { ticket: 'TCK-143', folder: ['shots'] }, 'name the folder the pictures are in, as a string'],
+  ['a blank folder', { ticket: 'TCK-143', folder: '  ' }, 'name the folder the pictures are in, as a string'],
+] as const) {
+  test(`the upload_pictures tool given ${what} uploads nothing and says why`, async ($, on) => {
+    const { seen, puts } = many(on, 1)
+    await start($)
+    expect((await upload($, input)).result).toBe(`Nothing uploaded: ${why}.`)
+    expect(sizes(seen)).toEqual([])
+    expect(puts).toEqual([])
+  })
+}
