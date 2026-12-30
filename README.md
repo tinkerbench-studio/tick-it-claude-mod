@@ -186,7 +186,7 @@ When a ticket's pull request turns conflicting, Tick-it tells the ticket's live 
 Two scripts ship with the plugin, so a repository does not copy them. Pictures go to Tick-it through `presign_screenshot_upload` and `confirm_screenshot` (which the mod's `upload_pictures` tool calls for Claude), never into git. In a repository that is not tick-it, with the plugin installed (its path is `${CLAUDE_PLUGIN_ROOT}`; with `claude --plugin-dir .` it is the clone):
 
 ```sh
-# 1. Upload the pictures in ./shots for ticket ABC-12: only those that differ, or are of something new (compare before and after first). With the mod, see "Uploading pictures" above; the three commands of step 1 below are for a session without it. `/tick-it:upload-screenshots ABC-12 ./shots` has Claude upload the folder either way.
+# 1. Upload the pictures in ./shots for ticket ABC-12: only those that differ, or are of something new (compare before and after first). With the mod, see "Uploading pictures" above; the four steps below are for a session without it. `/tick-it:upload-screenshots ABC-12 ./shots` has Claude upload the folder either way.
 node "${CLAUDE_PLUGIN_ROOT}/scripts/upload-screenshots.mjs" plan ./shots                   # { name, type } of each picture
 #    Claude calls presign_screenshot_upload once per 100 (pictures) and saves the entries with a url (name, url, headers) in presigned.json
 node "${CLAUDE_PLUGIN_ROOT}/scripts/upload-screenshots.mjs" put ./shots presigned.json      # PUTs them, prints what to confirm
