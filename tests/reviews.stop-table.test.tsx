@@ -80,7 +80,7 @@ const end = ($: Ctx, answer: string) => $.turn.complete(finishTurn(undefined, an
 const said = (world: World, text: string) => world.seen.toasts.some(t => t.includes(text)) || [...world.seen.audit.files.values()].some(f => f.text.includes(text)) || reports(world.seen).some(r => JSON.stringify(r).includes(text))
 
 /** `stop` leads to the stop and answers what shows it was reached: a text in a toast, the audit trail or a report. */
-type Row = { name: string; sessionOnly?: string; stop: ($: Ctx, on: On, session: boolean) => Promise<{ world: World; reached: string }> }
+type Row = { name: string; sessionOnly?: string; /** The stop that submits the suggestion itself: once, as its own message. */ offers?: true; stop: ($: Ctx, on: On, session: boolean) => Promise<{ world: World; reached: string }> }
 
 const ROWS: Row[] = [
   {
@@ -254,6 +254,18 @@ const ROWS: Row[] = [
     },
   },
   {
+    name: 'the breakdown offer',
+    sessionOnly: 'it offers a suggestion, which is the answer of a report_session call',
+    offers: true,
+    stop: async ($, on, session) => {
+      const world = await reviewing($, on, session)
+      suggest(world)
+      await $.turn.complete(finishTurn('agent-1', 'BLOCKING: still wrong'))
+      await end($, 'Tried to fix it.')
+      return { world, reached: 'Breakdown suggested for TCK-143' }
+    },
+  },
+  {
     name: 'an unseen head answered again',
     sessionOnly: 'the instruction is the answer of a report_session call',
     stop: async ($, on, session) => {
@@ -362,7 +374,7 @@ for (const row of ROWS) {
         await end($, 'Nothing to do.')
         await end($, 'Still nothing.')
       }
-      expect(world.seen.submitted.filter(t => t.includes(BREAKDOWN_SUGGESTION))).toEqual([])
+      expect(world.seen.submitted.filter(t => t.includes(BREAKDOWN_SUGGESTION))).toEqual(row.offers === true ? [SUGGESTION] : [])
       expect(world.seen.contexts.join('\n')).not.toContain(BREAKDOWN_SUGGESTION)
     })
   }
@@ -381,22 +393,6 @@ test('a breakdown offer a backstop holds keeps the suggestion, and the next type
   await end($, 'Carried on.')
   await end($, 'And again.')
   expect(world.seen.submitted.filter(t => t.includes(BREAKDOWN_SUGGESTION))).toHaveLength(1)
-})
-
-test('the breakdown offer submits the suggestion once, as its own message, and no fix prompt follows it', async ($, on) => {
-  const world = await reviewing($, on, true)
-  suggest(world)
-  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: still wrong'))
-  const at = world.seen.submitted.length
-  await end($, 'Tried to fix it.')
-  expect(world.seen.submitted.slice(at)).toEqual([SUGGESTION])
-  world.net.skip = 30_000
-  await end($, 'Offered it.')
-  await $.prompt.submit(typed('Carry on.'))
-  await end($, 'Carried on.')
-  expect(world.seen.submitted.filter(t => t.includes(BREAKDOWN_SUGGESTION))).toEqual([SUGGESTION])
-  expect(world.seen.submitted.slice(at + 1).filter(isFixPrompt)).toEqual([])
-  expect(world.seen.spawned).toHaveLength(1)
 })
 
 // What Tick-it hands a session for a person's answers (apps/mcp/src/needs.ts and approvals).
