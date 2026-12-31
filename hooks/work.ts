@@ -5,7 +5,7 @@ import { patchFiles } from './security-areas'
 import type { ChangedFile } from './security-areas'
 import { STARTED_KEY, REPORT_EVERY_MS, answeredIds, REPORT_TOOL, APPROVAL_MESSAGE, QUESTION_ANSWER, SKILLS_DIR, EMPTY_TREE, UNLINKED_KEY, STOPS_KEY, FILE_TYPES, MAX_FILES, MAX_PATH, MAX_FILE_LINES, STOP_CODES, MAX_MEMORIES_USED, memoriesKey } from './state'
 import type { StopCode } from './state'
-import { sendTickit, callTickit, repositoryHere, originHere, checkoutBelow, sameRepository, checkoutDir, noCheckoutText, pathThere, runThere } from './tickit'
+import { sendTickit, callTickit, boundLimit, repositoryHere, originHere, checkoutBelow, sameRepository, checkoutDir, noCheckoutText, pathThere, runThere } from './tickit'
 import type { Called } from './tickit'
 import { findCurrent, changeTicket, showStatus, save, fromRemote, readTicket, heldUntil } from './board'
 import type { RemoteTicket } from './board'
@@ -1257,6 +1257,8 @@ async function fixAfterStop($: EngineInterface, key: string, e: ToolCallInput, n
   await recordPullRequest($, key).catch(() => undefined)
   await setSteward($, { ticket: key, round: now.round, phase: 'fixing', maxRounds: Math.max(now.maxRounds, now.round + 1), ticking: false, ...(now.bugWait === true ? {} : { afterStop: true }), note: `Reviewing the fix made after stewarding stopped: round ${now.round + 1} starts when this turn ends.` })
   if (now.bugWait === true) return { ...ran, context: [...(ran.context ?? []), `tick-it: stewarding of ${key} waited on a bug. Round ${now.round + 1} starts when this turn ends.`] }
+  // Past a send-back's bound no reviewer starts (startRound), and the turn's end stops again and asks a person.
+  if (now.round > ((await boundLimit($, key)) ?? Infinity)) return { ...ran, context: [...(ran.context ?? []), `tick-it: stewarding of ${key} had stopped, and the review rounds its send-back allows are used: its fix is not reviewed, and a person is asked when this turn ends.`] }
   return { ...ran, context: [...(ran.context ?? []), `tick-it: stewarding of ${key} had stopped. Its fix is reviewed once when this turn ends (round ${now.round + 1}); if that still has blocking findings it stops again and a person is asked.`] }
 }
 
