@@ -204,3 +204,41 @@ test('a ticket declared M whose change is XS is held to the XS budget: spend und
   expect(needsHuman(seen)).toHaveLength(1)
   expect(String(needsHuman(seen)[0]?.note)).toContain('$1')
 })
+
+// ---- TCM-210: one more round (Run another round) holds whatever size the change is --------
+
+/**
+ * TCK-143 declares XS and its 500 changed lines are M, whose own figures are $3 and 5 rounds. Tick-it gives a ceiling of the rounds recorded and no budget,
+ * with $5 spent; `kept` is the budget its reviewSpend names, which it does only while one more round is to be judged.
+ */
+const noBudget = async ($: Ctx, on: On, kept: number | null, thenReadsFail = false) => {
+  const net: Net = { reviewRounds: { XS: 2, S: 3, M: 5, L: 6 }, reviewBudgets: { XS: 1, S: 3, M: 3 }, modConfig: served({ reviewRounds: 1, reviewBudget: null }), reviewSpend: { ...spend(5), budget: kept, remaining: kept === null ? null : kept - 5 } }
+  const seen = engine(on, { lines: 500 }, true, PRINCIPAL, net)
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  seen.failTicketReads = thenReadsFail
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: still wrong'))
+  return seen
+}
+
+test('the one more round runs when the change measures another size than the ticket declares', async ($, on) => {
+  const seen = await noBudget($, on, 1)
+  // Neither the M budget, which the spend is over, nor the M ceiling of 5: the fix is told the next round is the one past Tick-it's 1.
+  expect(needsHuman(seen)).toEqual([])
+  expect(seen.submitted[0]).toContain('round 2, is the last: 1 rounds are the limit')
+  await $.turn.complete(finishTurn(undefined, 'Fixed.'))
+  expect(seen.spawned).toHaveLength(2)
+})
+
+test("with no budget in reviewSpend either, a change of another size keeps its own size's ceiling", async ($, on) => {
+  // The size Tick-it counts has no budget, so this is no one more round: the M ceiling of 5 stands over the 1 served.
+  const seen = await noBudget($, on, null)
+  expect(seen.submitted).toHaveLength(1)
+  expect(seen.submitted[0]).not.toContain('is the last')
+})
+
+test('when the reread cannot read the ticket, the one more round already known still stands', async ($, on) => {
+  const seen = await noBudget($, on, 1, true)
+  expect(seen.submitted[0]).toContain('round 2, is the last: 1 rounds are the limit')
+})

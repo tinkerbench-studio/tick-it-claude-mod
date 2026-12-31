@@ -22,8 +22,8 @@ const designHeld = atom({ plugin: 'tick-it', key: 'design' } as const, { reposit
 const rounds = atom({ plugin: 'tick-it', key: 'rounds' } as const, { repository: '', limits: DEFAULT_ROUNDS } as { repository: string; limits: Record<TicketSize, number> })
 /** The review budgets in whole dollars by size, fetched with the instructions (get_repository_settings: reviewBudgets); a size with none is absent. */
 const budgetsBySize = atom({ plugin: 'tick-it', key: 'budgetsBySize' } as const, { repository: '', budgets: {} } as { repository: string; budgets: Partial<Record<TicketSize, number>> })
-/** The round limit and review budget get_mod_config gave for one ticket (null when it gave none, or something that is not a whole number of 1 or more), kept as they were when Tick-it cannot say. */
-const modLimits = atom({ plugin: 'tick-it', key: 'modLimits' } as const, { repository: '', ticket: '', reviewRounds: null, reviewBudget: null } as { repository: string; ticket: string; reviewRounds: number | null; reviewBudget: number | null })
+/** The round limit and review budget get_mod_config gave for one ticket (null when it gave none, or something that is not a whole number of 1 or more), kept as they were when Tick-it cannot say. `oneMore`: it gave no budget because a person allowed one more round (keepsBudget). */
+const modLimits = atom({ plugin: 'tick-it', key: 'modLimits' } as const, { repository: '', ticket: '', reviewRounds: null, reviewBudget: null, oneMore: false } as { repository: string; ticket: string; reviewRounds: number | null; reviewBudget: number | null; oneMore: boolean })
 /** The files attached to the ticket just taken (and its epic) and the memories recalled for it, fetched with get_ticket when it is taken and read locally after. */
 const attachments = atom({ plugin: 'tick-it', key: 'attachments' } as const, { ticket: '', files: [], memories: [] } as { ticket: string; files: AttachmentRef[]; memories: MemoryRef[] })
 /** The session Tick-it started this one as: set by its first message, reported to as the work goes on. */
@@ -361,13 +361,24 @@ export async function fetchModConfig($: EngineInterface, ticket: string, opts: {
   if (opts.quiet !== true && typeof v.notice === 'string' && v.notice.trim() !== '') $.ui.toast(`tick-it: ${v.notice.trim()}`)
   // Kept before the rest is checked: the ticket's limits stand even when the brief lines are unusable.
   const whole = (n: unknown): number | null => (typeof n === 'number' && Number.isInteger(n) && n >= 1 ? n : null)
-  await update($, modLimits, () => ({ repository: repository ?? '', ticket, reviewRounds: whole(v.reviewRounds), reviewBudget: whole(v.reviewBudget) }))
+  const oneMore = repository !== undefined && v.reviewBudget === null && whole(v.reviewRounds) !== null ? await keepsBudget($, repository, ticket) : false
+  if (oneMore !== undefined) await update($, modLimits, () => ({ repository: repository ?? '', ticket, reviewRounds: whole(v.reviewRounds), reviewBudget: whole(v.reviewBudget), oneMore }))
   const budgets = v.sizeBudgets
   const lines = v.briefLines
   if (budgets === undefined || lines === undefined || !SIZES.every(size => typeof budgets[size] === 'number') || !['memoryTools', 'deferredTools', 'done', 'branch'].every(k => typeof lines[k] === 'string') || !Array.isArray(lines.addToTicket)) return
   await storeServed($, { sizeBudgets: budgets as Record<TicketSize, number>, ticket, briefLines: { ...(lines as never as BriefLines), beforeReview: Array.isArray(lines.beforeReview) ? lines.beforeReview.filter((l): l is string => typeof l === 'string' && l.trim() !== '') : [], afterFix: typeof lines.afterFix === 'string' && lines.afterFix.trim() !== '' ? lines.afterFix : undefined, wake: typeof lines.wake === 'string' && lines.wake.trim() !== '' ? lines.wake : undefined } })
   const defaults = v.defaultReviewRounds
   if (defaults !== undefined && SIZES.every(size => typeof defaults[size] === 'number')) await update($, rounds, kept => (kept.repository === '' ? { repository: '', limits: defaults as Record<TicketSize, number> } : kept))
+}
+
+/**
+ * Whether the ticket's reviewSpend (get_ticket) still names a budget, asked only when get_mod_config gave none: Tick-it does that while one more round a person
+ * allowed (Run another round) is still to be judged, and not for a size with no budget. Undefined when Tick-it cannot say.
+ */
+async function keepsBudget($: EngineInterface, repository: string, ticket: string): Promise<boolean | undefined> {
+  const got = await callTickit($, 'get_ticket', { repository, key: ticket, include: [] }).catch(() => undefined)
+  if (got?.ok !== true) return undefined
+  return typeof (got.value.ticket as { reviewSpend?: { budget?: unknown } | null } | undefined)?.reviewSpend?.budget === 'number'
 }
 
 /**
@@ -381,18 +392,18 @@ export async function actualSizeOf($: EngineInterface, t: { size: TicketSize }):
 
 /**
  * The review rounds a change of this size gets before the one past the limit, as of the last fetch. The size is the change's (actualSizeOf), not the ticket's;
- * what get_mod_config gave for the ticket is for its declared size, so it is used only while the two are the same, or when its budget was raised (isRaised).
+ * what get_mod_config gave for the ticket is for its declared size, so it is used only while the two are the same, or when it replaces the size's figures (replacesSize).
  */
 export async function roundLimit($: EngineInterface, size: TicketSize, ticket?: string, declared: TicketSize = size): Promise<number> {
   // The rounds get_mod_config gave for this very ticket win; without a usable one the repository's settings and the defaults give the limit.
   const given = await heldLimits($, ticket)
-  if (given?.reviewRounds != null && (declared === size || isRaised(given))) return Math.min(given.reviewRounds, RAISED_ROUND_LIMIT)
+  if (given?.reviewRounds != null && (declared === size || replacesSize(given))) return Math.min(given.reviewRounds, RAISED_ROUND_LIMIT)
   const held = await read($, rounds)
   return (sameRepository(held.repository, await repositoryHere($)) || held.repository === '' ? held.limits : DEFAULT_ROUNDS)[size]
 }
 
-/** Whether what get_mod_config gave says a person raised the ticket's budget: a raised budget and ceiling replace the size's, whatever size the change is. */
-const isRaised = (held: { reviewRounds: number | null } | undefined): boolean => (held?.reviewRounds ?? 0) > MAX_ROUND_LIMIT
+/** Whether what get_mod_config gave replaces the size's figures, whatever size the change is: a person raised the ticket's budget (a ceiling over any size's), or allowed one more round. */
+const replacesSize = (held: { reviewRounds: number | null; oneMore: boolean } | undefined): boolean => held !== undefined && (held.oneMore || (held.reviewRounds ?? 0) > MAX_ROUND_LIMIT)
 
 /** What get_mod_config last gave for this ticket in this repository; undefined for any other ticket. */
 async function heldLimits($: EngineInterface, ticket: string | undefined) {
@@ -404,8 +415,8 @@ async function heldLimits($: EngineInterface, ticket: string | undefined) {
 /** The review budget in whole dollars get_mod_config gave for this ticket (its size's, or a raised one), or null when it has none (or Tick-it could not say). */
 export async function reviewBudgetOf($: EngineInterface, ticket: string, size?: TicketSize, declared: TicketSize | undefined = size): Promise<number | null> {
   const given = await heldLimits($, ticket)
-  // A change of another size than the ticket declares has the repository's budget for its own size (TCK-135), not the one served for the declared size; a raised one holds for any size.
-  if (size !== undefined && size !== declared && !isRaised(given)) {
+  // A change of another size than the ticket declares has the repository's budget for its own size (TCK-135), not the one served for the declared size; a raised one, and the none of one more round, hold for any size.
+  if (size !== undefined && size !== declared && !replacesSize(given)) {
     const held = await read($, budgetsBySize)
     return (sameRepository(held.repository, (await repositoryHere($)) ?? '') ? held.budgets[size] : undefined) ?? null
   }
