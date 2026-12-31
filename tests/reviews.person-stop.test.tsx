@@ -207,3 +207,28 @@ test('a person’s stop pressed as Tick-it asks for a review is not restarted by
   expect(world.seen.spawned).toHaveLength(2)
   expect(world.stored()).toMatchObject(personsStop)
 })
+
+/** s pressed on TCK-143's review, the fix turn ended, and TCK-147 taken. */
+const another = async ($: Ctx, on: On) => {
+  const world = await reviewing($, on)
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: hooks/a.ts:1 wrong'))
+  await world.press()
+  await $.turn.complete(finishTurn(undefined, 'Left it.'))
+  world.net.timeline = []
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-147' })
+  return world
+}
+
+test('a person’s stop on one ticket does not keep the mod from stopping another', async ($, on) => {
+  const world = await another($, on)
+  world.diff.dirty = true
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  expect(world.stored()).toMatchObject({ ticket: 'TCK-147', phase: 'stopped', note: expect.stringContaining('uncommitted') })
+})
+
+test('a person’s stop on one ticket does not keep a reviewer of another from being run', async ($, on) => {
+  const world = await another($, on)
+  Object.assign(world.seen.server.find(t => t.key === 'TCK-147') ?? {}, { status: 'In review' })
+  await $.tool.call({ tool: 'mcp__tick-it__rerun_reviewer', tool_use_id: 'tu-r', skill: 'principal' } as never)
+  expect(world.seen.spawned.map(s => s.description)).toContain('tick-it review: principal on TCK-147, round 1')
+})
