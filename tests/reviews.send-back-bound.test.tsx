@@ -84,6 +84,13 @@ test('a ticket with no bound whose counted and measured sizes have no budget tak
   expect(seen.submitted[5]).toContain('round 7, is the last: 6 rounds are the limit')
 })
 
+// The figure is served for the size Tick-it counted (L), not the declared one (M, TCK-149): L's own ceiling is no bound, so the measured XS ceiling stands.
+test("a ticket with no bound served its counted size's ceiling, not its declared size's, takes the measured ceiling", async ($, on) => {
+  const seen = await stewardToTheEnd($, on, { ...REPOSITORY, reviewBudgets: { S: 3 }, modConfig: served(6), reviewSpend: spend('L') }, 10, 'TCK-149')
+  expect(seen.spawned).toHaveLength(2)
+  expect(needsHuman(seen)).toHaveLength(1)
+})
+
 test('a bound over 20 rounds is not cut to the raised ceiling', async ($, on) => {
   const seen = engine(on, { lines: 500 }, true, PRINCIPAL, { ...REPOSITORY, modConfig: served(24), reviewSpend: spend('M') })
   await start($)

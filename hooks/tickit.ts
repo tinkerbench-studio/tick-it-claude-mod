@@ -442,7 +442,8 @@ async function sizeBudget($: EngineInterface, size: TicketSize): Promise<number 
 
 /**
  * Whether what get_mod_config gave is the bound a send-back set (TCM-212), which holds whatever size the change measures. Tick-it names no such field: it is told
- * by no budget in the answer or in the ticket's reviewSpend, where the size Tick-it counted has a budget, or has none and gets another number of rounds. Both answers are for that one size, so the rounds compared are its own.
+ * by no budget in the answer or in the ticket's reviewSpend, where the size Tick-it counted has a budget, or has none and gets another number of rounds. Tick-it serves the figure and reviewSpend.size for that one counted size, so the
+ * rounds compared are its own: neither the declared size's nor those of the size measured here.
  */
 async function isBound($: EngineInterface, held: { reviewRounds: number | null; noBudget: TicketSize | null }): Promise<boolean> {
   if (held.noBudget === null) return false
@@ -468,7 +469,7 @@ async function heldLimits($: EngineInterface, ticket: string | undefined) {
 /** The review budget in whole dollars get_mod_config gave for this ticket (its size's, or a raised one), or null when it has none (or Tick-it could not say). */
 export async function reviewBudgetOf($: EngineInterface, ticket: string, size?: TicketSize, declared: TicketSize | undefined = size): Promise<number | null> {
   const given = await heldLimits($, ticket)
-  // A change of another size than the ticket declares has the repository's budget for its own size (TCK-135), not the one served for the declared size; a raised one, and the none of one more round, hold for any size.
+  // A change of another size than the ticket declares has the repository's budget for its own size (TCK-135), not the one served for the size Tick-it counted; a raised one, and the none of one more round, hold for any size.
   if (size !== undefined && size !== declared && !replacesSize(given)) return (await sizeBudget($, size)) ?? null
   return given?.reviewBudget ?? null
 }
