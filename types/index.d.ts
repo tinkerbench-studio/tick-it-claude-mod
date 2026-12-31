@@ -70,6 +70,9 @@ export type ReviewUsage = {
 }
 
 /** One review agent's run on one round of a ticket's stewarding. */
+/** A blocking finding put as a question a person can answer: what record_runs takes as `findings[].question`. */
+export type FindingQuestion = { headline: string; reason: string; options: { label: string; effect: string; action: 'fix' | 'accept' }[]; recommended?: string }
+
 export type ReviewRun = {
   /** The subagent's id, as `$.agent.spawn` answered it. */
   agentId: string
@@ -104,7 +107,7 @@ export type ReviewRun = {
   /** The BLOCKING lines, handed to the fix round. */
   findings?: string[]
   /** Every BLOCKING and OPTIONAL line as a finding, sent to Tick-it as the run's findings. */
-  items?: { severity: 'blocking' | 'optional'; file?: string; line?: number; text: string; /** From the reviewer's `[low impact]` or `[impacting]` marker on a BLOCKING line, which is left out of `text`. */ impact?: 'low' | 'impacting'; /** An earlier blocker the reviewer verified still open: counted and listed in the pane, not sent as a finding. */ open?: true }[]
+  items?: { severity: 'blocking' | 'optional'; file?: string; line?: number; text: string; /** From the reviewer's `[low impact]` or `[impacting]` marker on a BLOCKING line, which is left out of `text`. */ impact?: 'low' | 'impacting'; /** From the lines under a BLOCKING line; left out when they make no question Tick-it takes. */ question?: FindingQuestion; /** An earlier blocker the reviewer verified still open: counted and listed in the pane, not sent as a finding. */ open?: true }[]
   /** The open blocking findings of earlier rounds this reviewer was given, numbered from 1 in this order. */
   earlier?: { id?: string; file?: string; line?: number; text: string }[]
   /** The prompt and description the reviewer was spawned with: a run that failed or gave no verdict is started again with them. Kept locally, never sent to Tick-it. */

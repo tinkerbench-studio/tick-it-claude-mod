@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
-import type { OutboxRun, PullRequestView, ReviewRun, ReviewUsage, Steward, Ticket, TicketSize, TickitRound } from '../types'
-import { SIZES, REVIEWS_KEY, SKILLS_DIR, OLD_SKILLS_DIR, BASES_DIR, KEEP_REVIEWS, MAX_FINDING_TEXT, PRICES, LONG_PROMPT_TOKENS, WARN_AT, RERUN_TOOL, STOP_CODES, BREAKDOWN_SUGGESTION, SAFE_BRANCH } from './state'
+import type { FindingQuestion, OutboxRun, PullRequestView, ReviewRun, ReviewUsage, Steward, Ticket, TicketSize, TickitRound } from '../types'
+import { SIZES, REVIEWS_KEY, SKILLS_DIR, OLD_SKILLS_DIR, BASES_DIR, KEEP_REVIEWS, MAX_FINDING_TEXT, QUESTION_LIMITS, PRICES, LONG_PROMPT_TOKENS, WARN_AT, RERUN_TOOL, STOP_CODES, BREAKDOWN_SUGGESTION, SAFE_BRANCH } from './state'
 import type { StopCode } from './state'
 import { callTickit, fetchInstructions, fetchModConfig, hasModLimits, hasRepositoryRounds, boundLimit, madeHere, repositoryHere, reviewBudgetOf, roundLimit, actualSizeOf, checkoutDir, noCheckoutText, runThere } from './tickit'
 import { stoppedBy } from './backstops'
@@ -218,6 +218,47 @@ export const readFindings = (answer: string) => {
   }
 }
 
+/** A line of the question a reviewer writes under a BLOCKING line, read as `plain` leaves it, with bold or code marks round its name removed. */
+const QUESTION_LINE = /^[*_`]*(headline|reason|recommended|option(?:\s*\([^)]*\))?)[*_`]*:[*_`]*(.*)$/i
+
+/** The question its lines make, or undefined when Tick-it would refuse it: a field missing, empty, given twice or over its limit, an option with no "label — effect" or no fix or accept, two or three options not given, two of one label, or a recommendation that is no option's label. */
+const questionOf = (lines: [name: string, value: string][]): FindingQuestion | undefined => {
+  const fits = (text: string | undefined, max: number): text is string => text !== undefined && text !== '' && text.length <= max
+  const named = (name: string) => lines.filter(([n]) => n === name).map(([, value]) => value)
+  const [headlines, reasons, recommendations] = [named('headline'), named('reason'), named('recommended')]
+  const [headline, reason, recommended] = [headlines[0], reasons[0], recommendations[0]]
+  if (headlines.length > 1 || reasons.length > 1 || recommendations.length > 1 || !fits(headline, QUESTION_LIMITS.headline) || !fits(reason, QUESTION_LIMITS.reason)) return undefined
+  const options = lines.flatMap(([name, value]) => {
+    if (!name.startsWith('option')) return []
+    const action = /^option\s*\(\s*(fix|accept)\s*\)$/.exec(name)?.[1] as 'fix' | 'accept' | undefined
+    // The first long dash parts the label from its effect; a shorter one does only with a space on each side and no long one on the line.
+    const dash = /—/.exec(value) ?? /\s[–-]+\s/.exec(value)
+    const label = dash === null ? '' : value.slice(0, dash.index).trim()
+    const effect = dash === null ? '' : value.slice(dash.index + dash[0].length).trim()
+    return [action !== undefined && fits(label, QUESTION_LIMITS.label) && fits(effect, QUESTION_LIMITS.effect) ? { label, effect, action } : undefined]
+  })
+  if (options.length < QUESTION_LIMITS.minOptions || options.length > QUESTION_LIMITS.maxOptions || !options.every(o => o !== undefined)) return undefined
+  const labels = new Set(options.map(o => o.label))
+  if (labels.size !== options.length || (recommended !== undefined && !labels.has(recommended))) return undefined
+  return { headline, reason, options, ...(recommended === undefined ? {} : { recommended }) }
+}
+
+/** The question under each BLOCKING line of a report, in the order `readFindings` lists those lines: the question lines that follow it, blank lines aside, up to the first line that is none. */
+export const readQuestions = (answer: string): (FindingQuestion | undefined)[] => {
+  const lines = answer.split('\n').map(plain)
+  return lines.flatMap((line, at) => {
+    if (!/^BLOCKING:/i.test(line) || saysNothing(line)) return []
+    const under: [string, string][] = []
+    for (const next of lines.slice(at + 1)) {
+      if (next === '') continue
+      const m = QUESTION_LINE.exec(next)
+      if (m === null) break
+      under.push([m[1]!.toLowerCase(), m[2]!.trim()])
+    }
+    return [questionOf(under)]
+  })
+}
+
 /** Whether a reviewer's answer ends with a verdict: the last VERDICT line says clean or changes, read as the BLOCKING lines are (bullets, numbers, headings, quotes, bold and code marks removed). */
 export const readVerdict = (answer: string): 'clean' | 'changes' | undefined => {
   const last = answer.split('\n').map(line => /^VERDICT:?\s*(clean|changes)\b/i.exec(plain(line))?.[1]?.toLowerCase()).filter(v => v !== undefined).at(-1)
@@ -254,7 +295,7 @@ export const missingVerdict = (answer: string, reason: string): boolean => {
 
 /** The one short turn that asks a reviewer for the verdict line: its earlier answer, then what to end with. */
 export const askVerdict = (answer: string): string =>
-  `Your earlier answer to a review ended with no "VERDICT:" line. Do not review again. Your earlier answer:\n\n${answer.slice(-6000)}\n\nAnswer with the "BLOCKING:" and "OPTIONAL:" lines of it (file:line and what is wrong; keep any "FINDING:" lines), then end with "VERDICT: clean" if no BLOCKING line is left, or with "VERDICT: changes" when you list a BLOCKING line.`
+  `Your earlier answer to a review ended with no "VERDICT:" line. Do not review again. Your earlier answer:\n\n${answer.slice(-6000)}\n\nAnswer with the "BLOCKING:" and "OPTIONAL:" lines of it (file:line and what is wrong; keep the lines written under each "BLOCKING:" line, and any "FINDING:" lines), then end with "VERDICT: clean" if no BLOCKING line is left, or with "VERDICT: changes" when you list a BLOCKING line.`
 
 /** Why a run was marked failed, for the audit log: the turn's end reason, whether a VERDICT line was found and which, and the last lines of the answer. */
 export const failure = (answer: string, reason: string): { fields: Record<string, unknown>; tail: string } => ({
