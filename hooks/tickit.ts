@@ -5,7 +5,7 @@ import type { AttachmentRef, MemoryRef, Ticket, TicketSize } from '../types'
 import { heardHalt, setLimits } from './backstops'
 import { sendReport } from './starting-context'
 import { log, noteTurn } from './log'
-import { buildRulesLines, findSkills } from './reviews'
+import { buildRulesLines, findSkills, recordedReviews } from './reviews'
 import { brief, servedConfig, storeServed } from './board'
 import type { BriefLines } from './board'
 import type { Design, PictureRule, RequiredPictures } from './ui-evidence'
@@ -22,8 +22,8 @@ const designHeld = atom({ plugin: 'tick-it', key: 'design' } as const, { reposit
 const rounds = atom({ plugin: 'tick-it', key: 'rounds' } as const, { repository: '', limits: DEFAULT_ROUNDS } as { repository: string; limits: Record<TicketSize, number> })
 /** The review budgets in whole dollars by size, fetched with the instructions (get_repository_settings: reviewBudgets); a size with none is absent. */
 const budgetsBySize = atom({ plugin: 'tick-it', key: 'budgetsBySize' } as const, { repository: '', budgets: {} } as { repository: string; budgets: Partial<Record<TicketSize, number>> })
-/** The round limit and review budget get_mod_config gave for one ticket (null when it gave none, or something that is not a whole number of 1 or more), kept as they were when Tick-it cannot say. `oneMore`: it gave no budget because a person allowed one more round (keepsBudget). */
-const modLimits = atom({ plugin: 'tick-it', key: 'modLimits' } as const, { repository: '', ticket: '', reviewRounds: null, reviewBudget: null, oneMore: false } as { repository: string; ticket: string; reviewRounds: number | null; reviewBudget: number | null; oneMore: boolean })
+/** The round limit and review budget get_mod_config gave for one ticket (null when it gave none, or something that is not a whole number of 1 or more), kept as they were when Tick-it cannot say. `oneMore`: it gave no budget because a person allowed one more round; `counted`: the size Tick-it counted, which the served rounds are for (null when it cannot be told); `bound`: the last round a send-back allows (reviewRoundBound), and `uncounted`: the rounds recorded that it does not count (uncountedRounds). */
+const modLimits = atom({ plugin: 'tick-it', key: 'modLimits' } as const, { repository: '', ticket: '', reviewRounds: null, reviewBudget: null, oneMore: false, counted: null, bound: null, uncounted: 0 } as { repository: string; ticket: string; reviewRounds: number | null; reviewBudget: number | null; oneMore: boolean; counted: TicketSize | null; bound: number | null; uncounted: number })
 /** The files attached to the ticket just taken (and its epic) and the memories recalled for it, fetched with get_ticket when it is taken and read locally after. */
 const attachments = atom({ plugin: 'tick-it', key: 'attachments' } as const, { ticket: '', files: [], memories: [] } as { ticket: string; files: AttachmentRef[]; memories: MemoryRef[] })
 /** The session Tick-it started this one as: set by its first message, reported to as the work goes on. */
@@ -360,13 +360,23 @@ export async function fetchModConfig($: EngineInterface, ticket: string, opts: {
   const got = await callTickit($, 'get_mod_config', { ...(repository === undefined ? {} : { repository }), key: ticket, modVersion: await versionSent($) }).catch(() => ({ ok: false as const, why: 'unreachable' }))
   if (!got.ok) return
   await setLimits($, (got.value as { limits?: unknown }).limits)
-  const v = got.value as { sizeBudgets?: Record<string, unknown>; defaultReviewRounds?: Record<string, unknown>; briefLines?: Record<string, unknown>; notice?: unknown; reviewRounds?: unknown; reviewBudget?: unknown }
+  const v = got.value as { sizeBudgets?: Record<string, unknown>; defaultReviewRounds?: Record<string, unknown>; briefLines?: Record<string, unknown>; notice?: unknown; reviewRounds?: unknown; reviewRoundBound?: unknown; reviewBudget?: unknown }
   // The server's word for a mod older than its minModVersion (null otherwise): shown before the rest is checked, since an old mod may not be able to read the rest.
   if (opts.quiet !== true && typeof v.notice === 'string' && v.notice.trim() !== '') $.ui.toast(`tick-it: ${v.notice.trim()}`)
   // Kept before the rest is checked: the ticket's limits stand even when the brief lines are unusable.
   const whole = (n: unknown): number | null => (typeof n === 'number' && Number.isInteger(n) && n >= 1 ? n : null)
-  const oneMore = repository !== undefined && v.reviewBudget === null && whole(v.reviewRounds) !== null ? await keepsBudget($, repository, ticket) : false
-  if (oneMore !== undefined) await update($, modLimits, () => ({ repository: repository ?? '', ticket, reviewRounds: whole(v.reviewRounds), reviewBudget: whole(v.reviewBudget), oneMore }))
+  // Only a send-back sets this (TCM-212); a Tick-it that does not serve it has no bounds.
+  const bound = whole(v.reviewRoundBound)
+  const unbudgeted = repository !== undefined && v.reviewBudget === null && (v.reviewRounds === 0 || whole(v.reviewRounds) !== null)
+  const spend = repository === undefined ? undefined : await spendBudget($, repository, ticket)
+  // Which budget an unbudgeted answer means cannot be told without it, so what is held stays; a bound is kept all the same, or rounds could run past it.
+  if (!(unbudgeted && spend === undefined) || bound !== null) {
+    const uncounted = bound === null ? 0 : spend === undefined ? undefined : await uncountedRounds($, ticket, spend.freeRounds)
+    await update($, modLimits, held => {
+      const kept = held.ticket === ticket ? held : undefined
+      return { repository: repository ?? '', ticket, reviewRounds: whole(v.reviewRounds), reviewBudget: whole(v.reviewBudget), oneMore: unbudgeted && spend?.oneMore === true, counted: spend === undefined ? (kept?.counted ?? null) : spend.counted, bound, uncounted: uncounted ?? kept?.uncounted ?? 0 }
+    })
+  }
   const budgets = v.sizeBudgets
   const lines = v.briefLines
   if (budgets === undefined || lines === undefined || !SIZES.every(size => typeof budgets[size] === 'number') || !['memoryTools', 'deferredTools', 'done', 'branch'].every(k => typeof lines[k] === 'string') || !Array.isArray(lines.addToTicket)) return
@@ -376,13 +386,29 @@ export async function fetchModConfig($: EngineInterface, ticket: string, opts: {
 }
 
 /**
- * Whether the ticket's reviewSpend (get_ticket) still names a budget, asked only when get_mod_config gave none: Tick-it does that while one more round a person
- * allowed (Run another round) is still to be judged, and not for a size with no budget. Undefined when Tick-it cannot say.
+ * What get_ticket says of the ticket beside get_mod_config: the size Tick-it counted (`counted`: reviewSpend.size, or without costs the size of its recorded changed
+ * lines, else its declared one), the free rounds after a base merge, and whether reviewSpend still names a budget, which for an answer with none means one more round a
+ * person allowed (Run another round) is to be judged (`oneMore`). Undefined when Tick-it cannot say.
  */
-async function keepsBudget($: EngineInterface, repository: string, ticket: string): Promise<boolean | undefined> {
+async function spendBudget($: EngineInterface, repository: string, ticket: string): Promise<{ counted: TicketSize | null; oneMore: boolean; freeRounds: number } | undefined> {
   const got = await callTickit($, 'get_ticket', { repository, key: ticket, include: [] }).catch(() => undefined)
   if (got?.ok !== true) return undefined
-  return typeof (got.value.ticket as { reviewSpend?: { budget?: unknown } | null } | undefined)?.reviewSpend?.budget === 'number'
+  const read = got.value.ticket as { size?: unknown; changedLines?: unknown; reviewSpend?: { budget?: unknown; size?: unknown; afterMerge?: { freeRounds?: unknown } | null } | null } | undefined
+  const spend = read?.reviewSpend
+  const recorded = typeof read?.changedLines === 'number' && read.changedLines > 0 ? sizeOfLines(read.changedLines) : read?.size
+  const free = spend?.afterMerge?.freeRounds
+  return { counted: SIZES.find(size => size === (spend?.size ?? recorded)) ?? null, oneMore: typeof spend?.budget === 'number', freeRounds: typeof free === 'number' ? free : 0 }
+}
+
+/**
+ * The rounds recorded for the ticket that Tick-it does not count against a send-back's bound: a repeat on the same head and a CI-only round (both left out of the
+ * timeline's `counted`), and the free rounds after a base merge. The mod numbers its rounds with them, so a bound is that many numbers later. Undefined when Tick-it cannot say.
+ */
+async function uncountedRounds($: EngineInterface, ticket: string, freeRounds: number): Promise<number | undefined> {
+  const recorded = await recordedReviews($, ticket)
+  if (recorded === undefined) return undefined
+  const counted = recorded.flatMap(r => (r.counted === undefined ? [] : [r.counted]))
+  return (counted.length === 0 ? 0 : Math.max(0, counted.length - Math.max(...counted))) + freeRounds
 }
 
 /**
@@ -395,19 +421,45 @@ export async function actualSizeOf($: EngineInterface, t: { size: TicketSize }):
 }
 
 /**
- * The review rounds a change of this size gets before the one past the limit, as of the last fetch. The size is the change's (actualSizeOf), not the ticket's;
- * what get_mod_config gave for the ticket is for its declared size, so it is used only while the two are the same, or when it replaces the size's figures (replacesSize).
+ * The review rounds a change of this size gets before the one past the limit, as of the last fetch. The size is the change's (actualSizeOf), not the ticket's.
+ * A send-back's bound holds whatever that size is (boundLimit). Otherwise what get_mod_config gave for the ticket is used, short of a replacement (replacesSize),
+ * only while the change is of the size Tick-it counted it for (the declared size when that cannot be told).
  */
 export async function roundLimit($: EngineInterface, size: TicketSize, ticket?: string, declared: TicketSize = size): Promise<number> {
-  // The rounds get_mod_config gave for this very ticket win; without a usable one the repository's settings and the defaults give the limit.
   const given = await heldLimits($, ticket)
-  if (given?.reviewRounds != null && (declared === size || replacesSize(given))) return Math.min(given.reviewRounds, RAISED_ROUND_LIMIT)
+  if (given !== undefined && given.bound !== null) return inModRounds(given.bound, given.uncounted)
+  if (given?.reviewRounds != null && ((given.counted ?? declared) === size || replacesSize(given))) return Math.min(given.reviewRounds, RAISED_ROUND_LIMIT)
+  return sizeRounds($, size)
+}
+
+/** The round limit under a send-back's bound, in the mod's round numbers: one under the bound, since one further round follows it. */
+const inModRounds = (bound: number, uncounted: number): number => bound - 1 + uncounted
+
+/** Whether this repository's settings have given its review rounds. */
+export async function hasRepositoryRounds($: EngineInterface): Promise<boolean> {
+  return sameRepository((await read($, rounds)).repository, (await repositoryHere($)) ?? '')
+}
+
+/** The rounds the repository's settings (else the defaults) give a size. */
+async function sizeRounds($: EngineInterface, size: TicketSize): Promise<number> {
   const held = await read($, rounds)
   return (sameRepository(held.repository, await repositoryHere($)) || held.repository === '' ? held.limits : DEFAULT_ROUNDS)[size]
 }
 
-/** Whether what get_mod_config gave replaces the size's figures, whatever size the change is: a person raised the ticket's budget (a ceiling over any size's), or allowed one more round. */
-const replacesSize = (held: { reviewRounds: number | null; oneMore: boolean } | undefined): boolean => held !== undefined && (held.oneMore || (held.reviewRounds ?? 0) > MAX_ROUND_LIMIT)
+/** The repository's review budget for a size; undefined when it has none. */
+async function sizeBudget($: EngineInterface, size: TicketSize): Promise<number | undefined> {
+  const held = await read($, budgetsBySize)
+  return sameRepository(held.repository, (await repositoryHere($)) ?? '') ? held.budgets[size] : undefined
+}
+
+/** The ticket's round limit, as a round number, when a send-back bounds it, else undefined: no reviewer starts in a round past it and the one further round. */
+export async function boundLimit($: EngineInterface, ticket: string): Promise<number | undefined> {
+  const given = await heldLimits($, ticket)
+  return given === undefined || given.bound === null ? undefined : inModRounds(given.bound, given.uncounted)
+}
+
+/** Whether what get_mod_config gave replaces the size's figures, whatever size the change is: a person raised the ticket's budget (a ceiling over any size's), allowed one more round, or sent it back with a bound. */
+const replacesSize = (held: { reviewRounds: number | null; oneMore: boolean; bound: number | null } | undefined): boolean => held !== undefined && (held.oneMore || held.bound !== null || (held.reviewRounds ?? 0) > MAX_ROUND_LIMIT)
 
 /** What get_mod_config last gave for this ticket in this repository; undefined for any other ticket. */
 async function heldLimits($: EngineInterface, ticket: string | undefined) {
@@ -419,11 +471,8 @@ async function heldLimits($: EngineInterface, ticket: string | undefined) {
 /** The review budget in whole dollars get_mod_config gave for this ticket (its size's, or a raised one), or null when it has none (or Tick-it could not say). */
 export async function reviewBudgetOf($: EngineInterface, ticket: string, size?: TicketSize, declared: TicketSize | undefined = size): Promise<number | null> {
   const given = await heldLimits($, ticket)
-  // A change of another size than the ticket declares has the repository's budget for its own size (TCK-135), not the one served for the declared size; a raised one, and the none of one more round, hold for any size.
-  if (size !== undefined && size !== declared && !replacesSize(given)) {
-    const held = await read($, budgetsBySize)
-    return (sameRepository(held.repository, (await repositoryHere($)) ?? '') ? held.budgets[size] : undefined) ?? null
-  }
+  // A change of another size than the ticket declares has the repository's budget for its own size (TCK-135), not the one served for the size Tick-it counted; a raised one, a send-back's, and the none of one more round, hold for any size.
+  if (size !== undefined && size !== declared && !replacesSize(given)) return (await sizeBudget($, size)) ?? null
   return given?.reviewBudget ?? null
 }
 
