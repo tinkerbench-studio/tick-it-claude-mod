@@ -4,7 +4,7 @@ import type { ReviewRun, ReviewUsage, Steward, WorkRun } from '../types'
 import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS, RERUN_TOOL, STOP_CODES, KEEP_REVIEWS } from './state'
 import { findCurrent, refreshPullRequest, statusOnTickit, showStatus } from './board'
 import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish, stopHeartbeat, parkOnQuestion, handOverQuestionAnswer, releaseHold } from './work'
-import { gaveVerdict, stillWorking, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, costOf, openVerdictLines, checkoutProblem, readFindings, readVerdicts, parseFinding, readImpact, saveReviews, setSteward, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere, askForTurn, headMovedSinceReview, offerBreakdown, recordedReviews, lastRecordedRound, otherReviewingSession, spawnOnModel, dropBreakdownSuggestion } from './reviews'
+import { gaveVerdict, stillWorking, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, costOf, openVerdictLines, checkoutProblem, readFindings, readVerdicts, parseFinding, readImpact, saveReviews, setSteward, stopReview, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere, askForTurn, headMovedSinceReview, offerBreakdown, recordedReviews, lastRecordedRound, otherReviewingSession, spawnOnModel } from './reviews'
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
 import { checkoutDir, runThere } from './tickit'
@@ -141,10 +141,9 @@ async function lateReport($: EngineInterface, run: ReviewRun, answer: string, re
   return (await checkoutProblem($, run.headSha)) === undefined ? 'record' : undefined
 }
 
-/** A review that could not start stops the session with no steward written, so the breakdown suggested before it is dropped here (TCM-220). */
+/** A review that could not start stops the session with no steward written, and with no stop code or need. */
 async function couldNotStart($: EngineInterface, error: unknown): Promise<void> {
-  await report($, 'stopped', `Could not start the review: ${error instanceof Error ? error.message : String(error)}`.slice(0, 450), true)
-  await dropBreakdownSuggestion($)
+  await stopReview($, null, `Could not start the review: ${error instanceof Error ? error.message : String(error)}`.slice(0, 450), { code: null, need: null })
 }
 
 /**
@@ -497,9 +496,7 @@ export const registerTurn: Register = on => {
         if (loop.count >= LOOP_AT && !loop.stopped) {
           await update($, promptLoop, v => ({ ...v, stopped: true }))
           const note = `The mod submitted the same kind of prompt ${loop.count} turns in a row and nothing changed (${(began?.text ?? '').split('\n')[0]?.slice(0, 100)}), so it submits no more until a person types a prompt or Tick-it asks to resume.`
-          await report($, 'stopped', note, true, { code: STOP_CODES.promptLoop, ...(headNow === '' ? {} : { head: headNow }), need: { kind: 'session-stopped', note } })
-          // No steward is stopped here, so setSteward does not drop it (TCM-220).
-          await dropBreakdownSuggestion($)
+          await stopReview($, null, note, { code: STOP_CODES.promptLoop, ...(headNow === '' ? {} : { head: headNow }), need: { kind: 'session-stopped', note } })
         }
         await handOverPending($, checked)
       }

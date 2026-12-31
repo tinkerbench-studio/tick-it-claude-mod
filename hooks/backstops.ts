@@ -51,7 +51,10 @@ export async function stoppedBy($: EngineInterface): Promise<string | null> {
   return (await read($, state)).stop
 }
 
-/** Stops the session: the first stop wins, is reported once, and nothing is submitted or reported after it until a person types. */
+/**
+ * Stops the session: the first stop wins, is reported once, and nothing is submitted or reported after it until a person types.
+ * Not a review's stop, so not stopReview (TCM-223): the review stays as it was, and a queued breakdown suggestion is kept for after a person types.
+ */
 async function stopWith($: EngineInterface, code: StopCode, note: string, cause?: number): Promise<void> {
   if ((await read($, state)).stop !== null) return
   await update($, state, v => ({ ...v, stop: code }))
