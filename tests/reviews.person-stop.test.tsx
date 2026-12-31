@@ -118,6 +118,19 @@ const STOPS: [string, ($: Ctx, on: On) => Promise<{ world: World; reached: () =>
     await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
     return { world, reached: () => pressed }
   }],
+  // The stop reported for s is final: no prompt of the mod's own follows it, so the three in a row that change nothing never come.
+  ['Tick-it handing a next step at every turn end, as for the prompt-loop stop', async ($, on) => {
+    const world = await reviewing($, on)
+    world.net.skip = 30_000 // the gaps the mod leaves between its own prompts pass
+    await $.turn.complete(finishTurn('agent-1', 'BLOCKING: hooks/a.ts:1 wrong'))
+    await world.press()
+    const before = world.seen.submitted.length
+    for (let n = 1; n <= 5; n++) {
+      world.net.reportAnswers = [{ waitingOn: 'session', next: `Do thing ${n}.` }]
+      await $.turn.complete(finishTurn(undefined, `Nothing has changed ${n}.`))
+    }
+    return { world, reached: () => world.seen.submitted.length === before }
+  }],
 ]
 
 for (const [name, arrange] of STOPS) {
