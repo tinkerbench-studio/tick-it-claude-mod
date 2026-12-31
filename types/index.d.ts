@@ -110,6 +110,8 @@ export type ReviewRun = {
   /** The prompt and description the reviewer was spawned with: a run that failed or gave no verdict is started again with them. Kept locally, never sent to Tick-it. */
   prompt?: string
   description?: string
+  /** On a ux-evidence run: each confirmed picture's content hash by name when it was started, so a later round names only those added or changed. Kept locally, never sent to Tick-it. */
+  pictures?: Record<string, string>
   /** Set on the second run of a reviewer in a round, started because the first failed or gave no verdict: it is not retried again. */
   retry?: true
   /** Set on the short run that asks a reviewer for the VERDICT line its answer left out (TCK-138): it is not the retry; a run that gives no verdict after it is run again in full. */
@@ -273,7 +275,7 @@ export type Steward = {
   /** Tick-it said (sessionStopped) that its session is stopped: the pane shows it until a report says otherwise. */
   tickitStopped?: string
   /** The round holds `held` reviewers back until CI finishes on `head` (TCK-157), since `since`; the round settles only once they have started. */
-  ciWait?: { head: string; pullRequest: number; since: number; held: { skill: string; model?: string; prompt: string; description: string; earlier?: ReviewRun['earlier']; limitMs?: number }[] }
+  ciWait?: { head: string; pullRequest: number; since: number; held: { skill: string; model?: string; prompt: string; description: string; earlier?: ReviewRun['earlier']; limitMs?: number; pictures?: ReviewRun['pictures'] }[] }
   /** Restored from a round a resume cut short (TCK-180): when that round starts again, a reviewer with a recorded verdict on the head is not started. */
   resumed?: true
   /** Blocking findings raised in a round the CI wait's limit stopped (TCK-157): `r`, or Tick-it's resume, sends them to be fixed. */
