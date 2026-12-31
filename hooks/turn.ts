@@ -4,7 +4,7 @@ import type { ReviewRun, ReviewUsage, Steward, WorkRun } from '../types'
 import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS, RERUN_TOOL, STOP_CODES, KEEP_REVIEWS } from './state'
 import { findCurrent, refreshPullRequest, statusOnTickit, showStatus } from './board'
 import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish, stopHeartbeat, parkOnQuestion, handOverQuestionAnswer, releaseHold } from './work'
-import { gaveVerdict, stillWorking, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, costOf, openVerdictLines, checkoutProblem, readFindings, readVerdicts, parseFinding, readImpact, saveReviews, setSteward, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere, askForTurn, headMovedSinceReview, offerBreakdown, recordedReviews, lastRecordedRound, otherReviewingSession, spawnOnModel } from './reviews'
+import { gaveVerdict, stillWorking, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, costOf, openVerdictLines, checkoutProblem, readFindings, readVerdicts, parseFinding, readImpact, saveReviews, setSteward, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere, askForTurn, headMovedSinceReview, offerBreakdown, recordedReviews, lastRecordedRound, otherReviewingSession, spawnOnModel, dropBreakdownSuggestion } from './reviews'
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
 import { checkoutDir, runThere } from './tickit'
@@ -141,6 +141,12 @@ async function lateReport($: EngineInterface, run: ReviewRun, answer: string, re
   return (await checkoutProblem($, run.headSha)) === undefined ? 'record' : undefined
 }
 
+/** A review that could not start stops the session with no steward written, so the breakdown suggested before it is dropped here (TCM-220). */
+async function couldNotStart($: EngineInterface, error: unknown): Promise<void> {
+  await report($, 'stopped', `Could not start the review: ${error instanceof Error ? error.message : String(error)}`.slice(0, 450), true)
+  await dropBreakdownSuggestion($)
+}
+
 /**
  * Before the session goes idle: what the reports brought are handed over last (handOverPending), and first, on a ticket In review, it reports and reads whose
  * move it is, so Tick-it's next step is submitted, or a resume starts the next round. Undefined when a round was started instead.
@@ -155,7 +161,7 @@ async function checkBeforeIdle($: EngineInterface): Promise<CheckIn | undefined>
     const mine = await read($, steward)
     const t = mine === null ? undefined : (await read($, tickets)).find(one => one.id === mine.ticket)
     if (t !== undefined && mine?.phase !== 'reviewing') {
-      await startRound($, t, 1, undefined, 'head-unseen').catch(error => report($, 'stopped', `Could not start the review: ${error instanceof Error ? error.message : String(error)}`.slice(0, 450), true))
+      await startRound($, t, 1, undefined, 'head-unseen').catch(error => couldNotStart($, error))
       return undefined
     }
     await log($, 'debug', 'round-not-started', { ticket: mine?.ticket ?? 'none', round: mine?.round ?? 0, why: mine === null ? 'no-steward' : t === undefined ? 'not-on-board' : 'already-reviewing' })
@@ -354,7 +360,7 @@ export const registerTurn: Register = on => {
           }
         }
       } catch (error) {
-        await report($, 'stopped', `Could not start the review: ${error instanceof Error ? error.message : String(error)}`.slice(0, 450), true)
+        await couldNotStart($, error)
       }
       const session = await read($, startedSession)
       if (session !== null && toReview === null && building?.id === session.ticket) {
@@ -443,7 +449,7 @@ export const registerTurn: Register = on => {
           if (t === undefined) throw new Error(`${toReview} is not on the board this session has`)
           await startRound($, t, 1, undefined, 'moved-by-claude')
         } catch (error) {
-          await report($, 'stopped', `Could not start the review: ${error instanceof Error ? error.message : String(error)}`.slice(0, 450), true)
+          await couldNotStart($, error)
         }
         return done
       }
@@ -492,6 +498,8 @@ export const registerTurn: Register = on => {
           await update($, promptLoop, v => ({ ...v, stopped: true }))
           const note = `The mod submitted the same kind of prompt ${loop.count} turns in a row and nothing changed (${(began?.text ?? '').split('\n')[0]?.slice(0, 100)}), so it submits no more until a person types a prompt or Tick-it asks to resume.`
           await report($, 'stopped', note, true, { code: STOP_CODES.promptLoop, ...(headNow === '' ? {} : { head: headNow }), need: { kind: 'session-stopped', note } })
+          // No steward is stopped here, so setSteward does not drop it (TCM-220).
+          await dropBreakdownSuggestion($)
         }
         await handOverPending($, checked)
       }

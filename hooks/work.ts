@@ -3,13 +3,13 @@ import type { EngineInterface, ToolCallInput, ToolCallResult } from 'claude-code
 import type { PendingLink, PendingStop, StartedSession, Ticket, TicketStatus } from '../types'
 import { patchFiles } from './security-areas'
 import type { ChangedFile } from './security-areas'
-import { STARTED_KEY, REPORT_EVERY_MS, answeredIds, REPORT_TOOL, APPROVAL_MESSAGE, QUESTION_ANSWER, SKILLS_DIR, EMPTY_TREE, UNLINKED_KEY, STOPS_KEY, FILE_TYPES, MAX_FILES, MAX_PATH, MAX_FILE_LINES, STOP_CODES, MAX_MEMORIES_USED, memoriesKey } from './state'
+import { BREAKDOWN_SUGGESTION, STARTED_KEY, REPORT_EVERY_MS, answeredIds, REPORT_TOOL, APPROVAL_MESSAGE, QUESTION_ANSWER, SKILLS_DIR, EMPTY_TREE, UNLINKED_KEY, STOPS_KEY, FILE_TYPES, MAX_FILES, MAX_PATH, MAX_FILE_LINES, STOP_CODES, MAX_MEMORIES_USED, memoriesKey } from './state'
 import type { StopCode } from './state'
 import { sendTickit, callTickit, boundLimit, repositoryHere, originHere, checkoutBelow, sameRepository, checkoutDir, noCheckoutText, pathThere, runThere } from './tickit'
 import type { Called } from './tickit'
 import { findCurrent, changeTicket, showStatus, save, fromRemote, readTicket, heldUntil } from './board'
 import type { RemoteTicket } from './board'
-import { findSkills, setSteward, hereRuns } from './reviews'
+import { findSkills, setSteward, hereRuns, dropBreakdownSuggestion } from './reviews'
 import { reportAgents } from './outbox'
 import { uiEvidenceRefusal } from './ui-check'
 import { TESTABLE_UI_FILE } from '../scripts/ui-paths.mjs'
@@ -418,9 +418,9 @@ async function takeAnswer($: EngineInterface, sent: Called, status?: StartedSess
   // The unseen-head instruction is never handed to Claude, which may not record runs; the answer to a report that stops the session is not judged again, which is how the loop ends.
   const unseen = instructions.filter(i => UNSEEN_HEAD.test(i))
   instructions = instructions.filter(i => !unseen.includes(i))
-  // Not judged while a question is open: a repeat would stop the session, report() sends that stop as done, and its answer would be judged again without end.
   const asking = (await read($, startedSession))?.asked !== undefined
-  if (status !== 'stopped' && !asking && unseen.length > 0 && (await onceForHead($, 'unseen-head', unseen.join('\n')))) await update($, unseenHead, () => true)
+  // Nothing that answers a stopped report queues a breakdown suggestion, a stop sent again from the kept ones included (TCM-220).
+  if (status === 'stopped') instructions = instructions.filter(i => !i.startsWith(BREAKDOWN_SUGGESTION))
   if (instructions.some(i => QUESTION_ANSWER.test(i))) await setAsked($, undefined)
   // An approval answer, or a question's, that arrives with no turn running is shown and kept: the approval timer (watchApproval) submits it as a prompt, and a prompt typed first carries it.
   const answers = (await read($, turnRunning)) ? [] : instructions.filter(i => APPROVAL_MESSAGE.test(i) || QUESTION_ANSWER.test(i))
@@ -430,6 +430,9 @@ async function takeAnswer($: EngineInterface, sent: Called, status?: StartedSess
   }
   const rest = instructions.filter(i => !answers.includes(i))
   if (rest.length > 0) await update($, pendingInstructions, pending => [...pending, ...rest])
+  // Judged once the answer's other instructions are kept, so a stop for a repeat drops a breakdown suggestion that came with it (TCM-220).
+  // Not judged while a question is open: a repeat would stop the session, report() sends that stop as done, and its answer would be judged again without end.
+  if (status !== 'stopped' && !asking && unseen.length > 0 && (await onceForHead($, 'unseen-head', unseen.join('\n')))) await update($, unseenHead, () => true)
 }
 
 /** Tick-it's instruction for a head no review has seen (its doneUnseenText): the mod runs that round itself. */
@@ -458,7 +461,11 @@ async function onceForHead($: EngineInterface, kind: string, text: string): Prom
   const stop = { code, ...(head === '' ? {} : { head }), need: { kind: 'session-stopped' as const, note } }
   const stewarding = await read($, steward)
   if (stewarding !== null && stewarding.ticket === s?.ticket) await setSteward($, { ...stewarding, phase: 'stopped', stoppedBy: 'mod', note }, stop)
-  else await report($, 'stopped', note, true, stop)
+  else {
+    await report($, 'stopped', note, true, stop)
+    // With no steward to stop, setSteward does not drop it (TCM-220).
+    await dropBreakdownSuggestion($)
+  }
   return false
 }
 

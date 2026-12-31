@@ -223,11 +223,14 @@ export const registerSession: Register = on => {
       // A question is open and a turn starts: the session is working again, and Tick-it's answer to this report is how the question's answer reaches it.
       if (typeof (await read($, startedSession))?.asked === 'object') await report($, 'working', 'Continuing with a question open.', true)
       // An answer to a question goes with this prompt, so the turn that starts has it: a fix turn's end starts a round, not a prompt of instructions.
-      // So does a review report not recorded (TCK-175): a stopped session's turn end hands nothing over.
-      const answered = (await read($, pendingInstructions)).filter(i => (QUESTION_ANSWER.test(i) || UNRECORDED_REPORT.test(i)) && !e.text.includes(i))
+      // So do a review report not recorded (TCK-175) and an approval answer that came while a turn ran (TCM-220): a stopped session's turn end hands nothing over.
+      const answered = (await read($, pendingInstructions)).filter(i => (QUESTION_ANSWER.test(i) || UNRECORDED_REPORT.test(i) || APPROVAL_MESSAGE.test(i)) && !e.text.includes(i))
       if (answered.length > 0) {
         await update($, pendingInstructions, pending => pending.filter(i => !answered.includes(i)))
+        await update($, approvalsTaken, taken => [...taken, ...answeredIds(answered)])
         e = { ...e, context: [...(e.context ?? []), ...answered] }
+        // As for an answer kept while no turn ran: the session is no longer waiting on it.
+        if (answered.some(i => APPROVAL_MESSAGE.test(i))) await report($, 'working', 'The approval was answered; continuing.', true)
       }
     }
     const started = START_LINE.exec(e.text)
