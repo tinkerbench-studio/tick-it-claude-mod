@@ -4,7 +4,7 @@ import type { ReviewRun, ReviewUsage, Steward, WorkRun } from '../types'
 import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS, RERUN_TOOL, STOP_CODES, KEEP_REVIEWS } from './state'
 import { findCurrent, refreshPullRequest, statusOnTickit, showStatus } from './board'
 import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish, stopHeartbeat, parkOnQuestion, handOverQuestionAnswer, releaseHold } from './work'
-import { gaveVerdict, stillWorking, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, costOf, openVerdictLines, checkoutProblem, readFindings, readVerdicts, parseFinding, readImpact, saveReviews, setSteward, stopReview, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere, askForTurn, headMovedSinceReview, offerBreakdown, recordedReviews, lastRecordedRound, otherReviewingSession, spawnOnModel } from './reviews'
+import { gaveVerdict, stillWorking, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, costOf, openVerdictLines, checkoutProblem, readFindings, readQuestions, readVerdicts, parseFinding, readImpact, saveReviews, setSteward, stopReview, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere, askForTurn, headMovedSinceReview, offerBreakdown, recordedReviews, lastRecordedRound, otherReviewingSession, spawnOnModel } from './reviews'
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
 import { checkoutDir, runThere } from './tickit'
@@ -554,6 +554,7 @@ export const registerTurn: Register = on => {
     const reported = readFindings(answer)
     // From round 2 the prompt asks for BLOCKING lines only: an OPTIONAL line written anyway is neither stored nor shown (optionalOnly still reads the whole answer).
     const found = { blocking: reported.blocking, optional: run.round >= 2 ? [] : reported.optional }
+    const questions = readQuestions(answer)
     let verdicts = run.earlier === undefined ? [] : readVerdicts(answer, run.earlier)
     // A run that would record a clean, fixed or gone verdict over uncommitted changes or off the pull request's head records none (TCK-152), whether or not its answer counts as a review.
     // With nothing else blocking it is failed and records no verdict, so the round waits for the commit; with blocking findings of its own, a closed finding stays open.
@@ -625,8 +626,10 @@ export const registerTurn: Register = on => {
               optional: found.optional.length,
               findings: [...found.blocking.map(l => readImpact(l).text), ...openVerdictLines(held)],
               items: [
-                ...[...found.blocking, ...found.optional]
-                  .map(parseFinding)
+                ...[
+                  ...found.blocking.map((l, i) => ({ ...parseFinding(l), ...(questions[i] === undefined ? {} : { question: questions[i] }) })),
+                  ...found.optional.map(parseFinding),
+                ]
                   .filter(f => f.text !== '')
                   .slice(0, MAX_FINDINGS),
                 ...held.map(v => ({ severity: 'blocking' as const, ...(v.file === undefined ? {} : { file: v.file }), text: v.text, open: true as const })),

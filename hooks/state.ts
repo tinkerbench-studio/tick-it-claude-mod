@@ -172,6 +172,8 @@ export const PRICES: [prefix: string, ...rates: Rates, long?: Rates][] = [
 
 /** Tick-it keeps up to this many characters of a finding, and this many findings of a run; the mod clips so a long one is not refused with its run. */
 export const MAX_FINDING_TEXT = 2000
+/** Tick-it's limits on a finding's question (record_runs refuses the whole run over one): the mod leaves such a question out. */
+export const QUESTION_LIMITS = { headline: 200, reason: 1000, label: 100, effect: 500, minOptions: 2, maxOptions: 3 }
 
 export const MAX_FINDINGS = 200
 
