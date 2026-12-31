@@ -16,6 +16,7 @@ import { uploadReports } from './upload-reports'
 import { saveResume } from './resume'
 import { postNotice, recommendationLine, stopTodo } from './notice'
 import { preReviewLines } from './pre-checks'
+import { isUxReviewer, pictureHashes, pictureLines } from './review-pictures'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
@@ -718,7 +719,7 @@ export async function spawnOnModel($: EngineInterface, input: { prompt: string; 
 
 /** Starts one reviewer's subagent: the running run it makes, or the failed run of one that could not be started, with why. */
 async function spawnReviewer($: EngineInterface, t: { id: string; epic: Ticket['epic'] }, round: number, head: string | undefined, one: HeldReviewer): Promise<{ run: ReviewRun; refused?: string }> {
-  const { skill: folder, model, prompt, description, earlier, limitMs } = one
+  const { skill: folder, model, prompt, description, earlier, limitMs, pictures } = one
   const startedAt = await $.clock.now()
   const checkout = await checkoutDir($)
   const failed = async (used: string, reason: string): Promise<{ run: ReviewRun; refused: string }> => ({
@@ -736,7 +737,7 @@ async function spawnReviewer($: EngineInterface, t: { id: string; epic: Ticket['
   // Core answers the id; where a hook answered the spawn without it, the agent list still names the run.
   const agentId = spawned.agentId ?? (await $.agent.list()).find(a => a.description === description)?.id
   if (agentId === undefined) return failed(spawned.model ?? model ?? 'none', 'started, but Claude Code did not say which agent it is')
-  return { run: { agentId, ticket: t.id, epic: t.epic, round, skill: folder, model: spawned.model ?? model ?? 'none', startedAt, status: 'running', prompt, description, claudeSession: await $.session.id(), ...(head === undefined ? {} : { headSha: head }), ...(earlier === undefined ? {} : { earlier }), ...(limitMs === undefined ? {} : { limitMs }) } }
+  return { run: { agentId, ticket: t.id, epic: t.epic, round, skill: folder, model: spawned.model ?? model ?? 'none', startedAt, status: 'running', prompt, description, claudeSession: await $.session.id(), ...(head === undefined ? {} : { headSha: head }), ...(earlier === undefined ? {} : { earlier }), ...(limitMs === undefined ? {} : { limitMs }), ...(pictures === undefined ? {} : { pictures }) } }
 }
 
 /** The timer of a round that holds a reviewer back until CI finishes (TCK-157), so no model turn polls: one at a time, ended when no round waits. */
@@ -1480,8 +1481,10 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     const change: ChangeReview | undefined = skill.changes === undefined ? undefined : { touched: mine, practices: mine.flatMap(m => (practices.has(m.area) ? [{ area: m.area, body: practices.get(m.area) ?? '' }] : [])), bySize: bySize(skill) }
     if (!bySize(skill) && mine.length > 0) forChanges.push(`${folder} runs for what the change touches: ${mine.map(m => m.area).join(', ')}.`)
     const description = `tick-it review: ${skill.name} on ${t.id}, round ${round}`
-    const prompt = reviewPrompt({ ...t, size }, skill, round, earlier, head, change, base, context, checked)
-    const one: HeldReviewer = { skill: folder, ...(skill.model === undefined ? {} : { model: skill.model }), prompt, description, ...(earlier.length === 0 ? {} : { earlier }), ...(isTestsReviewer({ folder, skill }) ? { limitMs: TESTS_TIME_BOX_MS } : {}) }
+    // Read for each round, and kept on the run: the next round names only what differs from it.
+    const pictures = isUxReviewer(folder, skill) ? await pictureHashes($, t.id) : undefined
+    const prompt = reviewPrompt({ ...t, size }, skill, round, earlier, head, change, base, context, [...checked, ...pictureLines(earlierRuns, t.id, folder, round, pictures)])
+    const one: HeldReviewer = { skill: folder, ...(skill.model === undefined ? {} : { model: skill.model }), prompt, description, ...(earlier.length === 0 ? {} : { earlier }), ...(isTestsReviewer({ folder, skill }) ? { limitMs: TESTS_TIME_BOX_MS } : {}), ...(pictures === undefined ? {} : { pictures }) }
     if (waitOn !== undefined && isTestsReviewer({ folder, skill })) {
       held.push(one)
       continue
