@@ -906,7 +906,13 @@ export async function setSteward($: EngineInterface, next: Steward | null, stop?
   const marked = carried !== null && stop !== undefined && stop.code !== STOP_CODES.reviewerNoVerdict ? { ...carried, noVerdict: undefined } : carried
   // A recommendation belongs to the stop it was read after: a new stop, or any other phase, drops it.
   const stored = marked !== null && (stop !== undefined || marked.phase !== 'stopped') ? { ...marked, recommendation: undefined } : marked
-  await update($, steward, () => stored)
+  // A person's stop (the pane's s) is never replaced by a stop: only their own restart lifts it (startRound). Judged in the update, which is handed the steward as it is now.
+  let persons = false
+  await update($, steward, v => {
+    persons = stored?.phase === 'stopped' && v?.byPerson === true && v.ticket === stored.ticket
+    return persons ? v : stored
+  })
+  if (persons) return
   // TCK-111: each change of phase, round or status, caused by the round decision logged just before it.
   if (next !== null && (from?.phase !== next.phase || from?.round !== next.round)) {
     // Only a decision made while the steward stood where it stood before this change is a cause: a change a person made, or one that follows no decision, has none.
@@ -1208,6 +1214,15 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   // A person's stop (the pane's s) pressed while this round is being started stays theirs: nothing below writes over it. One from before is what this start restarts.
   // The round after a clean rerun restarts none: it is started only from a steward still reviewing, so a stop found here was pressed since.
   const stoppedBefore = trigger !== 'rerun-unmet' && (await read($, steward))?.byPerson === true
+  // Only a review asked for again (a command, or Claude's move to In review) restarts a person's stop: its mark goes, so this start may write a stop of its own. A round of the mod's own does not start over it.
+  const theirs = await read($, steward)
+  if (theirs?.ticket === t.id && theirs.byPerson === true) {
+    if (trigger !== 'done-command' && trigger !== 'steward-command' && trigger !== 'moved-by-claude') {
+      await decided($, 'debug', 'round-not-started', { ticket: t.id, round: fromRound, why: 'stopped' })
+      return `Stopped; round ${fromRound} of ${t.id} did not start.`
+    }
+    await update($, steward, v => (v === null ? v : { ...v, byPerson: undefined }))
+  }
   const stoppedMeanwhile = async (round: number) => {
     if (stoppedBefore || (await stewardNow($))?.byPerson !== true) return undefined
     await saveResume($)
