@@ -17,6 +17,11 @@ type Diff = Parameters<typeof engine>[1]
 type World = { seen: Seen; net: Net; diff: Diff; pr: { ci: string }; press: () => Promise<void>; again: () => Promise<void>; pass: () => Promise<void>; stored: () => Stored; when: (matches: () => boolean) => void }
 type Stored = { phase?: string; byPerson?: boolean; note?: string } | undefined
 
+/** Waits for what the timer's look does, which nothing awaits: however long that takes on a loaded machine, not a fixed time. */
+const until = async (matches: () => boolean) => {
+  for (let n = 0; n < 400 && !matches(); n++) await new Promise(resolve => setTimeout(resolve, 10))
+}
+
 /** TCK-143 taken in a session Tick-it started and moved to review, its round 1 started. `when` presses s once, at the first moment its test matches. */
 const reviewing = async ($: Ctx, on: On, skills: Record<string, string> = PRINCIPAL, ci = 'success'): Promise<World> => {
   const kept = new Map<string, unknown>()
@@ -63,8 +68,9 @@ const STOPS: [string, ($: Ctx, on: On) => Promise<{ world: World; reached: () =>
     world.when(audited(world.seen, 'spawn-refused'))
     world.pr.ci = 'success'
     await world.pass()
-    // Nothing awaits the timer's look: what the press held up has to write before the steward is read.
-    await new Promise(resolve => setTimeout(resolve, 500))
+    await until(audited(world.seen, 'spawn-refused'))
+    // The refused write has no sign of its own: it is the next thing after that entry, with no call out before it.
+    await new Promise(resolve => setTimeout(resolve, 100))
     return { world, reached: audited(world.seen, 'spawn-refused') }
   }],
   ['the CI wait reaching its time limit', async ($, on) => {
@@ -72,9 +78,10 @@ const STOPS: [string, ($: Ctx, on: On) => Promise<{ world: World; reached: () =>
     world.when(audited(world.seen, 'stopped-ci-pending'))
     world.seen.advance(60 * 60_000)
     await world.pass()
-    // Nothing awaits the timer's look: what the press held up has to write before the steward is read.
-    await new Promise(resolve => setTimeout(resolve, 500))
-    return { world, reached: audited(world.seen, 'stopped-ci-pending') }
+    // The toast follows the write of the steward, refused or not.
+    const told = () => world.seen.toasts.some(t => t.includes('is not reviewed'))
+    await until(told)
+    return { world, reached: () => told() && audited(world.seen, 'stopped-ci-pending')() }
   }],
   ['a repeated unseen-head answer', async ($, on) => {
     const world = await reviewing($, on)
@@ -118,7 +125,7 @@ const STOPS: [string, ($: Ctx, on: On) => Promise<{ world: World; reached: () =>
     await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
     return { world, reached: () => pressed }
   }],
-  // The stop reported for s is final: no prompt of the mod's own follows it, so the three in a row that change nothing never come.
+  // The stop reported for s holds the mod's prompts, and no resume is asked here: the three in a row that change nothing never come.
   ['Tick-it handing a next step at every turn end, as for the prompt-loop stop', async ($, on) => {
     const world = await reviewing($, on)
     world.net.skip = 30_000 // the gaps the mod leaves between its own prompts pass
@@ -151,6 +158,24 @@ test('a backstop stop after s leaves the steward’s byPerson and note as they w
   await $.turn.complete(finishTurn(undefined, 'Turn 1.'))
   expect(stopCodes(world.seen)).toContain('halted')
   expect(world.stored()).toMatchObject({ byPerson: true, note: before?.note })
+})
+
+test('a resume Tick-it asks for after s submits its next step, and no other stop follows', async ($, on) => {
+  const world = await reviewing($, on)
+  world.net.skip = 30_000
+  await $.turn.complete(finishTurn('agent-1', 'BLOCKING: hooks/a.ts:1 wrong'))
+  await world.press()
+  world.net.reportAnswers = [{ resume: true, waitingOn: 'session', next: 'Do the thing.' }]
+  await $.turn.complete(finishTurn(undefined, 'Left it.'))
+  expect(world.seen.submitted.at(-1)).toContain('Do the thing.')
+  const before = world.seen.submitted.length
+  for (let n = 1; n <= 5; n++) {
+    world.net.reportAnswers = [{ waitingOn: 'session', next: `Do thing ${n}.` }]
+    await $.turn.complete(finishTurn(undefined, `Nothing has changed ${n}.`))
+  }
+  expect(world.seen.submitted).toHaveLength(before)
+  expect(stopCodes(world.seen).filter(c => c !== 'person-stopped')).toEqual([])
+  expect(world.stored()).toMatchObject({ phase: 'stopped', byPerson: true })
 })
 
 test('r starts a round after a person’s stop', async ($, on) => {
