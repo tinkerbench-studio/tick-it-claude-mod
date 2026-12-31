@@ -85,6 +85,19 @@ const taken = async ($: Ctx, on: On) => {
 /** The costs of the runs recorded, by kind, in the order sent. */
 const costs = (seen: ReturnType<typeof engine>, kind: string) => seen.recorded.flatMap(c => c.args.runs).filter(r => (r.kind ?? 'review') === kind).map(r => r.costUsd as number)
 
+/** The stewarding pane's section, which says the unattended spend. */
+const spendLine = async ($: Ctx) => {
+  const pane = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+  // The pane's lines are read asynchronously: look again until the section has the line.
+  let text = ''
+  for (let tries = 0; tries < 40 && !text.includes('unattended spend'); tries++) {
+    text = (await pane.find({ key: 'steward' }))?.text ?? ''
+    if (!text.includes('unattended spend')) await new Promise(resolve => setTimeout(resolve, 25))
+  }
+  await pane.unmount()
+  return text
+}
+
 for (const [name, tokens, cost] of [
   ['of exactly 100,000 prompt tokens is priced at the lower prices', AT_LIMIT, AT_COST],
   ['over 100,000 prompt tokens is priced at the higher prices', OVER_LIMIT, OVER_COST],
@@ -166,13 +179,27 @@ test('the unattended session spend adds up each request at its own size', async 
   await request($, end.turnId, small)
   await request($, end.turnId, large)
   await $.turn.complete(end)
-  const pane = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
-  // The pane's lines are read asynchronously: look again until the section has the line.
-  let text = ''
-  for (let tries = 0; tries < 40 && !text.includes('unattended spend'); tries++) {
-    text = (await pane.find({ key: 'steward' }))?.text ?? ''
-    if (!text.includes('unattended spend')) await new Promise(resolve => setTimeout(resolve, 25))
-  }
-  await pane.unmount()
-  expect(text).toContain('unattended spend $3.10/')
+  expect(await spendLine($)).toContain('unattended spend $3.10/')
+})
+
+test('the unattended session spend adds up a review run’s requests, a waiting turn’s included', async ($, on) => {
+  const request = requests(on)
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL_ONLY)
+  await start($)
+  await $.prompt.submit(typed(STARTED.replace('TCK-151', 'TCK-143')))
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  const small: Tokens = { input: 0, output: 1_000_000, cacheRead: 0, cacheWrite: 0 }
+  const large: Tokens = { ...small, input: 200_000 }
+  // The waiting turn is one request at the higher prices, $0.60 ($0.12 at the lower); the report's two are $3.10 ($1.02 both at the lower).
+  const short: Tokens = { ...large, output: 200_000 }
+  seen.waiting = ['agent-1']
+  const waiting = ending('agent-1', 'Waiting.', [short])
+  await request($, waiting.turnId, short, 'agent-1')
+  await $.turn.complete(waiting)
+  seen.waiting = []
+  const report = ending('agent-1', 'BLOCKING: a.ts:1 wrong', [small, large])
+  await request($, report.turnId, small, 'agent-1')
+  await request($, report.turnId, large, 'agent-1')
+  await $.turn.complete(report)
+  expect(await spendLine($)).toContain('unattended spend $3.70/')
 })
