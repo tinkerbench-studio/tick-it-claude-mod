@@ -350,6 +350,8 @@ declare module 'claude-code' {
       wakePrompt: boolean
       /** The id of the main-loop turn such a prompt started; null for any other turn (TCK-168). */
       wakeTurn: string | null
+      /** What each running turn's model requests have cost, by loop and turn (TCM-227); null once one has no price. */
+      requestCosts: Record<string, number | null>
       /** A ticket Claude moved to In review itself, whose review agents start when the turn ends. */
       reviewNext: string | null
       /** With steward.quiet, the reviewers whose report was taken (a waiting note aside), so a later report of one is delivered. */

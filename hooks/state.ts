@@ -157,14 +157,17 @@ export const UPLOAD_TOOL = 'mcp__tick-it__upload_pictures'
 export const MAX_MEMORIES_USED = 50
 export const AGENTS_TOOL = 'report_review_agents'
 
-/** API list prices in US dollars per million tokens: input, output, cache read, cache write (5 minutes). */
-export const PRICES: [prefix: string, input: number, output: number, cacheRead: number, cacheWrite: number][] = [
+/** A request with more prompt tokens than this (input, cache reads and cache writes together) is priced at its model's long-prompt prices, where it has any. */
+export const LONG_PROMPT_TOKENS = 100_000
+type Rates = [input: number, output: number, cacheRead: number, cacheWrite: number]
+/** API list prices in US dollars per million tokens: input, output, cache read, cache write (5 minutes), then those of a long prompt where the model charges more for one. */
+export const PRICES: [prefix: string, ...rates: Rates, long?: Rates][] = [
   ['claude-fable-5-1', 10, 50, 0.25, 12.5],
   ['claude-opus-5-6', 4, 20, 0.2, 5],
   ['claude-opus-5-5', 4, 20, 0.2, 5],
   ['claude-sonnet-5-6', 2, 10, 0.1, 2.5],
   ['claude-sonnet-5-5', 2, 10, 0.2, 2.5],
-  ['claude-haiku-5-5', 0.1, 0.5, 0.01, 0.125],
+  ['claude-haiku-5-5', 0.1, 0.5, 0.01, 0.125, [0.5, 2.5, 0.05, 0.625]],
 ]
 
 /** Tick-it keeps up to this many characters of a finding, and this many findings of a run; the mod clips so a long one is not refused with its run. */
