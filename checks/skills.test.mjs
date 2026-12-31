@@ -159,6 +159,34 @@ test('each sample names its base, keeps only the repository’s own rules and le
   }
 })
 
+const REPOSITORY_ROLES = ['acceptance', 'principal', 'security', 'tests']
+
+test('each of this repository’s review skills names the shipped base of its own name and repeats no line of it', () => {
+  for (const role of REPOSITORY_ROLES) {
+    const own = read(`.tick-it/skills/${role}/SKILL.md`)
+    const named = /^base: (.*)$/m.exec(frontMatter(own))?.[1]
+    assert.equal(named, role, `this repository's ${role} skill does not name the ${role} base`)
+    assert.ok(existsSync(new URL(`../skills/review-agents/bases/${named}/SKILL.md`, import.meta.url)), `${role} names a base that is not shipped`)
+    // What the base gives is left out: description, model and sizes, and each sentence of its rules.
+    assert.ok(!/^(description|model|sizes):/m.test(frontMatter(own)), `${role} repeats its base's front matter`)
+    const base = read(`skills/review-agents/bases/${role}/SKILL.md`).slice(frontMatter(read(`skills/review-agents/bases/${role}/SKILL.md`)).length + 8)
+    const sentences = base.split(/\n|(?<=\.) /).map(line => line.replace(/^- /, '').trim()).filter(line => line.split(' ').length >= 5)
+    assert.ok(sentences.length > 0)
+    for (const sentence of sentences) assert.ok(!own.includes(sentence), `${role} repeats its base: ${sentence}`)
+  }
+})
+
+test('this repository’s review skills keep the rules particular to it', () => {
+  const particular = {
+    acceptance: ['change its test in `tests/` or `checks/` and the matching section of `README.md`', '`types/index.d.ts`'],
+    principal: ['register through `hooks/register.tsx`', '`atom`s', '`hooks/state.ts`', '`sendTickit` in `hooks/tickit.ts`', 'every move happens on Tick-it first', 'wait in the outbox', 'their callers, tests and `README.md` change with them'],
+    security: ['`/tick-it` command arguments', '`/tick-it attach`', '`record_runs` and `report_review_agents`'],
+    tests: ['`node --test checks/*.test.mjs`', '`claude plugin test .`', '`tests/<area>.<topic>.test.tsx`', '`tests/helpers.tsx`', '`checks/skills.test.mjs`'],
+  }
+  // The plugin version rule is held by the version test below.
+  for (const role of REPOSITORY_ROLES) for (const words of particular[role]) expect(read(`.tick-it/skills/${role}/SKILL.md`)).toContain(words, `${role} no longer says "${words}"`)
+})
+
 test('each base fetches the base branch, limits late and wording blocking, reports no non-findings and owns one kind of defect', () => {
   const owns = { acceptance: 'You own the acceptance criteria', principal: 'You own the code and the documents', security: 'You own access', tests: 'You own the tests and the checks', 'ux-evidence': 'You own what a person sees' }
   for (const role of ROLES) {
