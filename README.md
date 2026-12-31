@@ -489,7 +489,7 @@ So a poll could take CI from Tick-it and send three requests for comments and re
 
 | What | How known |
 | --- | --- |
-| A `$.clock.every` of 15 seconds ticked on time with the session idle, and a `$.clock.after` of 90 seconds submitted a prompt that started a turn. The idle stretches were about a minute, so this says nothing about longer ones | Tried |
+| A `$.clock.every` of 15 seconds ticked on time with the session idle, and a `$.clock.after` of 90 seconds submitted a prompt that started a turn. The longest idle stretch was about two minutes, waiting for CI, so this says nothing about longer ones | Tried |
 | An earlier session of this ticket set a temporary mod to submit a prompt about 27 minutes after it ended its turn. No result had been recorded 15 minutes after that time, when the session was released. Whether the VM paused or the mod never ran was not observed | Tried, inconclusive |
 | “After a few minutes without activity, a session’s VM pauses with its files saved, and a paused VM can later be reclaimed” ([cloud environments](https://code.claude.com/docs/en/cloud-environments), “Time limits”). The number of minutes is not given | Read |
 | A reclaimed VM gets its conversation back when a person reopens it, but not its background work or files that were only on it ([Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web), “Environment expired”). The mod’s timers are gone with the process; what it restores, it restores at `session.start` (“A resumed session”) | Read |
@@ -501,6 +501,7 @@ This repository’s `test` check took 127 seconds on the head read, which may we
 | What | How known |
 | --- | --- |
 | For the delivery that followed `subscribe_pr_activity`, `session.receive` did not fire, and `prompt.submit` saw only the notice that one notification was waiting, not its kind or contents | Tried |
+| The same for the passing `check_suite.completed` that followed a push: no `session.receive`, and the same notice in `prompt.submit` | Tried |
 | The same for a passing check, a failing check and a comment on Claude Code 2.1.355, and what a drop does (“Spike: stopping a passing CI result from waking the session”) | Tried then (TCK-165) |
 
 **What `WAKE_LINE`, `UNSUBSCRIBE_LINE` and tinkerbench-studio/tick-it#TCK-2941 would need: nothing, as the recommendation is to stop** (read). Had it been to build:
