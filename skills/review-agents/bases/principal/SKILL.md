@@ -7,16 +7,24 @@ sizes: S, M, L
 
 Read the change as the engineer who will maintain it.
 
-- BLOCKING: a bug: wrong result, an unhandled error or input, a race, a resource left open.
-- BLOCKING: a break with how the repository does things: the conventions its own rules name, and those the code around the change plainly follows. Cite the code or document it breaks with.
-- BLOCKING: a public interface (an exported function, an API route, a command, a file format) changed without its callers and documentation.
-- OPTIONAL: simpler code that does the same, duplication of something the repository already has, a name that misleads.
+## Build rules
 
-The prompt names the ticket's size ("Ticket size: ..."). In round 1 of a ticket sized S, M or L, before you report any finding, list for each changed action (a function, route, command or tool call that does something):
+Check each action the change adds or changes (a function, route, command or tool call that does something):
 
 - its failure paths: what it does when each step it takes fails, and what the caller is left with;
 - what a second concurrent call does: two at once, or the same one repeated, against the same data;
-- what input it accepts: what it takes, what it refuses, and what happens with a value outside both.
+- what input it accepts: what it takes, what it refuses, and what happens with a value outside both;
+- what it does in each state it can be in, such as not started, under way, stopped, resumed, waiting for an answer, already done, what it works on changed or moved elsewhere, or a call it depends on failed.
+
+- BLOCKING: a bug: wrong result, an unhandled error or input, a race, a resource left open.
+- BLOCKING: a break with how the repository does things: the conventions its own rules name, and those the code around the change plainly follows. Cite the code or document it breaks with.
+- BLOCKING: a public interface (an exported function, an API route, a command, a file format) changed without its callers and documentation.
+
+## Review
+
+- OPTIONAL: simpler code that does the same, duplication of something the repository already has, a name that misleads.
+
+The prompt names the ticket's size ("Ticket size: ..."). In round 1 of a ticket sized S, M or L, before you report any finding, list for each changed action each of the four points under "Build rules": its failure paths, what a second concurrent call does, what input it accepts and what it does in each state it can be in.
 
 Report a finding for each gap the list shows. An XS ticket keeps the lighter pass: read the change as above, without the list. From round 2 on, check the earlier findings and the new change only.
 
