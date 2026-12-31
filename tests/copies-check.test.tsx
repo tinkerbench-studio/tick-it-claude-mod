@@ -3,7 +3,8 @@ import { expect, test } from 'claude-code/testing'
 import { RUN, engine, start, STARTED, typed, finishReview } from './helpers'
 
 const WITH = { 'package.json': JSON.stringify({ scripts: { 'copies:check': 'node scripts/copies-check.mjs' } }), 'node_modules/.bin/npm': '' }
-const WITHOUT_MODULES = { 'package.json': WITH['package.json'] }
+const WITHOUT_MODULES = { 'package.json': JSON.stringify({ scripts: { 'copies:check': 'node scripts/copies-check.mjs' }, devDependencies: { eslint: '9.0.0' } }) }
+const NOTHING_TO_INSTALL = { 'package.json': WITH['package.json'] }
 const NONE = { 'package.json': JSON.stringify({ scripts: { test: 'vitest' } }), 'node_modules/.bin/npm': '' }
 const HITS = 'README.md:12: still names `old_tool`\ndocs/tools-a.md:3: still names `old_tool`'
 
@@ -60,6 +61,15 @@ test('a repository with no package.json moves to review as today', async ($, on)
   expect((await finishReview($ as never)).deny).toBeUndefined()
   expect(ranCheck(seen)).toEqual([])
   expect(inReview(seen)).toBe(true)
+})
+
+test('a package.json with nothing to install needs no node_modules: the check runs and a failure refuses the move', async ($, on) => {
+  const seen = engine(on, { lines: 5, copies: { exitCode: 1, stdout: HITS, stderr: '' } }, true, NOTHING_TO_INSTALL)
+  await start($)
+  await $.prompt.submit(typed(STARTED))
+  expect((await finishReview($ as never)).deny).toContain('README.md:12')
+  expect(ranCheck(seen)).toHaveLength(1)
+  expect(inReview(seen)).toBe(false)
 })
 
 test('with no node_modules the check is not run, the move goes through and the pane says it could not run', async ($, on) => {

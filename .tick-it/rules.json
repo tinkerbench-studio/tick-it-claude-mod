@@ -1,0 +1,6 @@
+[
+  { "glob": "hooks/reviews.ts", "rule": "handle a session that was stopped or resumed, and update the README for any change in behaviour" },
+  { "glob": "hooks/turn.ts", "rule": "handle a session that was stopped or resumed, and update the README for any change in behaviour" },
+  { "glob": "hooks/work.ts", "rule": "handle a session that was stopped or resumed, and update the README for any change in behaviour" },
+  { "glob": "tests/helpers.tsx", "rule": "the fake Tick-it must not return what Tick-it does not; do not reformat this file, change only the lines you need" }
+]
