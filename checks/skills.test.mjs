@@ -277,6 +277,16 @@ test('the principal base lists failure paths, concurrency and input in round 1 o
   for (const words of ['Ticket size:', 'round 1 of a ticket sized S, M or L', 'before you report any finding', 'its failure paths', 'what a second concurrent call does', 'what input it accepts', 'An XS ticket keeps the lighter pass']) expect(base).toContain(words, `the principal base no longer says "${words}"`)
 })
 
+test('the principal base’s Build rules section, which the builder’s brief carries, holds the four checks and the BLOCKING lines', () => {
+  const base = read('skills/review-agents/bases/principal/SKILL.md')
+  assert.match(frontMatter(base), /^sizes: S, M, L$/m, 'the principal base’s rules would reach another size’s brief')
+  const section = /^## Build rules\n([\s\S]*?)^## /m.exec(base)?.[1] ?? ''
+  for (const words of ['each action the change adds or changes', 'its failure paths', 'what a second concurrent call does', 'the same one repeated', 'what input it accepts', 'what it does in each state it can be in']) expect(section).toContain(words, `the principal base’s Build rules no longer say "${words}"`)
+  assert.equal(section.match(/^- BLOCKING:/gm)?.length, 3, 'a BLOCKING line outside the section no longer reaches the brief')
+  for (const words of ['the base’s `Build rules` section', 'neither hides the other'].map(w => w.replace('’', "'"))) expect(read('skills/review-agents/SKILL.md')).toContain(words, `review-agents no longer says "${words}"`)
+  for (const words of ['each read that way on its own', 'reach the builder of an S, M or L ticket']) expect(read('README.md')).toContain(words, `README no longer says "${words}"`)
+})
+
 test('README names the copies:check script, how a repository adds one, and what the mod does with it', () => {
   const readme = read('README.md')
   for (const words of ['`copies:check` script', '"scripts": { "copies:check":', 'npm run copies:check', 'refuses the move', 'A check that cannot be started', 'says the check could not run']) expect(readme).toContain(words, `README no longer says "${words}"`)
