@@ -3,7 +3,7 @@ import type { EngineInterface } from 'claude-code'
 import type { OutboxRun, PullRequestView, ReviewRun, ReviewUsage, Steward, Ticket, TicketSize, TickitRound } from '../types'
 import { SIZES, REVIEWS_KEY, SKILLS_DIR, OLD_SKILLS_DIR, BASES_DIR, KEEP_REVIEWS, MAX_FINDING_TEXT, PRICES, WARN_AT, RERUN_TOOL, STOP_CODES, BREAKDOWN_SUGGESTION, SAFE_BRANCH } from './state'
 import type { StopCode } from './state'
-import { callTickit, fetchInstructions, fetchModConfig, hasModLimits, madeHere, repositoryHere, reviewBudgetOf, roundLimit, actualSizeOf, checkoutDir, noCheckoutText, runThere } from './tickit'
+import { callTickit, fetchInstructions, fetchModConfig, hasModLimits, boundLimit, madeHere, repositoryHere, reviewBudgetOf, roundLimit, actualSizeOf, checkoutDir, noCheckoutText, runThere } from './tickit'
 import { stoppedBy } from './backstops'
 import { setStatus, showStatus, statusOnTickit, refreshPullRequest, failingChecksText, servedConfig, RECHECK_LINES } from './board'
 import { report, submitPrompt, changedContent, mergeBaseOfDefault, defaultBase, releaseOtherHold, holdStewarded, moveOnFromQuestion, questionOpen, finish, recordPullRequest } from './work'
@@ -1391,7 +1391,9 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   const forwarded = eligible.filter(f => only === undefined && !movedOn && blockersOf(f.folder).length === 0 && (stands(f.folder) || unchanged(f)))
   const skills = eligible.filter(f => !forwarded.includes(f) && !kept.has(f.folder))
   const skipped = only !== undefined ? [] : all.filter(f => !skills.includes(f) && !kept.has(f.folder) && (sized.includes(f) || forwarded.includes(f)))
-  if (skipped.length > 0) {
+  // A send-back's bound (TCM-212) is hard: no reviewer starts past it, not even to review a fix made after the mod stopped. A round that needs none still settles.
+  const pastBound = skills.length > 0 && round > ((await boundLimit($, t.id)) ?? Infinity) + 1
+  if (skipped.length > 0 && !pastBound) {
     // A round a person stopped records nothing.
     const pressed = await stoppedMeanwhile(round)
     if (pressed !== undefined) return pressed
@@ -1460,6 +1462,13 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   }
   const pressed = await stoppedMeanwhile(round)
   if (pressed !== undefined) return pressed
+  if (pastBound) {
+    const ran = first ? carried : fromRound - 1
+    const why = `No review started: ${t.id} has used the ${limit + 1} review round${limit === 0 ? '' : 's'} its send-back allows.`
+    await decided($, 'warn', 'round-not-started', { ticket: t.id, round, why: 'past-bound' })
+    await stopByMod($, { ticket: t.id, round: ran, phase: 'reviewing', maxRounds: Math.max(limit + 1, ran) }, STOP_CODES.roundsExhausted, why)
+    return why
+  }
   await decided($, 'debug', 'round-starting', { ticket: t.id, round, why: trigger })
   await setSteward($, { ticket: t.id, round, phase: 'reviewing', maxRounds: Math.max(limit, round), ...(ticking === true ? { ticking } : {}), ...(trigger === 'after-stop' ? { afterStop: true } : {}), ...(gate.note === undefined ? {} : { note: gate.note }), rerun: only === undefined ? undefined : { skill: only, others: applicable.map(f => f.folder).filter(f => f !== only), ...(head === undefined ? {} : { head }) } })
   const started: ReviewRun[] = []

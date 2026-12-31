@@ -211,8 +211,8 @@ test('a ticket declared M whose change is XS is held to the XS budget: spend und
  * TCK-143 declares XS and its 500 changed lines are M, whose own figures are $3 and 5 rounds. Tick-it gives a ceiling of the rounds recorded and no budget,
  * with $5 spent; `kept` is the budget its reviewSpend names, which it does only while one more round is to be judged.
  */
-const noBudget = async ($: Ctx, on: On, kept: number | null, thenReadsFail = false) => {
-  const net: Net = { reviewRounds: { XS: 2, S: 3, M: 5, L: 6 }, reviewBudgets: { XS: 1, S: 3, M: 3 }, modConfig: served({ reviewRounds: 1, reviewBudget: null }), reviewSpend: { ...spend(5), budget: kept, remaining: kept === null ? null : kept - 5 } }
+const noBudget = async ($: Ctx, on: On, kept: number | null, thenReadsFail = false, servedRounds = 1, counted = 'XS') => {
+  const net: Net = { reviewRounds: { XS: 2, S: 3, M: 5, L: 6 }, reviewBudgets: { XS: 1, S: 3, M: 3 }, modConfig: served({ reviewRounds: servedRounds, reviewBudget: null }), reviewSpend: { ...spend(5), size: counted, budget: kept, remaining: kept === null ? null : kept - 5 } }
   const seen = engine(on, { lines: 500 }, true, PRINCIPAL, net)
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
@@ -232,8 +232,8 @@ test('the one more round runs when the change measures another size than the tic
 })
 
 test("with no budget in reviewSpend either, a change of another size keeps its own size's ceiling", async ($, on) => {
-  // The size Tick-it counts has no budget, so this is no one more round: the M ceiling of 5 stands over the 1 served.
-  const seen = await noBudget($, on, null)
+  // Tick-it counts L, which has no budget here, and serves L's own ceiling: not a send-back's bound, so M's 5 stands.
+  const seen = await noBudget($, on, null, false, 6, 'L')
   expect(seen.submitted).toHaveLength(1)
   expect(seen.submitted[0]).not.toContain('is the last')
 })
