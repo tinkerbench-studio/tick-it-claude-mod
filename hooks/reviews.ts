@@ -3,7 +3,7 @@ import type { EngineInterface } from 'claude-code'
 import type { OutboxRun, PullRequestView, ReviewRun, ReviewUsage, Steward, Ticket, TicketSize, TickitRound } from '../types'
 import { SIZES, REVIEWS_KEY, SKILLS_DIR, OLD_SKILLS_DIR, BASES_DIR, KEEP_REVIEWS, MAX_FINDING_TEXT, PRICES, WARN_AT, RERUN_TOOL, STOP_CODES, BREAKDOWN_SUGGESTION, SAFE_BRANCH } from './state'
 import type { StopCode } from './state'
-import { callTickit, fetchInstructions, fetchModConfig, hasModLimits, boundLimit, madeHere, repositoryHere, reviewBudgetOf, roundLimit, actualSizeOf, checkoutDir, noCheckoutText, runThere } from './tickit'
+import { callTickit, fetchInstructions, fetchModConfig, hasModLimits, hasRepositoryRounds, boundLimit, madeHere, repositoryHere, reviewBudgetOf, roundLimit, actualSizeOf, checkoutDir, noCheckoutText, runThere } from './tickit'
 import { stoppedBy } from './backstops'
 import { setStatus, showStatus, statusOnTickit, refreshPullRequest, failingChecksText, servedConfig, RECHECK_LINES } from './board'
 import { report, submitPrompt, changedContent, mergeBaseOfDefault, defaultBase, releaseOtherHold, holdStewarded, moveOnFromQuestion, questionOpen, finish, recordPullRequest } from './work'
@@ -1203,8 +1203,9 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     await log($, 'debug', 'round-not-started', { ticket: t.id, round: fixingNow.round + 1, why: 'fix-turn-running' })
     return `No review started: the fix turn for round ${fixingNow.round} of ${t.id} is still running. Review again once it has ended.`
   }
-  // The ticket may not have been taken in this session: the repository's settings are read afresh as its rounds begin, before the stop check below.
-  if (fromRound === 1) await fetchInstructions($).catch(() => undefined)
+  // The ticket may not have been taken in this session: the repository's settings are read afresh as its rounds begin, before the stop check below. A session
+  // resumed at a later round holds none yet, so it reads them too (TCM-212).
+  if (fromRound === 1 || !(await hasRepositoryRounds($))) await fetchInstructions($).catch(() => undefined)
   // A person's stop (the pane's s) pressed while this round is being started stays theirs: nothing below writes over it. One from before is what this start restarts.
   // The round after a clean rerun restarts none: it is started only from a steward still reviewing, so a stop found here was pressed since.
   const stoppedBefore = trigger !== 'rerun-unmet' && (await read($, steward))?.byPerson === true
