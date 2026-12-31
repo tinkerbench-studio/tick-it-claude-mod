@@ -1005,6 +1005,7 @@ export type StopWhy = { code: null; need: null } | (Omit<StopReport, 'need'> & {
  * The one way a review stops (TCM-223): the report with its stop code and need, the notice in the chat and the queued instructions are all seen to here.
  * `s` is the steward the stop is written on; `null` stops the session alone, where there is no steward to stop. A backstop's stop (stopWith, backstops.ts)
  * does not come through here: it holds the mod's prompts, keeps what is queued and leaves the review as it was.
+ * checks/stop-function.test.mjs fails on a stop written or reported anywhere else in hooks/, but for the functions it lists with their reasons.
  */
 export async function stopReview($: EngineInterface, s: Omit<Steward, 'phase' | 'note'> | null, note: string, why: StopWhy, said: { blocking?: number; todo?: string; silent?: boolean; offering?: boolean } = {}) {
   const stop: StopReport | undefined = why.code === null ? undefined : { ...why, need: why.need ?? undefined }

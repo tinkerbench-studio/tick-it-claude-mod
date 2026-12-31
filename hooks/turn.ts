@@ -146,6 +146,42 @@ async function couldNotStart($: EngineInterface, error: unknown): Promise<void> 
   await stopReview($, null, `Could not start the review: ${error instanceof Error ? error.message : String(error)}`.slice(0, 450), { code: null, need: null })
 }
 
+/** The end of a merge-only session's turn: it reports done or stopped, as it has no review of its own. */
+async function endMergeOnly($: EngineInterface, ticket: string, answer: string): Promise<void> {
+  // A backstop's stop is this session's last word: report() sends nothing after it, which must not read as Tick-it being unreachable.
+  if ((await stoppedBy($)) !== null) return
+  // Done when Tick-it says the head only merged the base (reviewCarriedOver). Stopped with review-needed and no need when the review does not carry over, as Tick-it then starts the round (tinkerbench-studio/tick-it#TCK-1912); otherwise, as when it cannot say, stopped with a person to decide. Never working.
+  const pr = await read($, pullRequest)
+  if (pr !== null && (await read($, pullRequestError)) === null && pr.state === 'open' && pr.reviewCarriedOver === true) {
+    const sent = await report($, 'done', firstLine(answer), true)
+    if (sent?.ok !== true) {
+      // Tick-it refused the done (behind, conflicting again) or could not be reached: the session ends stopped with its reason, never left at working. The refusal report() queued for Claude is dropped, as no turn follows.
+      await update($, pendingInstructions, pending => pending.filter(i => !i.startsWith('tick-it: Tick-it refused the done report')))
+      const reason = sent === undefined || sent.ok ? 'Tick-it could not be reached' : sent.why.replace(/[^\x20-\x7e]+/g, ' ').trim().slice(0, 120)
+      const note = `The merge-only session for ${ticket} could not report done: ${reason}.`
+      await report($, 'stopped', note, true, { code: STOP_CODES.other, ...(pr.headSha === undefined ? {} : { head: pr.headSha }), need: { kind: 'session-stopped', note } })
+    }
+  } else {
+    // Only an open pull request that was read, now, can say the review does not carry over (reviewCarriedOver is absent when false). One still conflicting was not merged (a conflict that is not trivial): a person decides.
+    const openNow = pr !== null && (await read($, pullRequestError)) === null && pr.state === 'open'
+    const notCarried = openNow && pr.conflicting !== true
+    const why = notCarried ? 'the pushed head is not one whose review carries over (reviewCarriedOver is not true)' : openNow ? 'the pull request still conflicts with its base' : 'Tick-it could not say whether the review carries over'
+    const note = `The merge-only session for ${ticket} ended: ${why}.`
+    const head = pr?.headSha === undefined ? {} : { head: pr.headSha }
+    await report($, 'stopped', note, true, notCarried ? { code: STOP_CODES.reviewNeeded, ...head } : { code: STOP_CODES.other, ...head, need: { kind: 'session-stopped', note } })
+  }
+}
+
+/** A session that gave its ticket back is reported stopped: it has no review to stop. */
+async function reportGivenBack($: EngineInterface, ticket: string, onTickit: string): Promise<void> {
+  await report($, 'stopped', `Gave ${ticket} back: Tick-it has it ${onTickit}.`, true)
+}
+
+/** A stopped session still polls: Tick-it's answer to a stopped report is how a resume reaches it. */
+async function reportStillStopped($: EngineInterface, answer: string): Promise<void> {
+  await report($, 'stopped', firstLine(answer), true)
+}
+
 /**
  * Before the session goes idle: what the reports brought are handed over last (handOverPending), and first, on a ticket In review, it reports and reads whose
  * move it is, so Tick-it's next step is submitted, or a resume starts the next round. Undefined when a round was started instead.
@@ -367,28 +403,7 @@ export const registerTurn: Register = on => {
         // A continue session's ticket is not moved to review here (it is Ready to merge, say): its turn is the work, so it is done.
         // Only on a status Tick-it confirmed that is not In review: a failed read, or a review that could not start, leaves it working.
         if (session.mergeOnly === true) {
-          // A backstop's stop is this session's last word: report() sends nothing after it, which must not read as Tick-it being unreachable.
-          if ((await stoppedBy($)) !== null) return done
-          // Done when Tick-it says the head only merged the base (reviewCarriedOver). Stopped with review-needed and no need when the review does not carry over, as Tick-it then starts the round (tinkerbench-studio/tick-it#TCK-1912); otherwise, as when it cannot say, stopped with a person to decide. Never working.
-          const pr = await read($, pullRequest)
-          if (pr !== null && (await read($, pullRequestError)) === null && pr.state === 'open' && pr.reviewCarriedOver === true) {
-            const sent = await report($, 'done', firstLine(e.answer), true)
-            if (sent?.ok !== true) {
-              // Tick-it refused the done (behind, conflicting again) or could not be reached: the session ends stopped with its reason, never left at working. The refusal report() queued for Claude is dropped, as no turn follows.
-              await update($, pendingInstructions, pending => pending.filter(i => !i.startsWith('tick-it: Tick-it refused the done report')))
-              const reason = sent === undefined || sent.ok ? 'Tick-it could not be reached' : sent.why.replace(/[^\x20-\x7e]+/g, ' ').trim().slice(0, 120)
-              const note = `The merge-only session for ${session.ticket} could not report done: ${reason}.`
-              await report($, 'stopped', note, true, { code: STOP_CODES.other, ...(pr.headSha === undefined ? {} : { head: pr.headSha }), need: { kind: 'session-stopped', note } })
-            }
-          } else {
-            // Only an open pull request that was read, now, can say the review does not carry over (reviewCarriedOver is absent when false). One still conflicting was not merged (a conflict that is not trivial): a person decides.
-            const openNow = pr !== null && (await read($, pullRequestError)) === null && pr.state === 'open'
-            const notCarried = openNow && pr.conflicting !== true
-            const why = notCarried ? 'the pushed head is not one whose review carries over (reviewCarriedOver is not true)' : openNow ? 'the pull request still conflicts with its base' : 'Tick-it could not say whether the review carries over'
-            const note = `The merge-only session for ${session.ticket} ended: ${why}.`
-            const head = pr?.headSha === undefined ? {} : { head: pr.headSha }
-            await report($, 'stopped', note, true, notCarried ? { code: STOP_CODES.reviewNeeded, ...head } : { code: STOP_CODES.other, ...head, need: { kind: 'session-stopped', note } })
-          }
+          await endMergeOnly($, session.ticket, e.answer)
           return done
         }
         // The ticket is Done (the preflight's already-done outcome moves it there): the turn ends done, never working, which would make Tick-it's finished session live again. A done that does not get through keeps the ticket, so the next turn's end sends it again. A continued session is reported done below.
@@ -409,7 +424,7 @@ export const registerTurn: Register = on => {
           await update($, baseCommit, () => null)
           await saveResume($)
           await showStatus($)
-          await report($, 'stopped', `Gave ${session.ticket} back: Tick-it has it ${onTickit}.`, true)
+          await reportGivenBack($, session.ticket, onTickit)
           // Reported to its own repository first; from here the shell's folder names the repository again.
           await releaseHold($)
           return done
@@ -425,8 +440,7 @@ export const registerTurn: Register = on => {
         const quiet = !ended && session.status === 'working' && !progressed
         const halted = !ended && (await read($, promptLoop)).stopped
         if (!onlyRead) {
-          // A stopped session still polls: Tick-it's answer to a stopped report is how a resume reaches it.
-          if (halted) await report($, 'stopped', firstLine(e.answer), true)
+          if (halted) await reportStillStopped($, e.answer)
           else if (quiet) await noteTurn($, { report: 'skipped', reportWhy: 'no-progress' })
           else {
             await report($, ended ? 'done' : 'working', firstLine(e.answer), ended)
