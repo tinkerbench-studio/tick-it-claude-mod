@@ -810,8 +810,6 @@ async function checkCiWait($: EngineInterface): Promise<void> {
     const next = unfixed.length === 0 ? 'r reviews again.' : `r sends the ${unfixed.length} blocking finding${unfixed.length === 1 ? '' : 's'} to fix.`
     const note = `CI on head ${head.slice(0, 12)} of pull request #${number} did not finish within ${CI_WAIT_MS / 60_000} minutes, so ${names} did not review it (round ${s.round}). ${next}`
     await decided($, 'warn', 'round-settled', { ticket: s.ticket, round: s.round, outcome: 'stopped-ci-pending' })
-    // Reviewers that ran and found nothing: as where settle stops with nothing blocking, the suggested breakdown is not left to take the place of the round r starts (TCM-204).
-    if (runs.length > 0 && unfixed.length === 0) await dropBreakdownSuggestion($)
     // With no reviewer started this round never ran, so it is not counted: the next one takes its number.
     await setSteward($, { ...rest, round: runs.length > 0 ? s.round : s.round - 1, phase: 'stopped', stoppedBy: 'mod', note, ...(unfixed.length === 0 ? {} : { unfixed }) }, { code: STOP_CODES.ciPending, round: s.round, head, need: { kind: 'no-clean-round', note } })
     $.ui.toast(`tick-it: ${s.ticket} is not reviewed: ${note}`)
@@ -900,7 +898,7 @@ async function stewardNow($: EngineInterface): Promise<Steward | null> {
 }
 
 /** `stop`: why the mod stopped, sent in the same report_session call as the status and the need (the typed stop); with no Tick-it session to report to, the need goes with set_needs_human as before. */
-export async function setSteward($: EngineInterface, next: Steward | null, stop?: StopReport, said: { blocking?: number; detail?: string; todo?: string; silent?: boolean } = {}) {
+export async function setSteward($: EngineInterface, next: Steward | null, stop?: StopReport, said: { blocking?: number; detail?: string; todo?: string; silent?: boolean; offering?: boolean } = {}) {
   const from = await read($, steward)
   // A rerun's mark outlives every steward of its ticket, whatever stopped it or kept a round from starting: only one that says `rerun` itself changes or clears it.
   const carried = next !== null && from?.ticket === next.ticket && from.rerun !== undefined && !('rerun' in next) ? { ...next, rerun: from.rerun } : next
@@ -934,6 +932,8 @@ export async function setSteward($: EngineInterface, next: Steward | null, stop?
     const repository = await repositoryHere($)
     if (repository !== undefined) await callTickit($, 'set_needs_human', { repository, key: next.ticket, kind: stop.need.kind, note: stop.need.note.slice(0, 200) }).catch(() => undefined)
   }
+  // No stop is followed by a breakdown suggested before it (TCM-220), nor by one the stop's own report was answered with; offerBreakdown submits it itself.
+  if (next?.phase === 'stopped' && said.offering !== true) await dropBreakdownSuggestion($)
   // Tick-it recommends only once it has been told the review ended at its budget or round ceiling, so this is read after the report.
   const recommendation = next !== null && (stop?.code === STOP_CODES.budget || stop?.code === STOP_CODES.roundsExhausted) ? await readRecommendation($, next.ticket) : undefined
   if (next !== null && recommendation !== undefined) {
@@ -2120,8 +2120,6 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
   // Reviewers that did find blocking things still send Claude to fix them: the failed reviewer is run again in the next round (a failed run carries no clean verdict forward).
   if (unreviewed.length > 0 && !withoutReviewers && reviewed.length === 0 && given?.verdict !== 'clean') {
     if (!(await stillReviewing())) return
-    // No finding to break down: what stands in the way is a reviewer's run (TCM-204).
-    await dropBreakdownSuggestion($)
     await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'stopped-no-verdict', skills: unreviewed.join(',') })
     // "Twice" only where the run was started again: a lost or stopped run, or one saved before retries, ran once.
     const again = [...newest.values()].filter(r => r.status === 'failed').every(r => r.retry === true)
@@ -2138,8 +2136,6 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
   }
   if (pending) {
     if (!(await stillReviewing())) return
-    // The reviewers found nothing, so a breakdown suggested before this round is not offered by a later turn's end either (TCM-204).
-    await dropBreakdownSuggestion($)
     await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'stopped-ci-pending' })
     const what = unconfirmedCi && pr !== null ? `CI of pull request #${pr.number} is not confirmed for the checked-out commit (Tick-it reports it failing for ${pr.headSha === undefined ? 'no head commit' : pr.headSha.slice(0, 7)})` : pr === null || pr.state !== 'open' ? 'no open pull request is found' : pr.ci === 'pending' ? `CI is still pending on pull request #${pr.number}` : `CI or the branch of pull request #${pr.number} is not confirmed (CI ${pr.ci ?? 'not reported'}, ${pr.behind === null ? 'behind unknown' : pr.behind ? 'behind its base' : 'up to date'})`
     const note = `${what[0]?.toUpperCase() ?? ''}${what.slice(1)} ${withoutReviewers ? 'after the fix, and no reviewer round is left (round limit or review budget)' : `after round ${s.round}, where the reviewers found nothing`}: not read as clean. r reads the pull request again.`
@@ -2154,8 +2150,6 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
   const bugs = reviewed.length === 0 && !failed ? await waitedBugs($, t.id, pr, here) : undefined
   if (bugs !== undefined) {
     if (!(await stillReviewing())) return
-    // As for CI still pending: what stands in the way is the bug's, not work to break down (TCM-204).
-    await dropBreakdownSuggestion($)
     await decided($, 'debug', 'round-settled', { ticket: t.id, round: s.round, outcome: 'stopped-waiting-on-bug', bugs: bugs.join(',') })
     const note = `CI is failing on pull request #${pr?.number} only in checks ${t.id} already waits on a bug for (${bugs.join(', ')}), so no fix is asked for and the round is not clean.`
     const told = await read($, bugsTold)
@@ -2341,13 +2335,13 @@ export async function offerBreakdown($: EngineInterface, s: Steward, blocking?: 
   const suggested = (await read($, pendingInstructions)).filter(i => i.startsWith(BREAKDOWN_SUGGESTION))
   const note = `Breakdown suggested for ${s.ticket} after ${s.round} rounds; it stays In review until you decide (r starts round ${s.round + 1}).`
   // The offer is a turn of its own: fixing stays true while it runs, as for the stop button, so r then waits for its end rather than queueing a turn of nothing to fix.
-  await setSteward($, { ...withoutStopMarks(s), phase: 'stopped', note, fixing: true }, undefined, { todo: `accept or decline the suggested breakdown; if you decline it, press r to start round ${s.round + 1}`, ...(blocking === undefined ? {} : { blocking }) })
+  await setSteward($, { ...withoutStopMarks(s), phase: 'stopped', note, fixing: true }, undefined, { todo: `accept or decline the suggested breakdown; if you decline it, press r to start round ${s.round + 1}`, offering: true, ...(blocking === undefined ? {} : { blocking }) })
   // Bounded, so the gap never holds the offer; only a backstop's stop does, and the suggestion then stays queued (TCK-99).
   const offered = await submitPrompt($, suggested.join('\n\n'), { kind: 'breakdown', allowStopped: true, bounded: true })
   if (offered !== 'held' && offered !== 'waits') await dropBreakdownSuggestion($)
 }
 
-async function dropBreakdownSuggestion($: EngineInterface): Promise<void> {
+export async function dropBreakdownSuggestion($: EngineInterface): Promise<void> {
   await update($, pendingInstructions, pending => pending.filter(i => !i.startsWith(BREAKDOWN_SUGGESTION)))
 }
 
