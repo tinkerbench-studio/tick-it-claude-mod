@@ -17,18 +17,21 @@ export type CopiesResult = { kind: 'none' } | { kind: 'passed' } | { kind: 'fail
  */
 export async function runCopiesCheck($: EngineInterface): Promise<CopiesResult> {
   let script: unknown
+  let needsModules = false
   try {
     if ((await checkoutDir($)) === null) return { kind: 'unrun', why: await noCheckoutText($) }
     const manifest = await pathThere($, 'package.json')
     if (!(await $.fs.exists(manifest))) return { kind: 'none' }
-    const scripts = (JSON.parse(String(await $.fs.read(manifest))) as { scripts?: Record<string, unknown> } | null)?.scripts
-    script = scripts?.[COPIES_SCRIPT]
+    const found = JSON.parse(String(await $.fs.read(manifest))) as Record<string, Record<string, unknown> | undefined> | null
+    script = found?.scripts?.[COPIES_SCRIPT]
+    // npm install makes no node_modules for a package with nothing to install, so only one that lists something needs it.
+    needsModules = ['dependencies', 'devDependencies', 'optionalDependencies'].some(key => Object.keys(found?.[key] ?? {}).length > 0)
   } catch {
     return { kind: 'none' }
   }
   if (typeof script !== 'string' || script.trim() === '') return { kind: 'none' }
   try {
-    if (!(await $.fs.exists(await pathThere($, 'node_modules')))) return { kind: 'unrun', why: 'node_modules is missing (npm install first)' }
+    if (needsModules && !(await $.fs.exists(await pathThere($, 'node_modules')))) return { kind: 'unrun', why: 'node_modules is missing (npm install first)' }
     let set = NaN
     try {
       set = Number(await $.env.get('TICK_IT_COPIES_TIMEOUT_MS'))

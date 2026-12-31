@@ -482,14 +482,16 @@ export const buildRulesOf = (body: string): string[] => {
 /**
  * The brief's rules from the repository's review skills (TCK-100): under one heading, each skill whose sizes include the
  * ticket's size (paths are not known at session start, so a skill's `paths` do not narrow it), with its
- * Build rules section or, without one, its BLOCKING list. No skills, or none with rules, add nothing.
+ * Build rules section or, without one, its BLOCKING list. A skill with a base gives the base's and then its own, each
+ * read the same way (TCM-218). No skills, or none with rules, add nothing.
  */
 export const buildRulesLines = (t: Ticket, skills: { folder: string; skill: ReviewSkill }[]): string[] => {
   const parts = skills
     // The brief is written before any change exists, so this is the declared size (TCK-135).
     .filter(({ skill }) => skill.sizes === undefined || skill.sizes.includes(t.size))
     .flatMap(({ folder, skill }) => {
-      const rules = buildRulesOf(`${skill.baseBody ?? ''}\n${skill.body}`)
+      // Each body on its own: a section in one must not hide the other's section or BLOCKING list.
+      const rules = [skill.baseBody ?? '', skill.body].flatMap(body => buildRulesOf(body))
       return rules.length === 0 ? [] : [`From the ${folder} review skill (${SKILLS_DIR}/${folder}):`, ...rules]
     })
   return parts.length === 0 ? [] : ["Build rules from this repository's review skills (the reviewers check the change against them; follow them as you build):", ...parts]
