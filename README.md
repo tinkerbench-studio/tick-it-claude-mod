@@ -469,7 +469,47 @@ The only part seen to change is the count. What each delivery was shows only in 
 
 ## Spike: the mod waits for CI and comments itself (TCM-211)
 
-Nothing here is behaviour of the mod. It records an investigation of 31 December 2026 into ending the session's pull request subscription and having the mod poll instead. Findings are being added.
+Nothing here is behaviour of the mod. It records an investigation of 31 December 2026, on Claude Code 2.1.358 in a cloud session, into not subscribing the session to its pull request and having the mod poll it instead, submitting a prompt only for a failed check on the current head, all checks finished on it (once), a person’s comment or review, or a Tick-it wake comment. “Tried” means run in a cloud session with a temporary logging mod that is not in this repository; “read” means taken from code or documentation and not run.
+
+**Recommendation: stop. Do not replace the subscription with a poll.** A mod can do the polling and the filtering, but only while its container runs. The documentation says an idle cloud VM pauses after a few minutes, and a timer inside a paused VM does not run. A subscription’s events are delivered from outside and reach an idle session. Without it, CI that outlasts the pause, or a comment hours later, would reach the session only when something else woke it. Tick-it’s wake comments are pull request comments, so they need the subscription too, and what Tick-it can do without it is start a new session. No follow-up ticket is drafted.
+
+**Can a mod read checks, comments and reviews, and at what request rate? Yes.**
+
+| What | How known |
+| --- | --- |
+| `$.process.run(['gh', 'api', …])` from a mod read the head’s check runs, the pull request’s comments, its review comments and its reviews, each answering 200. These are REST requests; GraphQL was not tried, as a cloud session’s proxy refuses it | Tried |
+| The same four requests sent again with `If-None-Match` answered 304, and the remaining count of the hourly limit (15,000 here) did not move. `gh` exits 1 on a 304 | Tried |
+| `$.mcp.call('Tick-It', 'list_pull_requests', …)` from a mod answered with the pull request | Tried |
+| That answer is Tick-it’s stored state, so it costs no GitHub request. It has the CI result, the checks, the head and the state of people’s reviews (`githubReview`), but no comments | Read |
+| Tick-it stores CI from webhooks. Where it polls instead, it reads a head with CI running every minute and a quiet one every 15 minutes | Read |
+
+So a poll could take CI from Tick-it and send three requests for comments and reviews. Once a minute, that is at most 180 requests an hour for each waiting session, and an unchanged answer costs nothing. It would have to tell a person’s comment from a bot’s, and from one the session posted through the person’s own account.
+
+**Does an idle container keep the mod’s timers running long enough for CI? Not to be relied on.**
+
+| What | How known |
+| --- | --- |
+| A `$.clock.every` of 15 seconds ticked on time with the session idle, and a `$.clock.after` of 90 seconds submitted a prompt that started a turn. The idle stretches were about a minute, so this says nothing about longer ones | Tried |
+| An earlier session of this ticket set a temporary mod to submit a prompt about 27 minutes after it ended its turn. No result had been recorded 15 minutes after that time, when the session was released. Whether the VM paused or the mod never ran was not observed | Tried, inconclusive |
+| “After a few minutes without activity, a session’s VM pauses with its files saved, and a paused VM can later be reclaimed” ([cloud environments](https://code.claude.com/docs/en/cloud-environments), “Time limits”). The number of minutes is not given | Read |
+| A reclaimed VM gets its conversation back when a person reopens it, but not its background work or files that were only on it ([Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web), “Environment expired”). The mod’s timers are gone with the process; what it restores, it restores at `session.start` (“A resumed session”) | Read |
+
+This repository’s `test` check took 127 seconds on the head read, which may well finish before a pause. A longer CI run or a person’s review may not.
+
+**Can a hook drop an unwanted event before a turn starts? No, not selectively.**
+
+| What | How known |
+| --- | --- |
+| For the delivery that followed `subscribe_pr_activity`, `session.receive` did not fire, and `prompt.submit` saw only the notice that one notification was waiting, not its kind or contents | Tried |
+| The same for a passing check, a failing check and a comment on Claude Code 2.1.355, and what a drop does (“Spike: stopping a passing CI result from waking the session”) | Tried then (TCK-165) |
+
+**What `WAKE_LINE`, `UNSUBSCRIBE_LINE` and tinkerbench-studio/tick-it#TCK-2941 would need: nothing, as the recommendation is to stop** (read). Had it been to build:
+
+- `WAKE_LINE` tells a session to subscribe. Tick-it serves it as `briefLines.wake`, which the mod puts in its brief (`hooks/board.ts`), so the mod’s brief would have to leave it out while a session without the mod still got it. What it says about a comment naming the ticket would still hold for a polled one.
+- `UNSUBSCRIBE_LINE` is in Tick-it’s start message, not the mod’s brief. It would need to say it does not apply to a session that never subscribed.
+- TCK-2941 would still be needed. It is about what reaches nobody once a session is unsubscribed, and a poll inside a session that has finished, or whose VM is paused, reaches none of it.
+
+The waste the ticket sampled that does not need a poll is the notices to sessions that have finished: tinkerbench-studio/tick-it#TCK-2987 already tells a `done` or `stopped` session to unsubscribe. The question is worth opening again if `subscribe_pr_activity` can filter events, if a hook can see a delivery’s kind before the turn starts, or if a session can be woken from outside at a set time.
 
 ## Time and cost
 
