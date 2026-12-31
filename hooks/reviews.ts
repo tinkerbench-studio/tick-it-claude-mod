@@ -1661,7 +1661,9 @@ export async function rerunReviewer($: EngineInterface, skill: string): Promise<
   const over = await budgetStop($, t.id, Math.max(await reviewedRounds($, t.id), 1), size, t.size)
   if (over?.reached === true) return `Not started: the review budget $${over.budget} of ${t.id} is reached.`
   const limit = await roundLimit($, size, t.id, t.size)
-  if (head !== undefined && pastCeiling(recorded, head, limit)) return `Not started: ${t.id} has used its ${limit} review rounds and the one past them.`
+  // A send-back's bound stops a run on the same head too (startRound), so it is refused here, before anything moves.
+  const bound = await boundLimit($, t.id)
+  if (bound !== undefined ? lastRecordedRound(recorded) > bound : head !== undefined && pastCeiling(recorded, head, limit)) return `Not started: ${t.id} has used its ${limit} review rounds and the one past them.`
   // The move is /tick-it done's own, so its gates (UI evidence, the copies check) hold here too.
   if (status !== 'In review') {
     await recordPullRequest($, t.id)
@@ -1951,8 +1953,8 @@ export async function keptSpendPart($: EngineInterface, ticket: string) {
   return spendPart(kept.ticket === ticket ? kept.costUsd : null, await reviewBudgetOf($, ticket))
 }
 
-/** A review round Tick-it has recorded for a ticket, from its timeline: each agent's skill, blocking count, (when Tick-it names it) the head commit it reviewed, and `failed` when its run gave no verdict. */
-export type RecordedRound = { round: number; agents: { skill: string; blocking: number; headSha?: string; failed?: true }[] }
+/** A review round Tick-it has recorded for a ticket, from its timeline: each agent's skill, blocking count, (when Tick-it names it) the head commit it reviewed, and `failed` when its run gave no verdict. `counted`: the rounds counted against the limit up to this one, when Tick-it says. */
+export type RecordedRound = { round: number; counted?: number; agents: { skill: string; blocking: number; headSha?: string; failed?: true }[] }
 
 /** The review rounds Tick-it has recorded for the ticket across every session (get_ticket_timeline, review entries); undefined when they cannot be read. */
 export async function recordedReviews($: EngineInterface, ticket: string): Promise<RecordedRound[] | undefined> {
@@ -1962,12 +1964,12 @@ export async function recordedReviews($: EngineInterface, ticket: string): Promi
   const entries = got?.ok === true ? got.value.timeline : undefined
   if (!Array.isArray(entries)) return undefined
   const rounds: RecordedRound[] = []
-  for (const e of entries as { type?: unknown; round?: unknown; agents?: unknown }[]) {
+  for (const e of entries as { type?: unknown; round?: unknown; counted?: unknown; agents?: unknown }[]) {
     if (e.type !== 'review' || typeof e.round !== 'number' || !Array.isArray(e.agents)) continue
     const agents = (e.agents as { skill?: unknown; blocking?: unknown; headSha?: unknown; failed?: unknown }[]).flatMap(a =>
       typeof a.skill === 'string' && typeof a.blocking === 'number' ? [{ skill: a.skill, blocking: a.blocking, ...(typeof a.headSha === 'string' ? { headSha: a.headSha } : {}), ...(a.failed === true ? { failed: true as const } : {}) }] : [],
     )
-    rounds.push({ round: e.round, agents })
+    rounds.push({ round: e.round, ...(typeof e.counted === 'number' ? { counted: e.counted } : {}), agents })
   }
   return rounds
 }

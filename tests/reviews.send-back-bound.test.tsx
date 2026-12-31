@@ -45,9 +45,43 @@ for (const [title, key, lines, counted] of [
   })
 }
 
-test('a bound of one round is served as 0 and runs that round alone', async ($, on) => {
-  const seen = await stewardToTheEnd($, on, { ...REPOSITORY, modConfig: served(0), reviewSpend: spend('M') }, 500)
-  expect(seen.spawned).toHaveLength(1)
+/** Recorded rounds as get_ticket_timeline gives them: each round's head, and how many count against the limit up to it. */
+const history = (...rounds: [head: string, counted: number][]) => rounds.map(([head, counted], i) => ({ type: 'review', round: i + 1, counted, agents: [{ skill: 'principal', blocking: 1, optional: 0, verdicts: [], headSha: head.repeat(40) }] }))
+
+// A bound of 4, served as 3, with 3 rounds counted: the next one is the person's to have, whatever number it takes.
+for (const [title, timeline, freeRounds, next] of [
+  ['a repeat on the same head', history(['a', 1], ['a', 1], ['b', 2], ['c', 3]), 0, 5],
+  ['a free round after a base merge', history(['a', 1], ['b', 2], ['c', 3], ['d', 4]), 1, 5],
+] as const) {
+  test(`${title} uses none of the bound, and the round after the last counted one is the last`, async ($, on) => {
+    const reviewSpend = { ...spend('M'), afterMerge: { runs: freeRounds, costUsd: 0, freeRounds, limit: 3 } }
+    const seen = engine(on, { lines: 500 }, true, PRINCIPAL, { ...REPOSITORY, modConfig: served(3), reviewSpend, timeline: [...timeline] })
+    await start($)
+    await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+    await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+    expect(seen.spawned.map(s => s.description)).toEqual([expect.stringContaining(`round ${next}`)])
+    await $.turn.complete(finishTurn('agent-1', 'BLOCKING: still wrong'))
+    expect(needsHuman(seen)).toHaveLength(1)
+    expect(seen.submitted).toHaveLength(0)
+  })
+}
+
+test('one reviewer is not run again once the bound is used, and nobody is asked twice', async ($, on) => {
+  const net: Net = { ...REPOSITORY, modConfig: served(3), reviewSpend: spend('M'), timeline: history(['a', 1], ['b', 2], ['c', 3], ['d', 4]) }
+  const seen = engine(on, { lines: 500 }, true, PRINCIPAL, net)
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  const ran = (await $.tool.call({ tool: 'mcp__tick-it__rerun_reviewer', tool_use_id: 'tu-rerun', skill: 'principal' } as never)) as unknown
+  expect(JSON.stringify(ran)).toContain('has used its 3 review rounds')
+  expect(seen.spawned).toHaveLength(0)
+  expect(needsHuman(seen)).toEqual([])
+})
+
+// The size Tick-it counted (M, the declared one, as no lines are recorded yet) has no budget, and neither has the one the mod measures (L).
+test('a ticket with no bound whose counted and measured sizes have no budget takes the measured ceiling', async ($, on) => {
+  const seen = await stewardToTheEnd($, on, { ...REPOSITORY, reviewBudgets: { XS: 1, S: 3 }, modConfig: served(5), reviewSpend: spend('M') }, 900, 'TCK-149')
+  expect(seen.spawned).toHaveLength(7)
+  expect(seen.submitted[5]).toContain('round 7, is the last: 6 rounds are the limit')
 })
 
 test('a bound over 20 rounds is not cut to the raised ceiling', async ($, on) => {
