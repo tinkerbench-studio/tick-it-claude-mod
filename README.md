@@ -467,6 +467,10 @@ The only part seen to change is the count. What each delivery was shows only in 
 
 **Recommendation: do not build it.** The hook cannot tell a passing check from a failing check or a comment, so dropping on this notice would also drop failures and review comments. They would sit in the queue with the session idle until some later event, and there may be none. The mod’s own CI poll does not close the gap: a passing head does not show that the waiting notification is the CI one rather than a comment, and the mod cannot read the queue. `ReadNotifications` can be hooked, but by then the turn has started. No follow-up ticket was made. It is worth looking again if a hook can see a delivery’s kind and conclusion before the turn starts, or if passing checks can be left out of a subscription.
 
+## Spike: the mod waits for CI and comments itself (TCM-211)
+
+Nothing here is behaviour of the mod. It records an investigation of 31 December 2026 into ending the session's pull request subscription and having the mod poll instead. Findings are being added.
+
 ## Time and cost
 
 For each reviewer run, tick-it records the following from its `turn.complete`:
