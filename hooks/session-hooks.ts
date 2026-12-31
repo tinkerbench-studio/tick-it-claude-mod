@@ -229,6 +229,8 @@ export const registerSession: Register = on => {
         await update($, pendingInstructions, pending => pending.filter(i => !answered.includes(i)))
         await update($, approvalsTaken, taken => [...taken, ...answeredIds(answered)])
         e = { ...e, context: [...(e.context ?? []), ...answered] }
+        // As for an answer kept while no turn ran: the session is no longer waiting on it.
+        if (answered.some(i => APPROVAL_MESSAGE.test(i))) await report($, 'working', 'The approval was answered; continuing.', true)
       }
     }
     const started = START_LINE.exec(e.text)

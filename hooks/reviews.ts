@@ -932,7 +932,7 @@ export async function setSteward($: EngineInterface, next: Steward | null, stop?
     const repository = await repositoryHere($)
     if (repository !== undefined) await callTickit($, 'set_needs_human', { repository, key: next.ticket, kind: stop.need.kind, note: stop.need.note.slice(0, 200) }).catch(() => undefined)
   }
-  // No stop is followed by a breakdown suggested before it (TCM-220), nor by one the stop's own report was answered with; offerBreakdown submits it itself.
+  // No stop is followed by a breakdown suggested before it (TCM-220), nor by one a report before it was answered with (takeAnswer keeps none from a stopped report's answer); offerBreakdown submits it itself.
   if (next?.phase === 'stopped' && said.offering !== true) await dropBreakdownSuggestion($)
   // Tick-it recommends only once it has been told the review ended at its budget or round ceiling, so this is read after the report.
   const recommendation = next !== null && (stop?.code === STOP_CODES.budget || stop?.code === STOP_CODES.roundsExhausted) ? await readRecommendation($, next.ticket) : undefined

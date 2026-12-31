@@ -74,6 +74,18 @@ const suggestWithStop = (world: World) => {
   }
 }
 
+/** The first stop report does not reach Tick-it, and the one sent again is answered with the suggestion. */
+const sentAgain = (world: World) => {
+  let sends = 0
+  world.net.during = (tool, args) => {
+    if (tool !== 'report_session' || args.status !== 'stopped' || args.stop === undefined) return undefined
+    sends += 1
+    if (sends === 1) world.net.reportUnreachable = 1
+    if (sends === 2) world.net.reportInstructions = [SUGGESTION]
+    return undefined
+  }
+}
+
 const moveToReview = ($: Ctx) => $.tool.call({ tool: 'mcp__plugin_tick-it_tickit__update_ticket', tool_use_id: 'tu-review', repository: 'acme/web-app', key: 'TCK-143', status: 'In review' } as never)
 const ticket = (world: World) => world.seen.server.find(t => t.key === 'TCK-143') ?? {}
 const end = ($: Ctx, answer: string) => $.turn.complete(finishTurn(undefined, answer))
@@ -266,6 +278,17 @@ const ROWS: Row[] = [
     },
   },
   {
+    name: 'a budget stop whose report is sent again',
+    sessionOnly: 'only a session’s report can fail and be sent again',
+    stop: async ($, on, session) => {
+      const world = await reviewing($, on, session, { net: { modConfig: served(3), reviewSpend: spent(3, 3) } })
+      sentAgain(world)
+      await $.turn.complete(finishTurn('agent-1', 'BLOCKING: still wrong'))
+      await $.command.run({ ...RUN, command: 'tick-it', args: 'sync' })
+      return { world, reached: 'stopped-at-budget' }
+    },
+  },
+  {
     name: 'an unseen head answered again',
     sessionOnly: 'the instruction is the answer of a report_session call',
     stop: async ($, on, session) => {
@@ -443,4 +466,16 @@ test('an approval answer handed over with a prompt, while a round keeps the turn
   await $.prompt.submit(typed('Carry on.'))
   expect(delivered(world, ANSWERS[1][1])).toBe(1)
   expect(await shown()).toBe(false)
+})
+
+test('an approval answer handed over with a prompt, in a session waiting on it, reports the session working', async ($, on) => {
+  const world = await reviewing($, on, true, { started: false })
+  await $.prompt.submit(typed('Ask for the approval.'))
+  world.net.reportInstructions = [ANSWERS[1][1]]
+  await $.tool.call({ tool: 'mcp__plugin_tick-it_tickit__request_review', tool_use_id: 'tu-r', repository: 'acme/web-app', key: 'TCK-143', session: 's_abc12345' } as never)
+  expect(reports(world.seen).at(-1)).toMatchObject({ status: 'waiting' })
+  await $.prompt.submit(typed('Carry on.'))
+  expect(delivered(world, ANSWERS[1][1])).toBe(1)
+  await end($, 'Carried on.')
+  expect(reports(world.seen).at(-1)).toMatchObject({ status: 'working' })
 })
