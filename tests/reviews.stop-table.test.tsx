@@ -350,6 +350,8 @@ const ROWS: Row[] = [
       // The first turn is the person's; the next three start from the mod's prompts and change nothing. The suggestion arrives as the third of them ends.
       for (let n = 1; n <= 4; n++) {
         world.net.reportAnswers = [{ waitingOn: 'session', next: `Do thing ${n}.`, ...(n === 4 ? { instructions: [SUGGESTION] } : {}) }]
+        // The loop has not stopped yet, so the suggestion is queued before the stop.
+        if (n === 4) expect(said(world, 'prompt-loop')).toBe(false)
         await end($, `Nothing has changed ${n}.`)
       }
       world.net.reportAnswers = []
