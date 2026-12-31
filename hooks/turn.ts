@@ -62,6 +62,31 @@ const usageOf = (u: { input_tokens: number; output_tokens: number; cache_read_in
 const addUsage = (a: ReviewUsage | undefined, b: ReviewUsage | undefined): ReviewUsage | undefined =>
   a === undefined ? b : b === undefined ? a : { input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite }
 
+/** What each running turn's requests have cost, by loop and turn; null once one of them has no price. */
+const requestCosts = atom({ plugin: 'tick-it', key: 'requestCosts' } as const, {} as Record<string, number | null>)
+const loopTurn = (e: { turnId: string; agentId?: string }) => `${e.agentId ?? 'main'}:${e.turnId}`
+
+/** Prices one request by its own size, which the turn's summed usage cannot say (TCM-227), and adds it to its turn's cost. */
+async function noteRequest($: EngineInterface, key: string, model: string, usage: ReviewUsage): Promise<void> {
+  const cost = costOf(model, usage)
+  await update($, requestCosts, all => ({ ...all, [key]: all[key] === null || cost === undefined ? null : (all[key] ?? 0) + cost }))
+}
+
+/** What an ended turn cost: its requests added up, then forgotten. A turn with no request seen is priced from its summed usage. */
+async function takeTurnCost($: EngineInterface, key: string, model: string | undefined, usage: ReviewUsage | undefined): Promise<number | undefined> {
+  const kept = (await read($, requestCosts))[key]
+  if (kept === undefined) return model === undefined || usage === undefined ? undefined : costOf(model, usage, true)
+  await update($, requestCosts, ({ [key]: _taken, ...rest }) => rest)
+  return kept ?? undefined
+}
+
+/** A run's cost with another turn's added: unknown once a turn of it has no price. */
+const addCost = (run: ReviewRun, usage: ReviewUsage | undefined, cost: number | undefined): number | undefined => {
+  if (usage === undefined && cost === undefined) return run.costUsd
+  if (run.usage === undefined && run.costUsd === undefined) return cost
+  return run.costUsd === undefined || cost === undefined ? undefined : run.costUsd + cost
+}
+
 /** Set by hooks/session-hooks.ts as a peer message or a task notification is about to start a turn (TCK-168). */
 const wakePrompt = atom({ plugin: 'tick-it', key: 'wakePrompt' } as const, false)
 /** The main-loop turn such a prompt started, by id. */
@@ -224,9 +249,11 @@ export const registerTurn: Register = on => {
     return ran
   }).catch(($, e, next) => next(e))
 
-  // The main loop's model calls: the first one's size is the session's starting context (TCM-199). Keeping it never fails the call.
+  // Every model request is priced as it ends (TCM-227). The main loop's first one's size is the session's starting context (TCM-199). Keeping them never fails the call.
   on('turn.step', async function* ($, e, next) {
     const result = yield* next(e)
+    const spent = usageOf(result.usage ?? undefined)
+    if (result.usage !== null && spent !== undefined) await noteRequest($, loopTurn(e), result.usage.model, spent).catch(() => undefined)
     if (e.agentId === undefined && result.usage !== null) await noteStartingContext($, result.usage).catch(() => undefined)
     return result
   })
@@ -242,6 +269,7 @@ export const registerTurn: Register = on => {
     let turnWrote = false
     try {
     const done = await next(e)
+    const turnCost = await takeTurnCost($, loopTurn(e), e.usage?.model, usageOf(e.usage))
     const s = await read($, steward)
     if (e.agentId === undefined) {
       await update($, runningTurn, () => null)
@@ -268,17 +296,11 @@ export const registerTurn: Register = on => {
       const fixing = s?.phase === 'fixing' ? s : null
       const ticket = building?.id ?? finished ?? fixing?.ticket
       // The unattended spend and the time limit are judged at every main-loop turn end (TCK-99).
-      await addSpend($, e.usage === undefined ? undefined : costOf(e.usage.model, { input: e.usage.input_tokens, output: e.usage.output_tokens, cacheRead: e.usage.cache_read_input_tokens, cacheWrite: e.usage.cache_creation_input_tokens }))
+      await addSpend($, turnCost)
       const woken = ticket === undefined && (await read($, wakeTurn)) === e.turnId ? await underReview($, s) : undefined
       const spentOn = ticket ?? woken?.ticket
       const round = woken?.round ?? (building === undefined && finished === null ? fixing?.round : undefined)
       if (spentOn !== undefined && e.usage !== undefined) {
-        const usage: ReviewUsage = {
-          input: e.usage.input_tokens,
-          output: e.usage.output_tokens,
-          cacheRead: e.usage.cache_read_input_tokens,
-          cacheWrite: e.usage.cache_creation_input_tokens,
-        }
         const work: WorkRun = {
           agentId: `turn-${e.turnId}`,
           ticket: spentOn,
@@ -288,8 +310,8 @@ export const registerTurn: Register = on => {
           status: e.reason === 'answer' ? 'done' : 'failed',
           durationMs: e.durationMs,
           startedAt: (await $.clock.now()) - e.durationMs,
-          usage,
-          ...(costOf(e.usage.model, usage) === undefined ? {} : { costUsd: costOf(e.usage.model, usage) }),
+          usage: usageOf(e.usage),
+          ...(turnCost === undefined ? {} : { costUsd: turnCost }),
         }
         await queue($, [work])
         await flush($).catch(() => undefined)
@@ -504,8 +526,8 @@ export const registerTurn: Register = on => {
     // A turn that only waits (on a background command, say) is not the run's end: the report comes in a later turn. Its time and tokens are kept for that one.
     if (run.status === 'running' && handed === undefined && (await interimTurn($, e.agentId, answer, e.reason))) {
       const spent = usageOf(e.usage)
-      if (spent !== undefined) await addSpend($, costOf(e.usage?.model ?? run.model, spent))
-      await saveReviews($, list => list.map(r => (r.agentId === e.agentId ? { ...r, durationMs: (r.durationMs ?? 0) + e.durationMs, usage: addUsage(r.usage, spent) } : r)))
+      if (spent !== undefined || turnCost !== undefined) await addSpend($, turnCost)
+      await saveReviews($, list => list.map(r => (r.agentId === e.agentId ? { ...r, durationMs: (r.durationMs ?? 0) + e.durationMs, usage: addUsage(r.usage, spent), costUsd: addCost(r, spent, turnCost) } : r)))
       await log($, 'debug', 'run-waiting', { ticket: run.ticket, round: run.round, skill: run.skill })
       return done
     }
@@ -521,7 +543,7 @@ export const registerTurn: Register = on => {
     const usage = usageOf(e.usage)
     const model = e.usage?.model ?? run.model
     // A review run counts toward the unattended spend (TCK-99). The turns it waited in were counted as they ended.
-    if (usage !== undefined) await addSpend($, costOf(model, usage))
+    if (usage !== undefined || turnCost !== undefined) await addSpend($, turnCost)
     const total = addUsage(run.usage, usage)
     const durationMs = (run.durationMs ?? 0) + e.durationMs
     const reported = readFindings(answer)
@@ -592,7 +614,7 @@ export const registerTurn: Register = on => {
               ...(status === 'failed' ? { failure: failureOf(answer, e.reason), tail: tailOf(answer) } : {}),
               durationMs,
               usage: total,
-              costUsd: total === undefined ? undefined : costOf(model, total),
+              costUsd: addCost(r, usage, turnCost),
               // An earlier blocker the reviewer verified still open is blocking in this round too: the pane counts and lists it, it goes to the fix, and it keeps the round from reading clean. Tick-it adds it to the count itself, so the outbox leaves it out of what it sends.
               blocking: found.blocking.length + held.length,
               optional: found.optional.length,

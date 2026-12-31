@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { OutboxRun, PullRequestView, ReviewRun, ReviewUsage, Steward, Ticket, TicketSize, TickitRound } from '../types'
-import { SIZES, REVIEWS_KEY, SKILLS_DIR, OLD_SKILLS_DIR, BASES_DIR, KEEP_REVIEWS, MAX_FINDING_TEXT, PRICES, WARN_AT, RERUN_TOOL, STOP_CODES, BREAKDOWN_SUGGESTION, SAFE_BRANCH } from './state'
+import { SIZES, REVIEWS_KEY, SKILLS_DIR, OLD_SKILLS_DIR, BASES_DIR, KEEP_REVIEWS, MAX_FINDING_TEXT, PRICES, LONG_PROMPT_TOKENS, WARN_AT, RERUN_TOOL, STOP_CODES, BREAKDOWN_SUGGESTION, SAFE_BRANCH } from './state'
 import type { StopCode } from './state'
 import { callTickit, fetchInstructions, fetchModConfig, hasModLimits, hasRepositoryRounds, boundLimit, madeHere, repositoryHere, reviewBudgetOf, roundLimit, actualSizeOf, checkoutDir, noCheckoutText, runThere } from './tickit'
 import { stoppedBy } from './backstops'
@@ -54,7 +54,7 @@ const settling = atom({ plugin: 'tick-it', key: 'settling' } as const, null as s
 // .tick-it/skills/<name>/SKILL.md runs as a subagent of this session, their
 // BLOCKING findings go back to the main session to fix, and the reviewers run
 // again, until a round is clean or one round past the ticket's limit (roundLimit) has still blocked. Each reviewer's time
-// and tokens come from its turn.complete; the cost is worked out from them.
+// and tokens come from its turn.complete; the cost is added up from its requests.
 
 /** A review skill found in the repository. */
 export type ReviewSkill = {
@@ -79,11 +79,15 @@ export type ReviewSkill = {
 /** A base is named by its folder under BASES_DIR: lower-case letters, digits and hyphens only, so a name can never leave that folder. */
 const BASE_NAME = /^[a-z0-9][a-z0-9-]*$/
 
-/** What the usage costs at API list prices, or undefined for a model with no price here. */
-export const costOf = (model: string, u: ReviewUsage): number | undefined => {
+/**
+ * What one request's usage costs at API list prices, or undefined for a model with no price here. `summed`: the usage is several requests added up,
+ * whose own sizes are not known, so none is taken for a long prompt.
+ */
+export const costOf = (model: string, u: ReviewUsage, summed = false): number | undefined => {
   const price = PRICES.find(([prefix]) => model.startsWith(prefix))
   if (price === undefined) return undefined
-  const [, input, output, cacheRead, cacheWrite] = price
+  const [, base0, base1, base2, base3, long] = price
+  const [input, output, cacheRead, cacheWrite] = !summed && long !== undefined && u.input + u.cacheRead + u.cacheWrite > LONG_PROMPT_TOKENS ? long : [base0, base1, base2, base3]
 
   return (u.input * input + u.output * output + u.cacheRead * cacheRead + u.cacheWrite * cacheWrite) / 1_000_000
 }
