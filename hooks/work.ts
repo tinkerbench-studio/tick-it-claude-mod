@@ -9,7 +9,7 @@ import { sendTickit, callTickit, boundLimit, repositoryHere, originHere, checkou
 import type { Called } from './tickit'
 import { findCurrent, changeTicket, showStatus, save, fromRemote, readTicket, heldUntil } from './board'
 import type { RemoteTicket } from './board'
-import { findSkills, setSteward, hereRuns, dropBreakdownSuggestion } from './reviews'
+import { findSkills, setSteward, stopReview, hereRuns } from './reviews'
 import { reportAgents } from './outbox'
 import { uiEvidenceRefusal } from './ui-check'
 import { TESTABLE_UI_FILE } from '../scripts/ui-paths.mjs'
@@ -460,12 +460,7 @@ async function onceForHead($: EngineInterface, kind: string, text: string): Prom
   const code = kind === 'unseen-head' ? STOP_CODES.unseenHeadRepeated : STOP_CODES.doneRefusedRepeated
   const stop = { code, ...(head === '' ? {} : { head }), need: { kind: 'session-stopped' as const, note } }
   const stewarding = await read($, steward)
-  if (stewarding !== null && stewarding.ticket === s?.ticket) await setSteward($, { ...stewarding, phase: 'stopped', stoppedBy: 'mod', note }, stop)
-  else {
-    await report($, 'stopped', note, true, stop)
-    // With no steward to stop, setSteward does not drop it (TCM-220).
-    await dropBreakdownSuggestion($)
-  }
+  await stopReview($, stewarding !== null && stewarding.ticket === s?.ticket ? { ...stewarding, stoppedBy: 'mod' } : null, note, stop)
   return false
 }
 

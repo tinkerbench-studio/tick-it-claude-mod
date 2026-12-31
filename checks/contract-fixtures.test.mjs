@@ -85,6 +85,11 @@ test('report() and stopWith() take a stop code of the list', () => {
   assert.match(source, /function stopByMod\(\$: EngineInterface, s: Steward, code: StopCode,/)
 })
 
+test('stopReview() takes the stop code and the need in every call, `null` for none', () => {
+  assert.match(source, /export type StopWhy = \{ code: null; need: null \} \| \(Omit<StopReport, 'need'> & \{ need: NonNullable<StopReport\['need'\]> \| null \}\)/)
+  assert.match(source, /function stopReview\(\$: EngineInterface, s: Omit<Steward, 'phase' \| 'note'> \| null, note: string, why: StopWhy,/)
+})
+
 test('every recorded start-line pattern is the source of an expression hooks/state.ts exports, used with the m flag', () => {
   const exported = new Map(expressions().map(e => [e.source, e.flags]))
   for (const entry of fixtures.sessionLines) {

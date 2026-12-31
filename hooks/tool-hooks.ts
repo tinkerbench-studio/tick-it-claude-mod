@@ -7,7 +7,7 @@ import { ruleFor } from './rules'
 import { log } from './log'
 import { repositoryHere, originHere, checkoutBelow, freshBriefOf, sameRepository, runThere, resultText, callTickit } from './tickit'
 import { findCurrent, save, showStatus } from './board'
-import { setSteward } from './reviews'
+import { stopReview } from './reviews'
 import { heardSessionStopped, refreshDiff, take, finishedByClaude, report, noteQuestion, noteFailedQuestion, takeSession, noteTakeSession } from './work'
 import { isTickitTool, onAnyServer } from './tickit-tools'
 
@@ -166,7 +166,7 @@ export const registerTools: Register = on => {
     await log($, 'debug', 'round-settled', { ticket: s.ticket, round: s.round, outcome: 'stopped-recommend-accepted' })
     const rev = await runThere($, ['git', 'rev-parse', 'HEAD']).catch(() => undefined)
     const head = rev !== undefined && rev.exitCode === 0 ? rev.stdout.trim() : ''
-    await setSteward($, { ...s, phase: 'stopped', stoppedBy: 'mod', note: `Claude recommends accepting a finding after round ${s.round}; no further round until a person decides.` }, { code: STOP_CODES.decideFinding, round: s.round, ...(head === '' ? {} : { head }), need: { kind: 'decide-finding', note: input.note } })
+    await stopReview($, { ...s, stoppedBy: 'mod' }, `Claude recommends accepting a finding after round ${s.round}; no further round until a person decides.`, { code: STOP_CODES.decideFinding, round: s.round, ...(head === '' ? {} : { head }), need: { kind: 'decide-finding', note: input.note } })
     return ran
   })
 
