@@ -34,7 +34,7 @@ A finding a person accepted is not a gap in the build. Report the three shares, 
 
 Check each place in the repository. Without a checkout, attach it with `add_repo`, or read the files with `gh api`; what you cannot read, say so, never call it missing.
 
-- `.tick-it/skills/*/SKILL.md`: does each name a `base`, and does it have a `## Build rules` section? The builder's brief takes that section, or without one only the `BLOCKING:` lines, of the skills whose sizes include the ticket's. A rule written any other way reaches only the reviewer. Only the first `Build rules` heading of the base and the skill together is read.
+- `.tick-it/skills/*/SKILL.md`: does each name a `base`, and does it have a `## Build rules` section? From each skill whose sizes include the ticket's, the builder's brief takes the base's `Build rules` section, or without one its `BLOCKING:` lines, and then the same from the repository's skill: each is read on its own, and neither hides the other. Only the first `Build rules` heading in each file is read. A rule written any other way reaches only the reviewer.
 - `.tick-it/rules.json`: rules given when a matching file is edited.
 - `CLAUDE.md`: what to run and check before a ticket goes to review.
 - Scripts the move to review runs: `copies:check` in `package.json`, and `design.requiredPictures` in `.tick-it/config.json`.
