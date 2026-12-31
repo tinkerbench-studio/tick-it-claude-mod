@@ -62,16 +62,33 @@ const reviewing = async ($: Ctx, on: On, session: boolean, setup: Setup = {}): P
 /** The next report_session answer carries the suggestion, so it is queued before whatever stops the review. */
 const suggest = (world: World) => void (world.net.reportInstructions = [SUGGESTION])
 
-/** The stop's own report is answered with the suggestion: for a stop a pending suggestion would be offered in place of, it can only arrive with the stop. */
-const suggestWithStop = (world: World) => {
+/**
+ * A turn runs beside the review and its heartbeat's answer brings the suggestion: how one is queued when a stop can no longer be offered it in its place.
+ */
+const heartbeatSuggests = async ($: Ctx, world: World) => {
+  await $.prompt.submit(typed('While it reviews.'))
+  suggest(world)
+  world.seen.advance(6 * 60_000)
+  await world.pass()
+}
+
+/**
+ * The same, from inside the settling of a round: a suggestion queued before it is offered in place of these stops, so it is queued after settle has looked for one
+ * and before the stop, at the first call settle makes in between. That is the first git diff after the `nth` `after` call to Tick-it, or that call itself when `then` is 'call'.
+ */
+const suggestWhileSettling = ($: Ctx, world: World, after: string, { nth = 1, then = 'diff' }: { nth?: number; then?: 'diff' | 'call' } = {}) => {
+  let calls = 0
   let done = false
-  world.net.during = (tool, args) => {
-    if (!done && tool === 'report_session' && args.status === 'stopped') {
-      done = true
-      world.net.reportInstructions = [SUGGESTION]
-    }
-    return undefined
+  const fire = () => {
+    done = true
+    return heartbeatSuggests($, world)
   }
+  world.net.during = tool => {
+    if (done || tool !== after) return undefined
+    calls += 1
+    return then === 'call' && calls === nth ? fire() : undefined
+  }
+  world.diff.during = argv => (done || calls < nth || !argv.includes('--numstat') ? undefined : fire())
 }
 
 /** The first stop report does not reach Tick-it, and the one sent again is answered with the suggestion. */
@@ -158,11 +175,12 @@ const ROWS: Row[] = [
     name: 'the person’s s with a fix prompt held for an open question',
     sessionOnly: 'only a session Tick-it started can have a question open, which is what holds a fix prompt',
     stop: async ($, on, session) => {
-      // No suggestion can be pending as the round settles, or it is offered in place of the fix that is to be held: it comes with the stop's report.
+      // No suggestion can be pending as the round settles, or it is offered in place of the fix that is to be held: it is queued after, before the person presses s.
       const world = await reviewing($, on, session)
       await $.tool.call({ tool: 'mcp__plugin_tick-it_tickit__ask_question', tool_use_id: 'tu-q', repository: 'acme/web-app', key: 'TCK-143', session: 's_abc12345', text: 'Which store?', choices: ['D1', 'KV'] } as never)
       await $.turn.complete(finishTurn('agent-1', 'BLOCKING: hooks/a.ts:1 wrong'))
-      suggestWithStop(world)
+      await heartbeatSuggests($, world)
+      expect(world.net.reportInstructions).toEqual([])
       await world.press('stop-stewarding')
       return { world, reached: 'Stopped after round 1' }
     },
@@ -241,7 +259,7 @@ const ROWS: Row[] = [
       const world = await reviewing($, on, session, { net: { reviewRounds: { XS: 1, S: 1, M: 1, L: 1 } } })
       await $.turn.complete(finishTurn('agent-1', 'BLOCKING: still wrong'))
       await end($, 'Tried again.')
-      suggestWithStop(world)
+      suggestWhileSettling($, world, 'get_mod_config')
       await $.turn.complete(finishTurn('agent-2', 'BLOCKING: still wrong'))
       return { world, reached: 'stopped-past-limit' }
     },
@@ -251,7 +269,7 @@ const ROWS: Row[] = [
     stop: async ($, on, session) => {
       const world = await reviewing($, on, session, { net: { modConfig: served(1), reviewSpend: spent(1, 0.97) }, pr: { ci: 'failure' } })
       await $.turn.complete(finishTurn('agent-1', 'VERDICT: clean'))
-      suggestWithStop(world)
+      suggestWhileSettling($, world, 'list_pull_requests', { nth: 2 })
       await end($, 'Tried.')
       return { world, reached: 'stopped-pull-request-still-blocking' }
     },
@@ -260,7 +278,7 @@ const ROWS: Row[] = [
     name: 'the review budget',
     stop: async ($, on, session) => {
       const world = await reviewing($, on, session, { net: { modConfig: served(3), reviewSpend: spent(3, 3) } })
-      suggestWithStop(world)
+      suggestWhileSettling($, world, 'get_ticket_timeline', { then: 'call' })
       await $.turn.complete(finishTurn('agent-1', 'BLOCKING: still wrong'))
       return { world, reached: 'stopped-at-budget' }
     },
