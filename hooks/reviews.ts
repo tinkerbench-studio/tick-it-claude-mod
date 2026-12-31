@@ -16,7 +16,7 @@ import { uploadReports } from './upload-reports'
 import { saveResume } from './resume'
 import { postNotice, recommendationLine, stopTodo } from './notice'
 import { preReviewLines } from './pre-checks'
-import { isUxReviewer, pictureHashes, pictureLines } from './review-pictures'
+import { changeSummaryLines, isUxReviewer, pictureHashes, pictureLines } from './review-pictures'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
@@ -1483,7 +1483,8 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     const description = `tick-it review: ${skill.name} on ${t.id}, round ${round}`
     // Read for each round, and kept on the run: the next round names only what differs from it.
     const pictures = isUxReviewer(folder, skill) ? await pictureHashes($, t.id) : undefined
-    const prompt = reviewPrompt({ ...t, size }, skill, round, earlier, head, change, base, context, [...checked, ...pictureLines(earlierRuns, t.id, folder, round, pictures)])
+    const summary = isUxReviewer(folder, skill) ? await changeSummaryLines($, head) : []
+    const prompt = reviewPrompt({ ...t, size }, skill, round, earlier, head, change, base, context, [...checked, ...summary, ...pictureLines(earlierRuns, t.id, folder, round, pictures)])
     const one: HeldReviewer = { skill: folder, ...(skill.model === undefined ? {} : { model: skill.model }), prompt, description, ...(earlier.length === 0 ? {} : { earlier }), ...(isTestsReviewer({ folder, skill }) ? { limitMs: TESTS_TIME_BOX_MS } : {}), ...(pictures === undefined ? {} : { pictures }) }
     if (waitOn !== undefined && isTestsReviewer({ folder, skill })) {
       held.push(one)
