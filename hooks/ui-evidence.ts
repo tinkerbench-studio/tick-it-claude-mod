@@ -10,9 +10,10 @@ export type RequiredPictures = { command: readonly string[]; why?: string }
  * What a repository says about its UI changes, from the design section of its .tick-it/config.json (as
  * get_repository_settings gives it in config): the globs of what a person sees, the acceptance lines its UI tickets
  * carry, the pictures some changes must carry, and its design workflow doc. The mod assumes no design tool or process of
- * its own: null (no design.uiPaths) means no change is a UI change.
+ * its own: null (no design.uiPaths) means no change is a UI change. pictureChanges is the folder given to drawing-board
+ * compare-pictures as its out-dir, read by the ux-evidence reviewer's prompt (hooks/review-pictures.ts).
  */
-export type Design = { uiPaths: readonly string[]; checklist: readonly string[]; pictures: readonly PictureRule[]; workflow: string | null; requiredPictures?: RequiredPictures | null }
+export type Design = { uiPaths: readonly string[]; checklist: readonly string[]; pictures: readonly PictureRule[]; workflow: string | null; requiredPictures?: RequiredPictures | null; pictureChanges?: string }
 
 /** The path-like words of a text: split at spaces, quotes, brackets and commas, with a leading "./" and trailing punctuation dropped. */
 const wordsOf = (text: string): string[] => text.split(/[\s"'`()[\],;<>]+/).map(w => w.replace(/^\.\//, '').replace(/[.:]+$/, '')).filter(w => w !== '')

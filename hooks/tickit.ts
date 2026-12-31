@@ -286,6 +286,9 @@ const requiredOf = (value: unknown): RequiredPictures | null => {
   return argv !== null && argv.length > 0 ? { command: argv, ...(typeof why === 'string' && why !== '' ? { why } : {}) } : null
 }
 
+/** design.pictureChanges when it is a path inside the repository (no leading slash, no "..", no control character), else null. */
+const folderOf = (value: unknown): string | undefined => (typeof value === 'string' && value !== '' && !value.startsWith('/') && !value.split('/').includes('..') && !/[\u0000-\u001f\u007f]/.test(value) ? value : undefined)
+
 /**
  * The design section of get_repository_settings' config (one entry per base branch: the first that sets uiPaths), or
  * null when none does: then no change is a UI change. Its checklist, pictures and workflow come from the same entry.
@@ -297,7 +300,8 @@ export function designOf(value: Record<string, unknown>): Design | null {
     if (design === null || design === undefined || typeof design !== 'object') continue
     const uiPaths = strings(design.uiPaths)
     if (uiPaths === null || uiPaths.length === 0) continue
-    return { uiPaths, checklist: strings(design.checklist) ?? [], pictures: pictureRules(design.pictures), workflow: typeof design.workflow === 'string' && design.workflow !== '' ? design.workflow : null, requiredPictures: requiredOf(design.requiredPictures) }
+    const pictureChanges = folderOf(design.pictureChanges)
+    return { uiPaths, checklist: strings(design.checklist) ?? [], pictures: pictureRules(design.pictures), workflow: typeof design.workflow === 'string' && design.workflow !== '' ? design.workflow : null, requiredPictures: requiredOf(design.requiredPictures), ...(pictureChanges === undefined ? {} : { pictureChanges }) }
   }
   return null
 }
