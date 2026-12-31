@@ -8,9 +8,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # copies:check compares with the merge base of the pull request's base branch.
+          fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
+      # Each line of the README or a skill that still names a /tick-it command, mod tool or config key the pull request removed or renamed.
+      - name: copies:check
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ format('origin/{0}', github.base_ref) }}
+        run: npm run copies:check -- "$BASE_REF"
       - name: Skill wording checks
         run: node --test checks/*.test.mjs
       - name: Plugin tests

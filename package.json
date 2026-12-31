@@ -1,0 +1,7 @@
+{
+  "name": "tick-it-claude-mod",
+  "private": true,
+  "scripts": {
+    "copies:check": "node scripts/copies-check.mjs"
+  }
+}
