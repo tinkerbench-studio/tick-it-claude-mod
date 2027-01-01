@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { FindingQuestion, OutboxRun, PullRequestView, ReviewRun, ReviewUsage, Steward, Ticket, TicketSize, TickitRound } from '../types'
-import { SIZES, REVIEWS_KEY, SKILLS_DIR, OLD_SKILLS_DIR, BASES_DIR, KEEP_REVIEWS, MAX_FINDING_TEXT, QUESTION_LIMITS, PRICES, LONG_PROMPT_TOKENS, WARN_AT, RERUN_TOOL, STOP_CODES, BREAKDOWN_SUGGESTION, SAFE_BRANCH } from './state'
+import { SIZES, REVIEWS_KEY, SKILLS_DIR, OLD_SKILLS_DIR, BASES_DIR, KEEP_REVIEWS, MAX_FINDING_TEXT, QUESTION_LIMITS, PRICES, LONG_PROMPT_TOKENS, WARN_AT, RERUN_TOOL, STOP_CODES, BREAKDOWN_SUGGESTION, SAFE_BRANCH, REPORT_REVIEW_TOOL } from './state'
 import type { StopCode } from './state'
 import { callTickit, fetchInstructions, fetchModConfig, hasModLimits, hasRepositoryRounds, boundLimit, madeHere, repositoryHere, reviewBudgetOf, roundLimit, actualSizeOf, checkoutDir, noCheckoutText, runThere } from './tickit'
 import { stoppedBy } from './backstops'
@@ -23,6 +23,8 @@ const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
 /** The session Tick-it started this one as: set by its first message, reported to as the work goes on. */
 const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null)
 const reviews = atom({ plugin: 'tick-it', key: 'reviews' } as const, [])
+/** Whether report_review was registered (hooks/session-hooks.ts). */
+const reportTool = atom({ plugin: 'tick-it', key: 'reportTool' } as const, false)
 const current = atom({ plugin: 'tick-it', key: 'current' } as const, null)
 const reviewNext = atom({ plugin: 'tick-it', key: 'reviewNext' } as const, null)
 const baseCommit = atom({ plugin: 'tick-it', key: 'baseCommit' } as const, null)
@@ -228,7 +230,7 @@ const plain = (line: string): string => {
 /** A line whose body, with punctuation and markdown stripped, starts with a nil word or phrase, has at most six words and names no file ("BLOCKING: none.", "OPTIONAL: **N/A**", "BLOCKING: none found.", "BLOCKING: none from the UX review.") says nothing is wrong: it is no finding. "BLOCKING: None of the tests assert X (tests/x.test.ts:12)" names a file and is one. */
 const NIL = /^(none|n\/a|nothing|no issues|no blocking findings|not applicable)(\s|$)/i
 const NAMES_FILE = /\w\.\w|:\d/
-const saysNothing = (line: string): boolean => {
+export const saysNothing = (line: string): boolean => {
   const body = line.replace(/^(BLOCKING|OPTIONAL):/i, '')
   const words = body.replace(/[^\p{L}\p{N}/\s]/gu, '').replace(/\s+/g, ' ').trim()
   return NIL.test(words) && words.split(' ').length <= 6 && !NAMES_FILE.test(body)
@@ -290,8 +292,8 @@ export const readVerdict = (answer: string): 'clean' | 'changes' | undefined => 
   return last === 'clean' || last === 'changes' ? last : undefined
 }
 
-/** Whether a finished run is a review: its turn ended with an answer that says VERDICT: clean, or that lists a blocking finding (which blocks the round whatever else it says). A failed turn, an answer with no verdict, and VERDICT: changes with no BLOCKING line that could be read reviewed nothing. */
-export const gaveVerdict = (answer: string, reason: string, blocking: number): boolean => reason === 'answer' && (blocking > 0 || readVerdict(answer) === 'clean')
+/** Whether a finished run is a review: its turn ended with an answer and its report gives a clean verdict, or lists a blocking finding (which blocks the round whatever else it says). A failed turn, a report with no verdict, and VERDICT: changes with no BLOCKING line that could be read reviewed nothing. */
+export const gaveVerdict = (verdict: 'clean' | 'changes' | undefined, reason: string, blocking: number): boolean => reason === 'answer' && (blocking > 0 || verdict === 'clean')
 
 /** How a short turn that asks a reviewer to answer again ends: it repeats its lines and gives a verdict that follows from them. */
 const REPEAT_LINES = 'Answer with the "BLOCKING:" and "OPTIONAL:" lines of it (file:line and what is wrong; keep the lines written under each "BLOCKING:" line, and any "FINDING:" lines), then end with'
@@ -689,7 +691,7 @@ export const contextLines = (c: ReviewContext | undefined): string[] => {
   ]
 }
 
-export const reviewPrompt = (t: Ticket, skill: ReviewSkill, round: number, earlier: Earlier[] = [], head?: string, change?: ChangeReview, base?: string, context?: ReviewContext, checked: readonly string[] = []): string =>
+export const reviewPrompt = (t: Ticket, skill: ReviewSkill, round: number, earlier: Earlier[] = [], head?: string, change?: ChangeReview, base?: string, context?: ReviewContext, checked: readonly string[] = [], tool = false): string =>
   [
     `You are the "${skill.name}" reviewer for ticket ${t.id}: ${t.title} (epic: ${t.epic}), review round ${round}.`,
     `Ticket size: ${t.size} (the size of the change, measured from its changed lines).`,
@@ -721,6 +723,9 @@ export const reviewPrompt = (t: Ticket, skill: ReviewSkill, round: number, earli
           'Report each finding on its own line, starting "BLOCKING:" or "OPTIONAL:", then file:line and what is wrong.',
           'End with "VERDICT: changes" only when you list a "BLOCKING:" line. When you list only "OPTIONAL:" findings, or none, end with "VERDICT: clean".',
         ]),
+    ...(tool
+      ? ['', `You have the tool ${REPORT_REVIEW_TOOL}: report with it instead of the lines above. Call it once, when your review is done, with "findings" (${round >= 2 ? 'blocking ones only' : 'each blocking or optional'}) and "earlier" (your verdict on each numbered earlier finding), both empty lists when there is nothing. The verdict is worked out from them. Then answer with what you checked and how, with no "BLOCKING:", "OPTIONAL:", "FINDING:" or "VERDICT:" line. When a call is refused, correct it and call again, or write the lines above when the reason says so.`]
+      : []),
   ].join('\n')
 
 /** The review runs made in this repository (those an older mod stored with none are taken as this one's). */
@@ -1642,7 +1647,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     // Read for each round, and kept on the run: the next round names only what differs from it.
     const pictures = isUxReviewer(folder, skill) ? await pictureHashes($, t.id) : undefined
     const summary = isUxReviewer(folder, skill) ? await changeSummaryLines($, head) : []
-    const prompt = reviewPrompt({ ...t, size }, skill, round, earlier, head, change, base, context, [...checked, ...summary, ...pictureLines(earlierRuns, t.id, folder, round, pictures)])
+    const prompt = reviewPrompt({ ...t, size }, skill, round, earlier, head, change, base, context, [...checked, ...summary, ...pictureLines(earlierRuns, t.id, folder, round, pictures)], await read($, reportTool))
     // Why it runs, when it is outside its sizes or paths: Tick-it then counts its runs whatever its sizes. One kept on by an open finding or an earlier review
     // (or run by name) says what its last run said, else `change`: the ticket's change is what it is still reviewing.
     const startedBy = bySize(skill) && pathsMatch(skill) ? undefined : mine.length > 0 ? ('change' as const) : labelled(skill) ? ('label' as const) : (lastTrigger(folder) ?? ('change' as const))

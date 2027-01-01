@@ -59,7 +59,7 @@ export type Seen = {
   /** Whether each spawn, by its agent id, ran in the background, as it reached the engine. */
   background: Record<string, boolean | undefined>
   /** The tools the mod registered for Claude. */
-  tools: { name: string; inputSchema?: unknown }[]
+  tools: { name: string; inputSchema?: unknown; isDeferred?: unknown }[]
   submitted: string[]
   /** The context each submitted prompt entered with, joined, one entry per prompt. */
   contexts: string[]
@@ -99,6 +99,8 @@ export type Seen = {
  */
 export type Net = {
   connected?: boolean
+  /** $.tool.register fails for the mod tool of this name. */
+  refuseTool?: string
   /** add_attachment is refused with this text, and list_attachments fails. */
   attachRefusal?: string
   listAttachmentsFails?: boolean
@@ -477,7 +479,8 @@ export const engine = (
   on('session.start', () => ({ cwd: '/repo' }))
   on('command.register', (_$, e) => ({ value: { command: e.name } }))
   on('tool.register', (_$, e) => {
-    seen.tools.push({ name: e.name, inputSchema: (e as { inputSchema?: unknown }).inputSchema })
+    if (e.name === net.refuseTool) return { deny: 'no tools here' } as never
+    seen.tools.push({ name: e.name, inputSchema: (e as { inputSchema?: unknown }).inputSchema, isDeferred: (e as { isDeferred?: unknown }).isDeferred })
     return { value: { tool: `mcp__tick-it__${e.name}` } } as never
   })
   // The kit's own bottom stores the row (or refuses it) as a session does.

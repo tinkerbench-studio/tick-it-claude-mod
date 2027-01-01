@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { Register } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
 import type { DroppedRun, OutboxRun, PendingLink, PendingStop, ReviewRun, StartedSession, Ticket } from '../types'
 import { APPROVAL_MESSAGE, answeredIds, STORE_KEY, STORE_REPOSITORY_KEY, STARTED_KEY, START_LINE, CONTINUE_LINE, MERGE_ONLY_MARKER, BREAKDOWN_LINE, BREAKDOWN_KEY, PANE, REPORT_TOOL, REVIEWS_KEY, OUTBOX_KEY, DROPPED_KEY, UNLINKED_KEY, STOPS_KEY, RECORD_TOOL, AGENTS_TOOL, RERUN_TOOL, NAME_MEMORIES_TOOL, UPLOAD_TOOL, QUESTION_ANSWER, UNRECORDED_REPORT } from './state'
 import { callTickit, originHere, checkoutBeside, freshBriefOf, repositoryHere, sameRepository, runThere } from './tickit'
@@ -8,6 +8,7 @@ import { refreshBoard, showStatus } from './board'
 import { reportsForItself, instructionsOf, take, resume, noteTakeSession, report, stopWatching, watchApproval, startHeartbeat, nameMemories, uploadPicturesTool } from './work'
 import { reportAgents, flush } from './outbox'
 import { failRuns, rerunReviewer } from './reviews'
+import { checkCall, REPORT_REVIEW_SPEC } from './report-review'
 import { log, takeTurn } from './log'
 import { uploadAtEnd } from './upload-reports'
 import { startClock, typedPrompt } from './backstops'
@@ -21,6 +22,10 @@ const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null
 const breakdownSession = atom({ plugin: 'tick-it', key: 'breakdown' } as const, null)
 const current = atom({ plugin: 'tick-it', key: 'current' } as const, null)
 const reviews = atom({ plugin: 'tick-it', key: 'reviews' } as const, [])
+/** Each reviewer's accepted report_review call, by agent id, which hooks/turn.ts reads at the run's end. */
+const reviewCalls = atom({ plugin: 'tick-it', key: 'reviewCalls' } as const, {})
+/** Whether report_review was registered, so hooks/reviews.ts names it in the review prompt. */
+const reportTool = atom({ plugin: 'tick-it', key: 'reportTool' } as const, false)
 const pendingInstructions = atom({ plugin: 'tick-it', key: 'pendingInstructions' } as const, [] as string[])
 const outbox = atom({ plugin: 'tick-it', key: 'outbox' } as const, [])
 const dropped = atom({ plugin: 'tick-it', key: 'dropped' } as const, [])
@@ -48,6 +53,15 @@ const unsentStops = atom({ plugin: 'tick-it', key: 'unsentStops' } as const, [] 
 const listedIn = atom({ plugin: 'tick-it', key: 'listedIn' } as const, null as string | null)
 /** The Tick-it session id of a start line whose ticket the mod could not take: that session reports for itself. */
 const takeFailed = atom({ plugin: 'tick-it', key: 'takeFailed' } as const, null)
+
+/** The running reviewer run an agent is, or why report_review is refused to the caller. */
+async function reviewerRun($: EngineInterface, agentId: string | undefined): Promise<{ run: ReviewRun } | { why: string; refused: string }> {
+  if (agentId === undefined) return { why: 'main-session', refused: 'tick-it recorded nothing: report_review is for its review agents, not the main session.' }
+  const run = (await read($, reviews)).find(r => r.agentId === agentId && r.status === 'running')
+  return run === undefined
+    ? { why: 'not-a-running-reviewer', refused: 'tick-it recorded nothing: report_review is only for a running tick-it reviewer run, and this agent is not one (its run has ended, or tick-it did not start it). Write your report as "BLOCKING:", "OPTIONAL:", "FINDING:" and "VERDICT:" lines instead.' }
+    : { run }
+}
 
 export const registerSession: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -128,6 +142,12 @@ export const registerSession: Register = on => {
         isDeferred: false,
       })
       .catch(error => log($, 'warn', 'tool-not-registered', { tool: UPLOAD_TOOL, why: (error instanceof Error ? error.message : String(error)).replace(/[^A-Za-z0-9_.:#/,-]+/g, '-').slice(0, 100) }))
+    // How a reviewer the mod started reports its findings (TCM-241). Without it, reviewers report in lines of their answer.
+    const registered = await $.tool
+      .register({ ...REPORT_REVIEW_SPEC, isDeferred: false })
+      .then(() => true)
+      .catch(error => log($, 'warn', 'tool-not-registered', { tool: REPORT_REVIEW_SPEC.name, why: (error instanceof Error ? error.message : String(error)).replace(/[^A-Za-z0-9_.:#/,-]+/g, '-').slice(0, 100) }).then(() => false))
+    await update($, reportTool, () => registered)
     await showStatus($)
     const started = await next(e)
     await refreshBoard($).catch(() => undefined)
@@ -138,6 +158,28 @@ export const registerSession: Register = on => {
     await reportAgents($).catch(() => undefined)
 
     return started
+  })
+
+  // report_review is for a running reviewer run only. It is allowed there without asking: in default mode a subagent's
+  // call would otherwise be refused, with nobody to ask (docs/report-review-tool.md). A deny is never overridden.
+  on('tool.check', { tool: 'mcp__tick-it__report_review' }, async ($, e, next) => {
+    const verdict = await next(e)
+    if (verdict.decision === 'deny') return verdict
+    const who = await reviewerRun($, e.agentId)
+    if ('refused' in who) {
+      await log($, 'debug', 'tool-denied', { tool: e.tool, why: who.why })
+      return { decision: 'deny' as const, reason: who.refused }
+    }
+    return { decision: 'allow' as const }
+  })
+
+  on('tool.run', { tool: 'mcp__tick-it__report_review' }, async ($, e) => {
+    const who = await reviewerRun($, e.agentId)
+    if ('refused' in who) return { deny: who.refused }
+    const checked = checkCall(e as unknown as { findings?: unknown; earlier?: unknown }, who.run.earlier?.length ?? 0)
+    if ('refused' in checked) return { deny: `tick-it recorded nothing: ${checked.refused}. Correct it and call report_review again.` }
+    await update($, reviewCalls, calls => ({ ...calls, [who.run.agentId]: checked.call }))
+    return { result: 'Kept for this run, in place of any earlier call. Now answer with what you checked and how.' }
   })
 
   // Review runs are facts the mod measured; the model may not write them. The

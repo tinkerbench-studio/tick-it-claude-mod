@@ -134,6 +134,13 @@ export type ReviewRun = {
   verdicts?: { /** The Tick-it id of the finding, when it came from Tick-it: Tick-it closes that finding on a fixed or gone verdict. */ finding?: string; file?: string; text: string; verdict: 'fixed' | 'open' | 'gone'; reason: string; /** From the marker on the FINDING line, which is left out of `reason`. */ impact?: 'low' | 'impacting' }[]
 }
 
+/** A report_review call that was accepted (hooks/report-review.ts): what a text report's BLOCKING, OPTIONAL, FINDING and question lines say, as fields. */
+export type ReportCall = {
+  findings: { severity: 'blocking' | 'optional'; file?: string; line?: number; text: string; impact?: 'low' | 'impacting'; question?: FindingQuestion }[]
+  /** `number` is the one the reviewer's prompt gave the earlier finding. */
+  earlier: { number: number; verdict: 'fixed' | 'open' | 'gone'; reason?: string; impact?: 'low' | 'impacting' }[]
+}
+
 /**
  * A main-loop turn spent on a ticket: building it (the ticket taken), fixing
  * a review round's findings, or woken by a reviewer's report or a notification
@@ -352,6 +359,10 @@ declare module 'claude-code' {
       /** Whether the current ticket was taken with the default branch checked out. */
       takenOnDefault: boolean
       reviews: ReviewRun[]
+      /** Each reviewer run's accepted report_review call, by agent id, until its report is taken. */
+      reviewCalls: Record<string, ReportCall>
+      /** Whether report_review was registered: the review prompt names it only then. */
+      reportTool: boolean
       steward: Steward | null
       /** The id of the main loop's turn that is running; null between turns (TCK-152). */
       runningTurn: string | null
