@@ -93,7 +93,7 @@ export type ReviewRun = {
   durationMs?: number
   /** Set on a reviewer skipped because no changed file matches its paths, or (from round 2) because it was clean and no file changed since its last run matches them, or at most its `carryLines` lines changed, so its verdict carries forward: the reason, sent as `notApplicable`. */
   notApplicable?: string
-  /** Set on a reviewer started outside its skill's sizes or paths: what the change touches (`change`) or a ticket label (`label`). */
+  /** Set on a reviewer started outside its skill's sizes or paths: what the change touches (`change`) or a ticket label (`label`). One that neither starts repeats its last run's, else `change`. */
   trigger?: 'change' | 'label'
   /** Set on a failed run that answered clean, fixed or gone while the checkout was not the pull request's head or had uncommitted changes: why. Kept locally, never sent to Tick-it. */
   voided?: string

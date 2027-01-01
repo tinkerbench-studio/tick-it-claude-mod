@@ -264,6 +264,7 @@ test('the security base runs for what a change touches as well as for its size, 
   const own = read('.tick-it/skills/security/SKILL.md')
   assert.match(frontMatter(own), /^changes: [a-z-]+(, [a-z-]+)*$/m, 'this repository\'s security skill lists no changes')
   for (const area of /^changes: (.*)$/m.exec(frontMatter(own))[1].split(', ')) assert.ok(AREAS.includes(area), `this repository's security skill lists "${area}", which is no area`)
+  assert.match(frontMatter(own), /^labels: security$/m, 'this repository\'s security skill does not run for the security label')
   const skill = read('skills/review-agents/SKILL.md')
   for (const words of ['a ticket of any size whose change touches a security area', 'The `changes` of the `security` base is `all`', '`changes: none` for size alone']) expect(skill).toContain(words, `review-agents no longer says "${words}"`)
   const readme = read('README.md')

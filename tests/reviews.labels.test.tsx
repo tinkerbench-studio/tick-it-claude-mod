@@ -84,6 +84,30 @@ test('a labelled skill within its sizes and paths records no trigger', async ($,
   expect(run?.trigger).toBeUndefined()
 })
 
+const BLOCKED = 'BLOCKING: api/a.ts:1 broken\nVERDICT: changes'
+const triggers = (seen: ReturnType<typeof engine>) => runs(seen).filter(r => r.skill === 'security' && r.notApplicable === undefined).map(r => r.trigger)
+
+test('a reviewer kept on by its open finding after a fix left its paths is recorded with trigger change', async ($, on) => {
+  const diff = { lines: 10, changed: ['api/a.ts'] }
+  const seen = engine(on, diff, true, skill('paths: api/**'))
+  await done($, seen)
+  await finish($, seen, 0, BLOCKED)
+  diff.changed = ['docs/x.md']
+  await $.turn.complete(finishTurn(undefined, 'Fixed.') as never)
+  await finish($, seen, 1, 'VERDICT: clean')
+  expect(triggers(seen)).toEqual([undefined, 'change'])
+})
+
+test('a reviewer a label started keeps trigger label while its finding is open, though the label is removed', async ($, on) => {
+  const seen = engine(on, { lines: 10, changed: ['api/a.ts'] }, true, skill(NARROW))
+  await done($, seen, 'security')
+  await finish($, seen, 0, BLOCKED)
+  label(seen)
+  await $.turn.complete(finishTurn(undefined, 'Fixed.') as never)
+  await finish($, seen, 1, 'VERDICT: clean')
+  expect(triggers(seen)).toEqual(['label', 'label'])
+})
+
 const PRINCIPAL = { '.tick-it/skills/principal/SKILL.md': '---\nname: principal\n---\nCheck it.' }
 
 test('a label added between rounds starts the reviewer in the next round', async ($, on) => {

@@ -1493,6 +1493,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   // A skill with carryLines that was clean also carries forward while at most that many lines changed since that run, whatever files they are in; lines that cannot be counted run it.
   // Its own run's head, not the previous round's: a rerun of one reviewer, a stop or a restart leaves rounds the others never saw.
   const lastRun = (folder: string) => earlierRuns.filter(r => r.ticket === t.id && r.skill === folder && r.round < round && r.notApplicable === undefined).sort((a, b) => a.round - b.round || a.startedAt - b.startedAt).at(-1)
+  const lastTrigger = (folder: string) => earlierRuns.filter(r => r.ticket === t.id && r.skill === folder && r.trigger !== undefined).sort((a, b) => a.round - b.round || a.startedAt - b.startedAt).at(-1)?.trigger
   const changedFrom = new Map<string, string[] | null>()
   const linesFrom = new Map<string, number | null>()
   if (!first && only === undefined) {
@@ -1635,8 +1636,9 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     const pictures = isUxReviewer(folder, skill) ? await pictureHashes($, t.id) : undefined
     const summary = isUxReviewer(folder, skill) ? await changeSummaryLines($, head) : []
     const prompt = reviewPrompt({ ...t, size }, skill, round, earlier, head, change, base, context, [...checked, ...summary, ...pictureLines(earlierRuns, t.id, folder, round, pictures)])
-    // Why it runs, when its sizes or paths alone would not run it: Tick-it then counts its runs whatever its sizes.
-    const startedBy = bySize(skill) && pathsMatch(skill) ? undefined : mine.length > 0 ? ('change' as const) : labelled(skill) ? ('label' as const) : undefined
+    // Why it runs, when it is outside its sizes or paths: Tick-it then counts its runs whatever its sizes. One kept on by an open finding or an earlier review
+    // (or run by name) says what its last run said, else `change`: the ticket's change is what it is still reviewing.
+    const startedBy = bySize(skill) && pathsMatch(skill) ? undefined : mine.length > 0 ? ('change' as const) : labelled(skill) ? ('label' as const) : (lastTrigger(folder) ?? ('change' as const))
     const one: HeldReviewer = { skill: folder, ...(startedBy === undefined ? {} : { trigger: startedBy }), ...(skill.model === undefined ? {} : { model: skill.model }), prompt, description, ...(earlier.length === 0 ? {} : { earlier }), ...(isTestsReviewer({ folder, skill }) ? { limitMs: TESTS_TIME_BOX_MS } : {}), ...(pictures === undefined ? {} : { pictures }) }
     if (waitOn !== undefined && isTestsReviewer({ folder, skill })) {
       held.push(one)
