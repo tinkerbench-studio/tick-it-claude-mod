@@ -822,6 +822,12 @@ export async function spawnOnModel($: EngineInterface, input: { prompt: string; 
   return spawned.deny === undefined || alias === undefined ? spawned : spawn(alias)
 }
 
+/** The id of the agent just started, for a spawn that answered none: runs of one reviewer can share a description, so it is the listed one no saved run has. */
+export async function listedAgentId($: EngineInterface, description: string): Promise<string | undefined> {
+  const known = new Set((await read($, reviews)).map(r => r.agentId))
+  return (await $.agent.list()).find(a => a.description === description && !known.has(a.id))?.id
+}
+
 /** Starts one reviewer's subagent: the running run it makes, or the failed run of one that could not be started, with why. */
 async function spawnReviewer($: EngineInterface, t: { id: string; epic: Ticket['epic'] }, round: number, head: string | undefined, one: HeldReviewer): Promise<{ run: ReviewRun; refused?: string }> {
   const { skill: folder, model, prompt, description, earlier, limitMs, pictures, trigger } = one
@@ -841,7 +847,7 @@ async function spawnReviewer($: EngineInterface, t: { id: string; epic: Ticket['
   }
   if (spawned.deny !== undefined) return failed(model ?? 'none', spawned.deny)
   // Core answers the id; where a hook answered the spawn without it, the agent list still names the run.
-  const agentId = spawned.agentId ?? (await $.agent.list()).find(a => a.description === description)?.id
+  const agentId = spawned.agentId ?? (await listedAgentId($, description))
   if (agentId === undefined) return failed(spawned.model ?? model ?? 'none', 'started, but Claude Code did not say which agent it is')
   return { run: { agentId, ticket: t.id, epic: t.epic, round, skill: folder, model: spawned.model ?? model ?? 'none', startedAt, status: 'running', prompt, description, claudeSession: await $.session.id(), ...why, ...(head === undefined ? {} : { headSha: head }), ...(earlier === undefined ? {} : { earlier }), ...(limitMs === undefined ? {} : { limitMs }), ...(pictures === undefined ? {} : { pictures }) } }
 }
@@ -2543,7 +2549,7 @@ async function rerunReviewers($: EngineInterface, s: Steward, runs: ReviewRun[],
     // No checkout to run it in: the round is read by the mod's own rules, as when none can start.
     if (checkout === null) continue
     const spawned = await spawnOnModel($, { prompt: last.prompt, description, subagentType: 'general-purpose', model: last.model, ...(checkout === undefined ? {} : { cwd: checkout }) })
-    const agentId = spawned.deny === undefined ? (spawned.agentId ?? (await $.agent.list()).find(a => a.description === description && a.id !== last.agentId)?.id) : undefined
+    const agentId = spawned.deny === undefined ? (spawned.agentId ?? (await listedAgentId($, description))) : undefined
     if (agentId === undefined) continue
     fresh.push({ ...last, description, agentId, model: spawned.model ?? last.model, startedAt: await $.clock.now(), status: 'running', retry: true, kept: undefined, failure: undefined, tail: undefined, timeBox: undefined, blocking: undefined, optional: undefined, findings: undefined, items: undefined, verdicts: undefined, report: undefined, usage: undefined, costUsd: undefined, durationMs: undefined })
   }
