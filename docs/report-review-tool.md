@@ -66,7 +66,7 @@ An accepted call is kept on the run (in `$.state`, not a module variable, which 
 
 Its answer is read by the text parser, as today: `BLOCKING:`, `OPTIONAL:`, `FINDING:` and `VERDICT:` lines, the one ask for a missing verdict line, the correction for `changes` over optional findings only, and the one rerun of a failed run. A reviewer that never learnt of the tool, or whose call was refused, loses nothing.
 
-One guard: if a call derives clean but the answer has a `BLOCKING:` line, read the answer as text, so the tool can never turn a written blocker into a clean round.
+One guard: if a call derives clean but the answer has a written blocker, read the answer as text, so the tool can never turn a written blocker into a clean round. A written blocker is what blocks a text report today: a `BLOCKING:` line `readFindings` keeps, or a `FINDING: <number> open` line `readVerdicts` reads (`hooks/reviews.ts`), whether the call marked that finding `fixed` or `gone` or left it out.
 
 ## Recommendation: build it
 
