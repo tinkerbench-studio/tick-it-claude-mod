@@ -1,6 +1,7 @@
 ---
 name: ux-evidence
 base: ux-evidence
+paths: [[design.uiPaths]]
 ---
 
 How this repository makes the evidence:
