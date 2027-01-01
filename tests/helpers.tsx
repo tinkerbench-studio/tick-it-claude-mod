@@ -88,6 +88,8 @@ export type Seen = {
   /** Agents whose turns have ended, and those of them still working: waiting for a background command of their own. */
   ended?: string[]
   waiting?: string[]
+  /** The spawn answers no agentId, as when a hook answers it without one: only the agent list names the run. */
+  spawnWithoutId?: boolean
   /** Moves the engine's clock on by this many milliseconds, so a test spaces its turns (the gaps, the hour, the time limit). */
   advance: (ms: number) => void
 }
@@ -463,7 +465,7 @@ export const engine = (
     const agentId = `agent-${seen.spawned.length + 1}`
     seen.background[agentId] = (e as { background?: boolean }).background
     seen.spawned.push({ prompt: e.prompt, model: e.model, agentId, description: e.description, ...(e.cwd === undefined ? {} : { cwd: e.cwd }) })
-    return { model: e.model ?? 'claude-opus-5-5', agentId }
+    return { model: e.model ?? 'claude-opus-5-5', ...(seen.spawnWithoutId === true ? {} : { agentId }) }
   })
   on('agent.list', () => ({
     value: [...seen.spawned.map(s => ({ id: s.agentId, description: s.description })), ...(seen.listedExtra ?? []).map(id => ({ id, description: id }))].filter(a => !(seen.unlisted ?? []).includes(a.id)).map(a => ({ ...a, type: 'general-purpose', status: seen.waiting?.includes(a.id) === true ? ('waiting' as const) : seen.ended?.includes(a.id) === true ? ('completed' as const) : ('running' as const), spawnedBy: 'tick-it' })),

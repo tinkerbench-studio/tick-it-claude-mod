@@ -4,7 +4,7 @@ import type { ReviewRun, ReviewUsage, Steward, WorkRun } from '../types'
 import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS, RERUN_TOOL, STOP_CODES, KEEP_REVIEWS } from './state'
 import { findCurrent, refreshPullRequest, statusOnTickit, showStatus } from './board'
 import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish, stopHeartbeat, parkOnQuestion, handOverQuestionAnswer, releaseHold } from './work'
-import { gaveVerdict, stillWorking, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, costOf, openVerdictLines, checkoutProblem, readFindings, readQuestions, readVerdicts, parseFinding, readImpact, saveReviews, setSteward, stopReview, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere, askForTurn, headMovedSinceReview, offerBreakdown, recordedReviews, lastRecordedRound, otherReviewingSession, spawnOnModel } from './reviews'
+import { gaveVerdict, stillWorking, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, costOf, openVerdictLines, checkoutProblem, readFindings, readQuestions, readVerdicts, parseFinding, readImpact, saveReviews, setSteward, stopReview, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere, askForTurn, headMovedSinceReview, offerBreakdown, recordedReviews, lastRecordedRound, otherReviewingSession, spawnOnModel, listedAgentId } from './reviews'
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
 import { checkoutDir, runThere } from './tickit'
@@ -649,9 +649,7 @@ export const registerTurn: Register = on => {
         const ask = run.asked !== true && missingVerdict(answer, e.reason)
         const checkout = await checkoutDir($)
         const spawned = await spawnOnModel($, { ...(typeof checkout === 'string' ? { cwd: checkout } : {}), prompt: ask ? askVerdict(answer) : optionalOnly(answer, e.reason, blockingCount) ? correction(run.prompt) : run.prompt, description, subagentType: 'general-purpose', model: run.model })
-        // Every run of this ticket has the same description, so the agent found by it is one no saved run has.
-        const known = new Set((await read($, reviews)).map(r => r.agentId))
-        const agentId = spawned.deny === undefined ? (spawned.agentId ?? (await $.agent.list()).find(a => a.description === description && !known.has(a.id))?.id) : undefined
+        const agentId = spawned.deny === undefined ? (spawned.agentId ?? (await listedAgentId($, description))) : undefined
         if (agentId !== undefined) {
           retry = { ...run, description, agentId, model: spawned.model ?? run.model, startedAt: started, status: 'running', ...(ask ? { asked: true as const, retry: undefined } : { retry: true as const, asked: undefined }), failure: undefined, tail: undefined, blocking: undefined, optional: undefined, findings: undefined, items: undefined, verdicts: undefined, report: ask ? reportFile : undefined, usage: undefined, costUsd: undefined, durationMs: undefined }
         } else notRetried = { why: 'spawn-refused', error: (spawned.deny ?? 'no agent id').replace(/[^A-Za-z0-9_.:#/,-]+/g, '_').slice(0, 100) }
