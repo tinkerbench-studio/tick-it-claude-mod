@@ -257,36 +257,59 @@ test('the brief tells Claude to ask Tick-it for the branch name and reuse an exi
   for (const word of ['get_branch_name', 'do not open a new pull request', 'git ls-remote --heads origin', 'Do not invent a branch name']) expect(text.includes(word), `the brief (mod/hooks/board.ts) no longer says "${word}"; branchLine in apps/mcp/src/sessions.ts uses it, so change both together`).toBe(true)
 })
 
-// The five phrases tick-it's apps/mcp/test/sessions.test.ts ('says the budget words with a budget set', its withBudget loop) asserts of the start message.
-const BUDGET_WORDS = ["The review budget for this ticket's size is $5", 'ceiling of 4 rounds', 'run another round while blocking findings are open, spend is under budget and rounds are under the ceiling', "read the ticket's reviewSpend with get_ticket", 'would clearly overshoot the remaining budget']
+// The mod leaves these out on purpose (TCM-236): the five budget phrases tick-it's apps/mcp/test/sessions.test.ts ('says the budget words with a budget set', its withBudget loop)
+// asserts of the start message, and the words that send the session to set_needs_human at the budget. The mod runs the rounds and stops at the budget itself
+// (tests/reviews.budget.test.tsx). The start message of a session without the mod keeps them, so they are not to be brought back here to keep the two in step.
+const LEFT_OUT = [
+  "The review budget for this ticket's size",
+  'ceiling of 4 rounds',
+  'run another round while blocking findings are open, spend is under budget and rounds are under the ceiling',
+  "read the ticket's reviewSpend with get_ticket",
+  'would clearly overshoot the remaining budget',
+  'reviewSpend',
+  'call set_needs_human with kind no-clean-round and a note naming the budget',
+]
 
-test('with a budget of $5 and 4 rounds the brief says the five budget phrases', () => {
-  const t = { id: 'TCK-2', title: 'Two', epic: 'E', size: 'XS' as const, status: 'Ready' as const, acceptance: ['a'] }
-  const text = brief(t, [], '', [], [], null, null, 5, 4)
-  for (const word of BUDGET_WORDS) expect(text.includes(word), word).toBe(true)
-  expect(text).toContain('If reviewSpend is null (you cannot see costs), go by the round ceiling alone')
-})
-
-test('with no budget the brief has neither "reviewSpend" nor "review budget"', () => {
-  const t = { id: 'TCK-2', title: 'Two', epic: 'E', size: 'XS' as const, status: 'Ready' as const, acceptance: ['a'] }
-  for (const text of [brief(t), brief(t, [], '', [], [], null, null, null, 4)]) {
-    expect(text).not.toContain('reviewSpend')
-    expect(text).not.toContain('review budget')
-  }
-})
-
-test("taking a ticket whose get_mod_config gives a budget and rounds briefs Claude with them, and one with no budget says nothing of it", async ($, on) => {
+test('taking a ticket with a budget and rounds briefs Claude with no round or budget instruction (TCM-236)', async ($, on) => {
   const config = { sizeBudgets: { XS: 11, S: 22, M: 33, L: 44 }, defaultReviewRounds: { XS: 2, S: 3, M: 5, L: 6 }, maxReviewRounds: 10, briefLines: { memories: 'm', memoryTools: 't', deferredTools: 'd', done: 'x', branch: 'b', addToTicket: ['a'] } }
-  const net: Net = { modConfig: { ...config, reviewRounds: 4, reviewBudget: 5 } }
-  engine(on, { lines: 12 }, true, {}, net)
+  engine(on, { lines: 12 }, true, {}, { modConfig: { ...config, reviewRounds: 4, reviewBudget: 5 } })
   await start($)
   const taken = await $.command.run({ ...RUN, command: 'tick-it', args: 'take tck-143' })
-  for (const word of BUDGET_WORDS) expect(JSON.stringify(taken.context), word).toContain(JSON.stringify(word).slice(1, -1))
-  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' }).catch(() => undefined)
-  net.modConfig = { ...config, reviewRounds: 4, reviewBudget: null }
-  const other = await $.command.run({ ...RUN, command: 'tick-it', args: 'take tck-147' })
-  expect(JSON.stringify(other.context)).not.toContain('reviewSpend')
-  expect(JSON.stringify(other.context)).not.toContain('review budget')
+  const text = taken.context?.[0] ?? ''
+  expect(text).toContain('You are working on ticket TCK-143')
+  for (const word of LEFT_OUT) expect(text.includes(word), word).toBe(false)
+})
+
+test('each acceptance line carries its item id, and the brief does not send the session to get_ticket for them (TCM-236)', () => {
+  const t = { id: 'TCK-2', title: 'Two', epic: 'E', size: 'XS' as const, status: 'Ready' as const, acceptance: ['It saves', 'It loads'] }
+  // The items in another order than the lines: each line takes the id of its own text.
+  const text = brief({ ...t, acceptanceItems: [{ id: 'c2', text: 'It loads', checked: false }, { id: 'c1', text: 'It saves', checked: false }] })
+  expect(text).toContain('Acceptance:\n- It saves (item id c1)\n- It loads (item id c2)\n')
+  expect(text).toContain('with its own id (given at the end of its line above)')
+  expect(text).not.toContain('get_ticket lists them in acceptanceItems')
+  // Two checks worded the same keep their own ids.
+  const twice = brief({ ...t, acceptance: ['It saves', 'It saves'], acceptanceItems: [{ id: 'c1', text: 'It saves', checked: false }, { id: 'c2', text: 'It saves', checked: false }] })
+  expect(twice).toContain('- It saves (item id c1)\n- It saves (item id c2)\n')
+})
+
+test('without item ids the acceptance lines are as before and get_ticket lists the ids (TCM-236)', () => {
+  const t = { id: 'TCK-2', title: 'Two', epic: 'E', size: 'XS' as const, status: 'Ready' as const, acceptance: ['It saves', 'It loads'] }
+  const text = brief(t)
+  expect(text).toContain('Acceptance:\n- It saves\n- It loads\n')
+  expect(text).toContain('with its own id (get_ticket lists them in acceptanceItems)')
+  expect(text).not.toContain('item id')
+  // An item for only one of the lines: that line has its id, and get_ticket still lists the others.
+  const part = brief({ ...t, acceptanceItems: [{ id: 'c1', text: 'It saves', checked: false }] })
+  expect(part).toContain('- It saves (item id c1)\n- It loads\n')
+  expect(part).toContain('get_ticket lists them in acceptanceItems')
+})
+
+test('taking a ticket Tick-it gave item ids puts them on its acceptance lines (TCM-236)', async ($, on) => {
+  const seen = engine(on, { lines: 12 })
+  Object.assign(seen.server.find(t => t.key === 'TCK-143')!, { acceptance: ['It saves'], acceptanceItems: [{ id: 'c1', text: 'It saves', checked: false }] })
+  await start($)
+  const taken = await $.command.run({ ...RUN, command: 'tick-it', args: 'take tck-143' })
+  expect(taken.context?.[0]).toContain('- It saves (item id c1)\n')
 })
 
 test('the brief names the security areas and the skill to load before writing code in one', () => {

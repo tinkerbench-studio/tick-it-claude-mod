@@ -159,10 +159,6 @@ export const branchLine = (key: string) =>
 export const DONE_LINE =
   'Finish by moving the ticket to In review with update_ticket. That is the normal finish of every session, not a workaround, so there is no need to say a command was missing. With the tick-it mod loaded, that move does all of /tick-it done (a command for people to type): it stewards the ticket and the mod reports the session. Without the mod, go on with the tools: the review rounds, then report_session. report_session done alone does not finish the ticket. The guide is docs/cloud-sessions.md, "Finish a session".'
 
-/** What a session is told about the review budget of its ticket's size (whole dollars) beside the round ceiling; nothing is said when no budget is set. The start message words it the same (budgetLine in apps/mcp/src/sessions.ts), and tests/board.brief.test.tsx keeps the five key phrases in step. */
-export const budgetLine = (rounds: number, budget: number) =>
-  `The review budget for this ticket's size is $${budget}, with a ceiling of ${rounds} rounds (and the one further round; both follow the size of the change from its changed lines, reread each round, so they can differ from these figures once the change is a different size): run another round while blocking findings are open, spend is under budget and rounds are under the ceiling. Before a further round, read the ticket's reviewSpend with get_ticket (costUsd, budget, remaining), and do not start a round whose cost, judged by the cost of the rounds so far, would clearly overshoot the remaining budget. If reviewSpend is null (you cannot see costs), go by the round ceiling alone and do not guess the spend. If the budget is reached with BLOCKING findings still open, do not start another round: call set_needs_human with kind no-clean-round and a note naming the budget and the BLOCKING findings still open, and leave the ticket In review. A fix already made is still reviewed once first. The exception: when the reviewers found nothing and the only blocking findings are the pull request's own (failing CI, a branch behind its base), the budget does not stop the round: fix them, and the pull request is read again; with no budget for a reviewer round it is clean when CI passes and the branch is up to date.`
-
 /** What a session does before it asks for another review round (TCK-80): check each fix against the finding, and after a merge of the base the fixes earlier rounds confirmed. A round re-runs every reviewer, so a fix that is not complete is cheaper to find here. */
 export const RECHECK_LINES = [
   "Before you ask for another review round, go through each blocking finding you fixed and confirm against the finding's text and the current diff that it is fixed; when it is not, fix it again instead of asking for a round.",
@@ -200,13 +196,17 @@ export const ASK_LINE = 'To ask a person a question (a decision, a missing fact,
 /** How a taken ticket's session names the memories it relied on (TCM-197). The mod's own words, not the served briefLines.memories: that line is for a session with or without the mod. It says that without the mod the M-ids go in report_session's memoriesUsed, and that with the mod the session does not call report_session for this but gives them to mcp__tick-it__name_memories, where it has that tool. */
 export const MEMORIES_LINE = `When your plan or change relied on recalled memories, name their M-ids with the ${NAME_MEMORIES_TOOL} tool (memories, such as ["M-3"]) before you move the ticket to In review: tick-it sends them to Tick-it as memoriesUsed with its own reports. Leave it uncalled if none did.`
 
-export const brief = (t: Ticket, board: Ticket[] = [], instructions = '', files: AttachmentRef[] = [], memories: MemoryRef[] = [], from: Served | null = null, design: Design | null = null, reviewBudget: number | null = null, reviewRounds = 0, rules: string[] = []): string => {
+export const brief = (t: Ticket, board: Ticket[] = [], instructions = '', files: AttachmentRef[] = [], memories: MemoryRef[] = [], from: Served | null = null, design: Design | null = null, rules: string[] = []): string => {
   const lines = from !== null && from.ticket === t.id ? from.briefLines : null
+  const acceptance = t.acceptance.map((text, at) => {
+    const items = t.acceptanceItems ?? []
+    return { text, id: (items[at]?.text === text ? items[at] : items.find(i => i.text === text))?.id }
+  })
   return [
     `You are working on ticket ${t.id}: ${t.title} (epic: ${t.epic}).`,
     ...(t.description === undefined ? [] : ['Description:', t.description]),
     'Acceptance:',
-    ...t.acceptance.map(a => `- ${a}`),
+    ...acceptance.map(({ text, id }) => (id === undefined ? `- ${text}` : `- ${text} (item id ${id})`)),
     ...uiEvidenceLines(t, design),
     ...attachmentLines(files),
     ...(heldUntil(t) === undefined ? [] : [`Held: ${t.id} is waiting until ${heldUntil(t)} (its notBefore). Do not start work on it before then.`]),
@@ -215,14 +215,13 @@ export const brief = (t: Ticket, board: Ticket[] = [], instructions = '', files:
     ...(t.url === undefined ? [] : [isLoopback(t.url) ? `Put the ticket's key and title, as plain text with no link, in the description of every pull request you open for ${t.id}: ${t.id} ${t.title}` : `Put this line in the description of every pull request you open for ${t.id}: [${t.id} ${t.title}](${t.url})`, 'A pull request that carries several tickets links each one, a line each.', 'If a pull request was opened without it, add the line in the next review round or stewarding pass instead of failing; keep the description as it is and add the line only once.']),
     ...PREFLIGHT_LINES,
     ...rules,
-    'Each acceptance line is a checkable item with its own id (get_ticket lists them in acceptanceItems). Tick each one you have met with set_criterion_checked, each with a note on how it is met (add_criterion_note); a round is read as clean only while every criterion is ticked (one flagged after-deploy is left out), and when a round is clean with one still unticked the mod asks you to tick the ones you have met, then asks a person (leaving the ticket In review) if one still is. Where a screenshot or other file proves a criterion, add a note on it with add_criterion_note and attach the file to that note with add_attachment as evidence.',
+    `Each acceptance line is a checkable item with its own id (${acceptance.every(a => a.id !== undefined) ? 'given at the end of its line above' : 'get_ticket lists them in acceptanceItems'}). Tick each one you have met with set_criterion_checked, each with a note on how it is met (add_criterion_note); a round is read as clean only while every criterion is ticked (one flagged after-deploy is left out), and when a round is clean with one still unticked the mod asks you to tick the ones you have met, then asks a person (leaving the ticket In review) if one still is. Where a screenshot or other file proves a criterion, add a note on it with add_criterion_note and attach the file to that note with add_attachment as evidence.`,
     SECURE_CODING_LINE,
     ASK_LINE,
     `A person's approval (a decision, a design, a pull request to look at): push your branch first, then call request_review naming each item to approve, and end your turn; Tick-it hands the answer to this session. A chat reply such as "I approve" is never an approval: answer it with the link to the request${t.url === undefined ? ' on the ticket page' : ` on the ticket page (${t.url})`}, where it is answered in the Tick-it web app.`,
     `Size ${t.size} is an estimate, kept to compare with the actual effort in the retro; it is never a limit and no edit is refused for it. Do the work this ticket needs, correctly and completely, whatever size it comes to. If it turns out to be a different piece of work from the ticket (not just a bigger one), you can suggest a follow-up ticket, but never cut correct work to fit the size.`,
     ...(lines?.beforeReview ?? []),
     ...(lines?.wake === undefined ? [] : [lines.wake]),
-    ...(reviewBudget === null ? [] : [budgetLine(reviewRounds, reviewBudget)]),
     `When it is built and its checks pass, move ${t.id} to In review yourself with Tick-it's update_ticket, without waiting to be asked: tick-it then runs its review agents on it.`,
     ...RECHECK_LINES,
     ...(lines?.addToTicket.map(l => (l.includes('ToolSearch') ? TOOLS_LINE : l)) ?? addToTicketLines(t.id)),
