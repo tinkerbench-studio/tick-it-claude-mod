@@ -1798,9 +1798,10 @@ export async function reviewAgain($: EngineInterface, byTickit = false): Promise
   const idle = parked || (s.phase !== 'fixing' && s.fixing !== true)
   const note = `Round ${s.round + 1} starts when this turn ends.`
   await update($, lastDecision, () => null)
-  // A held prompt already says whether it asks for a helper; findings a stop left unsent are decided here.
+  // A held prompt already says whether it asks for a helper, and so does the one a running fix turn was given when r sends nothing new; findings a stop left unsent are decided here.
+  const asked = s.heldAsk !== undefined || (!idle && s.unfixed === undefined)
   const ticket = (await read($, tickets)).find(one => one.id === s.ticket)
-  const helper = s.heldAsk !== undefined ? s.helper === true : s.unfixed !== undefined && ticket !== undefined && (await wantsHelper($, s.ticket, await actualSizeOf($, ticket)))
+  const helper = asked ? s.helper === true : s.unfixed !== undefined && ticket !== undefined && (await wantsHelper($, s.ticket, await actualSizeOf($, ticket)))
   // With no turn running a held prompt (TCK-169) goes now; with one running it stays, and that turn's end sends it.
   await setSteward($, { ...withoutStopMarks(s), heldAsk: idle ? undefined : s.heldAsk, phase: 'fixing', ticking: false, helper, maxRounds: Math.max(s.maxRounds, s.round + 1), note })
   // With no fix turn running, nothing would end: a turn of nothing to fix carries the next round in.

@@ -110,25 +110,75 @@ test('the helper’s set_needs_human decide-finding stops the steward, as the se
   expect(seen.spawned).toHaveLength(spawned)
 })
 
-test('findings a stop left unsent are asked of a helper when r sends them', async ($, on) => {
-  const waits: (() => void)[] = []
-  on('clock.every', () => new Promise<{ value: undefined }>(resolve => void waits.push(() => resolve({ value: undefined }))) as never)
-  const both = { ...skills(ON), '.tick-it/skills/tests/SKILL.md': '---\nname: tests\nmodel: claude-sonnet-5-5\n---\nRead the CI result.' }
-  const seen = engine(on, { lines: LINES.M }, true, both, { pullRequests: [{ number: 12, state: 'open', draft: false, ci: 'pending', behind: false, headSha: 'ab12'.repeat(10) }] })
+for (const [name, size, config, asks] of [
+  ['an M change with the setting are asked of a helper', 'M', ON, true],
+  ['an S change get the prompt without one', 'S', ON, false],
+  ['a repository without the setting get the prompt without one', 'M', undefined, false],
+] as const)
+  test(`findings a stop left unsent, of ${name}, when r sends them`, async ($, on) => {
+    const waits: (() => void)[] = []
+    on('clock.every', () => new Promise<{ value: undefined }>(resolve => void waits.push(() => resolve({ value: undefined }))) as never)
+    const both = { ...skills(config), '.tick-it/skills/tests/SKILL.md': '---\nname: tests\nmodel: claude-sonnet-5-5\n---\nRead the CI result.' }
+    const seen = engine(on, { lines: LINES[size] }, true, both, { pullRequests: [{ number: 12, state: 'open', draft: false, ci: 'pending', behind: false, headSha: 'ab12'.repeat(10) }] })
+    await start($)
+    await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+    await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+    await $.turn.complete(finishTurn('agent-1', 'BLOCKING: hooks/a.ts:1 wrong'))
+    seen.advance(60 * 60_000)
+    for (const pass of waits.splice(0)) pass()
+    await new Promise(resolve => setTimeout(resolve, 30))
+    expect(seen.submitted).toEqual([])
+    const pane = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+    await pane.press({ key: 'review-again' })
+    expect(seen.submitted).toHaveLength(1)
+    expect(seen.submitted[0]).toContain('hooks/a.ts:1 wrong')
+    expect(seen.submitted[0]?.endsWith(`\n${FIX_HELPER}`)).toBe(asks)
+    expect(seen.submitted[0]?.includes('helper')).toBe(asks)
+    const { agentId } = (await helper($)) as { agentId: string }
+    expect(seen.background[agentId] === false).toBe(asks)
+  })
+
+for (const [name, presses] of [
+  ['r', ['review-again']],
+  ['s and then r', ['stop-stewarding', 'review-again']],
+] as const)
+  test(`${name} while a helper’s fix is under way keeps its subagent the helper`, async ($, on) => {
+    const seen = await blocked($, on, LINES.M, ON)
+    const pane = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
+    for (const key of presses) await pane.press({ key })
+    // Nothing new is asked: the running turn still holds the prompt that asked for the helper.
+    expect(seen.submitted).toHaveLength(1)
+    const { agentId } = (await helper($)) as { agentId: string }
+    expect(seen.background[agentId]).toBe(false)
+    await $.turn.complete(finishTurn(agentId, 'Done.'))
+    expect(fixRuns(seen)).toHaveLength(1)
+  })
+
+test('a helper’s fix that is not pushed gets the push prompt, which asks for no helper, and the round starts once it is pushed', async ($, on) => {
+  const head = 'ab12'.repeat(10)
+  const old = 'cd34'.repeat(10)
+  const branch = 'tck-143-picker'
+  const pr = (headSha: string) => [{ number: 12, state: 'open', draft: false, ci: 'success', headSha, branch }]
+  const diff: { lines: number; changed: string[]; remoteBranches: Record<string, string> } = { lines: LINES.M, changed: ['hooks/a.ts'], remoteBranches: { [branch]: old } }
+  const net = { pullRequests: pr(head) }
+  const seen = engine(on, diff, true, skills(ON), net)
   await start($)
   await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
   await $.turn.complete(finishTurn('agent-1', 'BLOCKING: hooks/a.ts:1 wrong'))
-  seen.advance(60 * 60_000)
-  for (const pass of waits.splice(0)) pass()
-  await new Promise(resolve => setTimeout(resolve, 30))
-  expect(seen.submitted).toEqual([])
-  const pane = await $.ui.mount({ plugin: 'tick-it', surface: 'terminal', ...PANE })
-  await pane.press({ key: 'review-again' })
-  expect(seen.submitted).toHaveLength(1)
-  expect(seen.submitted[0]?.endsWith(`\n${FIX_HELPER}`)).toBe(true)
-  const { agentId } = (await helper($)) as { agentId: string }
-  expect(seen.background[agentId]).toBe(false)
+  net.pullRequests = pr(old)
+  expect(await recordedAsFix($, seen)).toBe(1)
+  await $.turn.complete(finishTurn(undefined, 'Fixed, not pushed.'))
+  expect(seen.submitted).toHaveLength(2)
+  expect(seen.submitted[1]).toContain('does not start yet')
+  expect(seen.submitted[1]).toContain('commit it and push')
+  expect(seen.submitted[1]).not.toContain('helper')
+  expect(await recordedAsFix($, seen)).toBe(0)
+  const before = seen.spawned.length
+  diff.remoteBranches = { [branch]: head }
+  await $.turn.complete(finishTurn(undefined, 'Pushed.'))
+  expect(seen.spawned).toHaveLength(before + 1)
+  expect(seen.spawned.at(-1)?.description).toBe('tick-it review: principal on TCK-143, round 2')
 })
 
 /** Spawns a subagent and ends its turn: how many fix runs that added. */
