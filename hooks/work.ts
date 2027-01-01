@@ -7,7 +7,7 @@ import { BREAKDOWN_SUGGESTION, STARTED_KEY, REPORT_EVERY_MS, answeredIds, REPORT
 import type { StopCode } from './state'
 import { sendTickit, callTickit, boundLimit, repositoryHere, originHere, checkoutBelow, sameRepository, checkoutDir, noCheckoutText, pathThere, runThere } from './tickit'
 import type { Called } from './tickit'
-import { findCurrent, changeTicket, showStatus, save, fromRemote, readTicket, heldUntil } from './board'
+import { findCurrent, changeTicket, showStatus, save, fromRemote, readTicket, heldUntil, linkLine } from './board'
 import type { RemoteTicket } from './board'
 import { findSkills, setSteward, stopReview, hereRuns } from './reviews'
 import { reportAgents } from './outbox'
@@ -926,8 +926,9 @@ async function defaultBranches($: EngineInterface): Promise<string[]> {
 
 /**
  * Tells Tick-it the branch the ticket was built on and, if one is open, its pull
- * request (from gh), so GitHub's events about it reach the ticket. Best effort:
- * with no gh, the branch alone still ties a later pull request to it.
+ * request (from gh), so GitHub's events about it reach the ticket, and adds the
+ * ticket's link line to that pull request's body. Best effort: with no gh, the
+ * branch alone still ties a later pull request to it.
  */
 export async function recordPullRequest($: EngineInterface, ticket: string) {
   const repository = await repositoryHere($)
@@ -943,7 +944,28 @@ export async function recordPullRequest($: EngineInterface, ticket: string) {
   } catch {
     // Not JSON: no pull request to record.
   }
+  number = (await addLinkLine($, repository, branch, ticket).catch(() => undefined)) ?? number
   await sendLink($, { repository, key: ticket, branch, ...(number === undefined ? {} : { number }) })
+}
+
+/**
+ * Appends the ticket's link line to the body of the branch's open pull request unless the body has it (TCM-238), and returns
+ * that pull request's number. REST through gh api, as a cloud session refuses `gh pr view` and `gh pr edit` (GraphQL). An edit
+ * GitHub refuses changes nothing and is not retried here: the next record of the pull request tries again.
+ */
+async function addLinkLine($: EngineInterface, repository: string, branch: string, ticket: string): Promise<number | undefined> {
+  const t = (await read($, tickets)).find(one => one.id === ticket)
+  const line = t === undefined ? undefined : linkLine(t)
+  if (line === undefined) return
+  const listed = await runThere($, ['gh', 'api', '-X', 'GET', `repos/${repository}/pulls`, '-f', `head=${repository.split('/')[0]}:${branch}`, '-f', 'state=open'])
+  const [open] = JSON.parse(listed.stdout) as { number?: unknown; body?: unknown }[]
+  if (typeof open?.number !== 'number') return
+  const body = typeof open.body === 'string' ? open.body : ''
+  if (!body.includes(line)) {
+    const gap = body === '' ? '' : body.endsWith('\n') ? '\n' : '\n\n'
+    await runThere($, ['gh', 'api', '-X', 'PATCH', `repos/${repository}/pulls/${open.number}`, '--input', '-'], { stdin: JSON.stringify({ body: `${body}${gap}${line}` }) }).catch(() => undefined)
+  }
+  return open.number
 }
 
 export async function saveUnlinked($: EngineInterface, list: PendingLink[]) {
