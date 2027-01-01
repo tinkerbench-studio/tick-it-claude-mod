@@ -54,7 +54,7 @@
     { "tool": "remove_attachment", "args": { "repository": "acme/web-app", "id": "att1" } }
   ],
   "answers": [
-    { "tool": "get_mod_config", "answer": { "sizeBudgets": { "S": 100 }, "defaultReviewRounds": { "S": 3 }, "maxReviewRounds": 6, "reviewRounds": 3, "reviewBudget": 3, "minModVersion": "0.1.0", "notice": null, "briefLines": { "memoryTools": "t", "deferredTools": "d", "done": "x", "branch": "b", "addToTicket": ["a"] } } },
+    { "tool": "get_mod_config", "answer": { "sizeBudgets": { "S": 100 }, "defaultReviewRounds": { "S": 3 }, "maxReviewRounds": 6, "reviewRounds": 3, "reviewRoundBound": null, "reviewBudget": 3, "minModVersion": "0.1.0", "notice": null, "briefLines": { "memoryTools": "t", "deferredTools": "d", "done": "x", "branch": "b", "addToTicket": ["a"] } } },
     { "tool": "get_repository_settings", "answer": { "instructions": "", "autoMerge": true, "reviewRounds": { "S": 3 } } },
     { "tool": "list_tickets", "answer": { "tickets": [{ "key": "TCK-143", "title": "Persist checkout step", "epic": "One-page checkout", "size": "XS", "status": "Ready", "assignee": null, "notBefore": null }, { "key": "TCK-144", "title": "Checkout summary", "epic": "One-page checkout", "size": "S", "status": "Ready", "assignee": null, "notBefore": "2999-12-01T09:00:00Z" }], "nextCursor": "50" } },
     { "tool": "list_milestones", "answer": { "milestones": [{ "title": "Launch", "dueOn": null, "epics": [{ "title": "One-page checkout", "tickets": 3, "done": 1 }], "tickets": 3, "done": 1 }] } },

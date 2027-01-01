@@ -40,6 +40,14 @@ test('the get_mod_config answer records notice, which the mod reads and shows', 
   assert.match(source, /v\.notice/)
 })
 
+test('the get_mod_config answer records reviewRoundBound, which the mod reads, and the README no longer says it is left out', () => {
+  const answer = fixtures.answers.find(a => a.tool === 'get_mod_config').answer
+  assert.ok('reviewRoundBound' in answer, 'reviewRoundBound is missing from the get_mod_config answer')
+  assert.match(source, /v\.reviewRoundBound/)
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
+  assert.doesNotMatch(readme, /reviewRoundBound` is left out/)
+})
+
 test('the board is read slim and get_ticket names the parts it reads (a reply over 50,000 characters never reaches the mod)', () => {
   const lists = fixtures.calls.filter(c => c.tool === 'list_tickets')
   assert.ok(lists.length > 0)
