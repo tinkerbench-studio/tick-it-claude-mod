@@ -202,6 +202,9 @@ export const brief = (t: Ticket, board: Ticket[] = [], instructions = '', files:
     const items = t.acceptanceItems ?? []
     return { text, id: (items[at]?.text === text ? items[at] : items.find(i => i.text === text))?.id }
   })
+  const without = acceptance.filter(a => a.id === undefined).length
+  // No line with an id (or no line at all) keeps the words of before; with only some, get_ticket is named for the others alone.
+  const idsFrom = without === acceptance.length ? 'get_ticket lists them in acceptanceItems' : without === 0 ? 'given at the end of its line above' : 'given at the end of its line above; for a line with none there, get_ticket lists it in acceptanceItems'
   return [
     `You are working on ticket ${t.id}: ${t.title} (epic: ${t.epic}).`,
     ...(t.description === undefined ? [] : ['Description:', t.description]),
@@ -215,7 +218,7 @@ export const brief = (t: Ticket, board: Ticket[] = [], instructions = '', files:
     ...(t.url === undefined ? [] : [isLoopback(t.url) ? `Put the ticket's key and title, as plain text with no link, in the description of every pull request you open for ${t.id}: ${t.id} ${t.title}` : `Put this line in the description of every pull request you open for ${t.id}: [${t.id} ${t.title}](${t.url})`, 'A pull request that carries several tickets links each one, a line each.', 'If a pull request was opened without it, add the line in the next review round or stewarding pass instead of failing; keep the description as it is and add the line only once.']),
     ...PREFLIGHT_LINES,
     ...rules,
-    `Each acceptance line is a checkable item with its own id (${acceptance.every(a => a.id !== undefined) ? 'given at the end of its line above' : 'get_ticket lists them in acceptanceItems'}). Tick each one you have met with set_criterion_checked, each with a note on how it is met (add_criterion_note); a round is read as clean only while every criterion is ticked (one flagged after-deploy is left out), and when a round is clean with one still unticked the mod asks you to tick the ones you have met, then asks a person (leaving the ticket In review) if one still is. Where a screenshot or other file proves a criterion, add a note on it with add_criterion_note and attach the file to that note with add_attachment as evidence.`,
+    `Each acceptance line is a checkable item with its own id (${idsFrom}). Tick each one you have met with set_criterion_checked, each with a note on how it is met (add_criterion_note); a round is read as clean only while every criterion is ticked (one flagged after-deploy is left out), and when a round is clean with one still unticked the mod asks you to tick the ones you have met, then asks a person (leaving the ticket In review) if one still is. Where a screenshot or other file proves a criterion, add a note on it with add_criterion_note and attach the file to that note with add_attachment as evidence.`,
     SECURE_CODING_LINE,
     ASK_LINE,
     `A person's approval (a decision, a design, a pull request to look at): push your branch first, then call request_review naming each item to approve, and end your turn; Tick-it hands the answer to this session. A chat reply such as "I approve" is never an approval: answer it with the link to the request${t.url === undefined ? ' on the ticket page' : ` on the ticket page (${t.url})`}, where it is answered in the Tick-it web app.`,

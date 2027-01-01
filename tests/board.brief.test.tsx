@@ -301,7 +301,10 @@ test('without item ids the acceptance lines are as before and get_ticket lists t
   // An item for only one of the lines: that line has its id, and get_ticket still lists the others.
   const part = brief({ ...t, acceptanceItems: [{ id: 'c1', text: 'It saves', checked: false }] })
   expect(part).toContain('- It saves (item id c1)\n- It loads\n')
-  expect(part).toContain('get_ticket lists them in acceptanceItems')
+  expect(part).toContain('with its own id (given at the end of its line above; for a line with none there, get_ticket lists it in acceptanceItems)')
+  expect(part).not.toContain('get_ticket lists them')
+  // No acceptance line at all has no id either: the words are as before.
+  expect(brief({ ...t, acceptance: [] })).toContain('with its own id (get_ticket lists them in acceptanceItems)')
 })
 
 test('taking a ticket Tick-it gave item ids puts them on its acceptance lines (TCM-236)', async ($, on) => {
