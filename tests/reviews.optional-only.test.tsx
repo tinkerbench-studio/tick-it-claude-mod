@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { AUDIT_DIR } from '../hooks/log'
 import { gaveVerdict, optionalOnly, readFindings } from '../hooks/reviews'
-import { RUN, SKILLS, engine, finishTurn, reports, start } from './helpers'
+import { RUN, SKILLS, engine, finishTurn, reports, start, type Net } from './helpers'
 
 const PRINCIPAL = { '.tick-it/skills/principal/SKILL.md': SKILLS['.tick-it/skills/principal/SKILL.md'] ?? '' }
 const ONLY_OPTIONAL = 'OPTIONAL: hooks/a.ts:3 rename this'
@@ -37,7 +37,11 @@ test('optional findings alone with VERDICT: changes are asked again with a corre
   expect(seen.spawned).toHaveLength(2)
   const [first, second] = [seen.spawned[0]?.prompt ?? '', seen.spawned[1]?.prompt ?? '']
   expect(second).not.toBe(first)
-  expect(second.startsWith(first)).toBe(true)
+  // The short turn holds the earlier answer and the correction, and none of the original prompt.
+  expect(second).not.toContain(first)
+  expect(second).not.toContain('End with "VERDICT: changes" only when you list')
+  expect(second).toContain(`<earlier-answer>\n${ONLY_OPTIONAL}\nVERDICT: changes\n</earlier-answer>`)
+  expect(second).toContain('Do not review again')
   expect(second).toContain('listed only OPTIONAL findings and no BLOCKING line')
   expect(second).toContain('end with "VERDICT: clean" if nothing is blocking, or list the BLOCKING line')
   await $.turn.complete(finishTurn('agent-2', `${ONLY_OPTIONAL}\nVERDICT: clean`))
@@ -45,15 +49,65 @@ test('optional findings alone with VERDICT: changes are asked again with a corre
   expect(noReview(seen)).toEqual([])
 })
 
-test('a second answer that is still VERDICT: changes with no BLOCKING line is failed and the round stops with reviewer-no-verdict', async ($, on) => {
+test('a short turn that is still VERDICT: changes with no BLOCKING line is followed by one full run, and no more: the round stops with reviewer-no-verdict', async ($, on) => {
   const seen = engine(on, { lines: 10 }, true, PRINCIPAL)
   await toReview($)
   await $.turn.complete(finishTurn('agent-1', `${ONLY_OPTIONAL}\nVERDICT: changes`))
   await $.turn.complete(finishTurn('agent-2', `${ONLY_OPTIONAL}\nVERDICT: changes`))
-  expect(seen.spawned).toHaveLength(2)
+  expect(seen.spawned).toHaveLength(3)
+  expect(seen.spawned[2]?.prompt).toBe(seen.spawned[0]?.prompt)
+  expect(noReview(seen)).toEqual([])
+  await $.turn.complete(finishTurn('agent-3', `${ONLY_OPTIONAL}\nVERDICT: changes`))
+  expect(seen.spawned).toHaveLength(3)
   expect(seen.server.find(t => t.key === 'TCK-143')?.status).toBe('In review')
   expect(noReview(seen).map(c => (c.args as { kind: string }).kind)).toEqual(['no-clean-round'])
   expect(reports(seen).at(-1)).toMatchObject({ status: 'stopped' })
+})
+
+type Sent = { agentId?: string; status: string; optional?: number; findings?: { text: string }[]; verdicts?: { verdict: string }[] }
+const lastSent = (seen: ReturnType<typeof engine>) => seen.recorded.flatMap(r => r.args.runs as Sent[]).filter(r => r.status === 'done').at(-1)
+
+test('a corrected answer that is clean keeps the OPTIONAL findings of the earlier answer, though it does not repeat them', async ($, on) => {
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL)
+  await toReview($)
+  await $.turn.complete(finishTurn('agent-1', `**OPTIONAL:** hooks/a.ts:3 rename this\nVERDICT: changes`))
+  await $.turn.complete(finishTurn('agent-2', 'VERDICT: clean'))
+  expect(lastSent(seen)).toMatchObject({ agentId: 'agent-2', optional: 1, findings: [{ text: expect.stringContaining('rename this') }] })
+  expect(JSON.stringify(seen.recorded)).not.toContain('"kept"')
+})
+
+test('a corrected answer with a BLOCKING line reports its own OPTIONAL lines', async ($, on) => {
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL)
+  await toReview($)
+  await $.turn.complete(finishTurn('agent-1', `${ONLY_OPTIONAL}\nVERDICT: changes`))
+  await $.turn.complete(finishTurn('agent-2', 'BLOCKING: hooks/a.ts:3 wrong\nVERDICT: changes'))
+  expect(lastSent(seen)).toMatchObject({ agentId: 'agent-2', optional: 0 })
+})
+
+test('a correction the full run could not follow, run again for an incomplete round, keeps none of the earlier findings', async ($, on) => {
+  // Both tries of the full run are refused: its model, then the alias `spawnOnModel` falls back to.
+  let refusals = 0
+  const net: Net = { recordExtra: { roundVerdict: { verdict: 'incomplete', skills: ['principal'] } } }
+  const seen = engine(on, { lines: 10, refuse: () => (seen.spawned.length === 2 && refusals < 2 ? ((refusals += 1), 'busy') : undefined) }, true, PRINCIPAL, net)
+  await toReview($)
+  await $.turn.complete(finishTurn('agent-1', `${ONLY_OPTIONAL}\nVERDICT: changes`))
+  // The run again takes its agent from the list by description: agent-1's run has ended, so it is not listed.
+  seen.unlisted = ['agent-1']
+  await $.turn.complete(finishTurn('agent-2', 'No answer.'))
+  expect(refusals).toBe(2)
+  expect(seen.spawned).toHaveLength(3)
+  net.recordExtra = {}
+  await $.turn.complete(finishTurn('agent-3', 'VERDICT: clean'))
+  expect(lastSent(seen)).toMatchObject({ agentId: 'agent-3', optional: 0, findings: [] })
+})
+
+test('a full run after a short turn that failed keeps none of the earlier findings', async ($, on) => {
+  const seen = engine(on, { lines: 10 }, true, PRINCIPAL)
+  await toReview($)
+  await $.turn.complete(finishTurn('agent-1', `${ONLY_OPTIONAL}\nVERDICT: changes`))
+  await $.turn.complete(finishTurn('agent-2', 'No answer.'))
+  await $.turn.complete(finishTurn('agent-3', 'VERDICT: clean'))
+  expect(lastSent(seen)).toMatchObject({ agentId: 'agent-3', optional: 0, findings: [] })
 })
 
 test('a second answer with a BLOCKING line blocks the round whatever else it says', async ($, on) => {

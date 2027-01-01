@@ -119,8 +119,10 @@ export type ReviewRun = {
   pictures?: Record<string, string>
   /** Set on the second run of a reviewer in a round, started because the first failed or gave no verdict: it is not retried again. */
   retry?: true
-  /** Set on the short run that asks a reviewer for the VERDICT line its answer left out (TCK-138): it is not the retry; a run that gives no verdict after it is run again in full. */
+  /** Set on the short run that asks a reviewer for the VERDICT line its answer left out (TCK-138), or to correct a VERDICT: changes over OPTIONAL lines alone (TCM-234): it is not the retry; a run that gives no verdict after it is run again in full. */
   asked?: true
+  /** Set on the short run that corrects a verdict: the OPTIONAL and FINDING lines of the answer it corrects, read as its own when it is clean. Kept in the session, not sent to Tick-it. */
+  kept?: string
   /** Set on a failed run: `no-verdict-line` when its turn ended with an answer with no VERDICT line, else `run-failed`; sent as the stop's `failure`. `timeBox` is set when the run was ended for using its time limit. */
   failure?: 'run-failed' | 'no-verdict-line'
   timeBox?: true

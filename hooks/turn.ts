@@ -4,7 +4,7 @@ import type { ReviewRun, ReviewUsage, Steward, WorkRun } from '../types'
 import { APPROVAL_MESSAGE, answeredIds, BREAKDOWN_SUGGESTION, MAX_FINDINGS, RERUN_TOOL, STOP_CODES, KEEP_REVIEWS } from './state'
 import { findCurrent, refreshPullRequest, statusOnTickit, showStatus } from './board'
 import { refreshDiff, submitPrompt, takeUnseenHead, report, recordPullRequest, firstLine, finish, stopHeartbeat, parkOnQuestion, handOverQuestionAnswer, releaseHold } from './work'
-import { gaveVerdict, stillWorking, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, tailOf, costOf, openVerdictLines, checkoutProblem, readFindings, readQuestions, readVerdicts, parseFinding, readImpact, saveReviews, setSteward, stopReview, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere, askForTurn, headMovedSinceReview, offerBreakdown, recordedReviews, lastRecordedRound, otherReviewingSession, spawnOnModel } from './reviews'
+import { gaveVerdict, stillWorking, optionalOnly, correction, failure, failureOf, missingVerdict, askVerdict, keptLines, tailOf, costOf, openVerdictLines, checkoutProblem, readFindings, readQuestions, readVerdicts, parseFinding, readImpact, saveReviews, setSteward, stopReview, startRound, settleRound, checkIn, readVerdict, findSkills, ticketHere, askForTurn, headMovedSinceReview, offerBreakdown, recordedReviews, lastRecordedRound, otherReviewingSession, spawnOnModel } from './reviews'
 import type { CheckIn } from './reviews'
 import { queue, flush } from './outbox'
 import { checkoutDir, runThere } from './tickit'
@@ -605,9 +605,11 @@ export const registerTurn: Register = on => {
     const durationMs = (run.durationMs ?? 0) + e.durationMs
     const reported = readFindings(answer)
     // From round 2 the prompt asks for BLOCKING lines only: an OPTIONAL line written anyway is neither stored nor shown (optionalOnly still reads the whole answer).
-    const found = { blocking: reported.blocking, optional: run.round >= 2 ? [] : reported.optional }
+    // A corrected answer with nothing blocking keeps the lines of the answer it corrects, whether or not it repeats them (TCM-234).
+    const optional = run.kept !== undefined && reported.blocking.length === 0 ? readFindings(run.kept).optional : reported.optional
+    const found = { blocking: reported.blocking, optional: run.round >= 2 ? [] : optional }
     const questions = readQuestions(answer)
-    let verdicts = run.earlier === undefined ? [] : readVerdicts(answer, run.earlier)
+    let verdicts = run.earlier === undefined ? [] : readVerdicts(run.kept === undefined ? answer : `${answer}\n${run.kept}`, run.earlier)
     // A run that would record a clean, fixed or gone verdict over uncommitted changes or off the pull request's head records none (TCK-152), whether or not its answer counts as a review.
     // With nothing else blocking it is failed and records no verdict, so the round waits for the commit; with blocking findings of its own, a closed finding stays open.
     let voided: string | undefined
@@ -645,15 +647,16 @@ export const registerTurn: Register = on => {
       else {
         const started = await $.clock.now()
         const description = run.description ?? `tick-it review: ${run.skill} on ${run.ticket}, round ${run.round}`
-        // An answer with no VERDICT line is first asked once for that line alone; a run that was itself that ask, or gives none after it, is run again in full.
-        const ask = run.asked !== true && missingVerdict(answer, e.reason)
+        // An answer with no VERDICT line, or with VERDICT: changes over OPTIONAL lines alone, is first asked once in a short turn; a run that was itself that ask, or gives no verdict after it, is run again in full.
+        const correct = run.asked !== true && optionalOnly(answer, e.reason, blockingCount)
+        const ask = correct ? correction(answer) : run.asked !== true && missingVerdict(answer, e.reason) ? askVerdict(answer) : undefined
         const checkout = await checkoutDir($)
-        const spawned = await spawnOnModel($, { ...(typeof checkout === 'string' ? { cwd: checkout } : {}), prompt: ask ? askVerdict(answer) : optionalOnly(answer, e.reason, blockingCount) ? correction(run.prompt) : run.prompt, description, subagentType: 'general-purpose', model: run.model })
+        const spawned = await spawnOnModel($, { ...(typeof checkout === 'string' ? { cwd: checkout } : {}), prompt: ask ?? run.prompt, description, subagentType: 'general-purpose', model: run.model })
         // Every run of this ticket has the same description, so the agent found by it is one no saved run has.
         const known = new Set((await read($, reviews)).map(r => r.agentId))
         const agentId = spawned.deny === undefined ? (spawned.agentId ?? (await $.agent.list()).find(a => a.description === description && !known.has(a.id))?.id) : undefined
         if (agentId !== undefined) {
-          retry = { ...run, description, agentId, model: spawned.model ?? run.model, startedAt: started, status: 'running', ...(ask ? { asked: true as const, retry: undefined } : { retry: true as const, asked: undefined }), failure: undefined, tail: undefined, blocking: undefined, optional: undefined, findings: undefined, items: undefined, verdicts: undefined, report: ask ? reportFile : undefined, usage: undefined, costUsd: undefined, durationMs: undefined }
+          retry = { ...run, description, agentId, model: spawned.model ?? run.model, startedAt: started, status: 'running', ...(ask === undefined ? { retry: true as const, asked: undefined } : { asked: true as const, retry: undefined }), kept: correct ? keptLines(answer) : undefined, failure: undefined, tail: undefined, blocking: undefined, optional: undefined, findings: undefined, items: undefined, verdicts: undefined, report: ask === undefined ? undefined : reportFile, usage: undefined, costUsd: undefined, durationMs: undefined }
         } else notRetried = { why: 'spawn-refused', error: (spawned.deny ?? 'no agent id').replace(/[^A-Za-z0-9_.:#/,-]+/g, '_').slice(0, 100) }
       }
       if (notRetried !== undefined) await log($, 'debug', 'run-not-run-again', { ticket: run.ticket, round: run.round, skill: run.skill, ...notRetried })
@@ -667,7 +670,7 @@ export const registerTurn: Register = on => {
               status,
               ...(late === undefined ? {} : { failure: undefined, tail: undefined, timeBox: undefined }),
               ...(voided === undefined ? {} : { voided }),
-              // A run asked only for its verdict line keeps the first answer's file, the full report; its own answer is saved beside it.
+              // A run asked only to answer again keeps the first answer's file, the full report; its own answer is saved beside it.
               ...(reportFile === undefined || r.report !== undefined ? {} : { report: reportFile }),
               ...(status === 'failed' ? { failure: failureOf(answer, e.reason), tail: tailOf(answer) } : {}),
               durationMs,
