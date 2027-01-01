@@ -151,7 +151,9 @@ test('the plugin ships a base review skill for each role, with nothing left to f
 test('each sample names its base, keeps only the repository’s own rules and leaves the rest of the front matter to the base', () => {
   for (const role of ROLES) {
     const sample = read(`skills/review-agents/samples/${role}/SKILL.md`)
-    assert.equal(frontMatter(sample), `name: ${role}\nbase: ${role}`, `${role} sample's front matter`)
+    // The security sample also shows `labels:`, which is the repository's own to set.
+    const own = role === 'security' ? '\nlabels: security # a ticket carrying one of these labels runs this skill at any size and path' : ''
+    assert.equal(frontMatter(sample), `name: ${role}\nbase: ${role}${own}`, `${role} sample's front matter`)
     assert.ok(existsSync(new URL(`../skills/review-agents/bases/${role}/SKILL.md`, import.meta.url)), `${role} sample names a base that is not shipped`)
     assert.ok(/\[[^\]]+\]/.test(sample), `${role} sample has nothing to fit to the repository`)
     const base = read(`skills/review-agents/bases/${role}/SKILL.md`)

@@ -82,7 +82,7 @@ async function noSkillsOnDefault($: EngineInterface): Promise<boolean> {
 
 /**
  * Tells Tick-it which review agents the repository defines: each skill in .tick-it/skills with its
- * name, description, model, sizes, path globs and carryLines. Tick-it replaces what it held, so a skill removed from the
+ * name, description, model, sizes, path globs, labels and carryLines. Tick-it replaces what it held, so a skill removed from the
  * repository is gone at the next report. An empty list replaces it only with `clear`, sent when the default
  * branch has no skills either, so a checkout of a branch older than them clears nothing. Failing to reach it is not an error: the next session sends them again.
  */
@@ -96,6 +96,7 @@ export async function reportAgents($: EngineInterface): Promise<void> {
     ...(skill.model === undefined ? {} : { model: skill.model.slice(0, 100) }),
     sizes: skill.sizes ?? [],
     paths: (skill.paths ?? []).slice(0, 20).map(glob => glob.slice(0, 200)),
+    ...(skill.labels === undefined ? {} : { labels: skill.labels }),
     ...(skill.carryLines === undefined ? {} : { carryLines: skill.carryLines }),
   }))
   const clear = agents.length === 0 && (await noSkillsOnDefault($))
