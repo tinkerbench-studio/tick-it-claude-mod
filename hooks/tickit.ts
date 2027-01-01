@@ -490,7 +490,7 @@ export async function checkoutOf($: EngineInterface): Promise<BranchCheckout | n
 /** A ticket's brief with the repository's instructions, as of the last fetch. */
 export async function briefOf($: EngineInterface, t: Ticket): Promise<string> {
   const held = await read($, attachments)
-  return brief(t, await read($, tickets), await read($, instructions), held.ticket === t.id ? held.files : [], held.ticket === t.id ? held.memories : [], await servedConfig($), await heldDesign($), await reviewBudgetOf($, t.id), await roundLimit($, t.size, t.id), await rulesOf($, t), await checkoutOf($))
+  return brief(t, await read($, tickets), await read($, instructions), held.ticket === t.id ? held.files : [], held.ticket === t.id ? held.memories : [], await servedConfig($), await heldDesign($), await rulesOf($, t), await checkoutOf($))
 }
 
 /** The review skills' build rules for the brief (TCK-100); none when the skills cannot be read. */
