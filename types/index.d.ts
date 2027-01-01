@@ -93,6 +93,8 @@ export type ReviewRun = {
   durationMs?: number
   /** Set on a reviewer skipped because no changed file matches its paths, or (from round 2) because it was clean and no file changed since its last run matches them, or at most its `carryLines` lines changed, so its verdict carries forward: the reason, sent as `notApplicable`. */
   notApplicable?: string
+  /** Set on a reviewer started outside its skill's sizes or paths: what the change touches (`change`) or a ticket label (`label`). One that neither starts repeats its last run's, else `change`. */
+  trigger?: 'change' | 'label'
   /** Set on a failed run that answered clean, fixed or gone while the checkout was not the pull request's head or had uncommitted changes: why. Kept locally, never sent to Tick-it. */
   voided?: string
   /** Set on a failed run of a reviewer that applied but could not be started: the refusal. */
@@ -280,7 +282,7 @@ export type Steward = {
   /** Tick-it said (sessionStopped) that its session is stopped: the pane shows it until a report says otherwise. */
   tickitStopped?: string
   /** The round holds `held` reviewers back until CI finishes on `head` (TCK-157), since `since`; the round settles only once they have started. */
-  ciWait?: { head: string; pullRequest: number; since: number; held: { skill: string; model?: string; prompt: string; description: string; earlier?: ReviewRun['earlier']; limitMs?: number; pictures?: ReviewRun['pictures'] }[] }
+  ciWait?: { head: string; pullRequest: number; since: number; held: { skill: string; model?: string; prompt: string; description: string; earlier?: ReviewRun['earlier']; limitMs?: number; pictures?: ReviewRun['pictures']; trigger?: ReviewRun['trigger'] }[] }
   /** Restored from a round a resume cut short (TCK-180): when that round starts again, a reviewer with a recorded verdict on the head is not started. */
   resumed?: true
   /** Blocking findings raised in a round the CI wait's limit stopped (TCK-157): `r`, or Tick-it's resume, sends them to be fixed. */

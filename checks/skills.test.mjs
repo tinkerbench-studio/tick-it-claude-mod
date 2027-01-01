@@ -151,8 +151,9 @@ test('the plugin ships a base review skill for each role, with nothing left to f
 test('each sample names its base, keeps only the repository’s own rules and leaves the rest of the front matter to the base', () => {
   for (const role of ROLES) {
     const sample = read(`skills/review-agents/samples/${role}/SKILL.md`)
-    // `paths` is the repository's own, never the base's: only the ux-evidence sample has one to fill.
-    assert.equal(frontMatter(sample), `name: ${role}\nbase: ${role}${role === 'ux-evidence' ? '\npaths: [[design.uiPaths]]' : ''}`, `${role} sample's front matter`)
+    // `paths` and `labels` are the repository's own: the ux-evidence sample has paths to fill, and the security sample shows labels.
+    const own = { 'ux-evidence': '\npaths: [[design.uiPaths]]', security: '\nlabels: security # a ticket carrying one of these labels runs this skill at any size and path' }[role] ?? ''
+    assert.equal(frontMatter(sample), `name: ${role}\nbase: ${role}${own}`, `${role} sample's front matter`)
     assert.ok(existsSync(new URL(`../skills/review-agents/bases/${role}/SKILL.md`, import.meta.url)), `${role} sample names a base that is not shipped`)
     assert.ok(/\[[^\]]+\]/.test(sample), `${role} sample has nothing to fit to the repository`)
     const base = read(`skills/review-agents/bases/${role}/SKILL.md`)
@@ -263,6 +264,7 @@ test('the security base runs for what a change touches as well as for its size, 
   const own = read('.tick-it/skills/security/SKILL.md')
   assert.match(frontMatter(own), /^changes: [a-z-]+(, [a-z-]+)*$/m, 'this repository\'s security skill lists no changes')
   for (const area of /^changes: (.*)$/m.exec(frontMatter(own))[1].split(', ')) assert.ok(AREAS.includes(area), `this repository's security skill lists "${area}", which is no area`)
+  assert.match(frontMatter(own), /^labels: security$/m, 'this repository\'s security skill does not run for the security label')
   const skill = read('skills/review-agents/SKILL.md')
   for (const words of ['a ticket of any size whose change touches a security area', 'The `changes` of the `security` base is `all`', '`changes: none` for size alone']) expect(skill).toContain(words, `review-agents no longer says "${words}"`)
   const readme = read('README.md')

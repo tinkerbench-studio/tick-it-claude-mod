@@ -1,6 +1,7 @@
 ---
 name: security
 base: security
+labels: security # a ticket carrying one of these labels runs this skill at any size and path
 ---
 
 - What this repository takes in and reaches: [its inputs, for example request bodies, command arguments, uploaded files; and what they reach].
