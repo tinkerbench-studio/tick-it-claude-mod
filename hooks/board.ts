@@ -3,7 +3,7 @@ import type { EngineInterface } from 'claude-code'
 import { withUiEvidence } from './ui-evidence'
 import { SECURE_CODING_LINE } from './security-areas'
 import type { Design } from './ui-evidence'
-import type { AcceptanceItem, Approval, AttachmentRef, MemoryRef, MilestoneView, PullRequestView, Ticket, TicketSize, TicketStatus } from '../types'
+import type { BranchCheckout, AcceptanceItem, Approval, AttachmentRef, MemoryRef, MilestoneView, PullRequestView, Ticket, TicketSize, TicketStatus } from '../types'
 import { PANE, TICKET_PANE, STORE_KEY, STORE_REPOSITORY_KEY, MONTHS, NAME_MEMORIES_TOOL, SAFE_BRANCH } from './state'
 import { callTickit, repositoryHere, runThere } from './tickit'
 import { submitPrompt } from './work'
@@ -200,7 +200,13 @@ export const ASK_LINE = 'To ask a person a question (a decision, a missing fact,
 /** How a taken ticket's session names the memories it relied on (TCM-197). The mod's own words, not the served briefLines.memories: that line is for a session with or without the mod. It says that without the mod the M-ids go in report_session's memoriesUsed, and that with the mod the session does not call report_session for this but gives them to mcp__tick-it__name_memories, where it has that tool. */
 export const MEMORIES_LINE = `When your plan or change relied on recalled memories, name their M-ids with the ${NAME_MEMORIES_TOOL} tool (memories, such as ["M-3"]) before you move the ticket to In review: tick-it sends them to Tick-it as memoriesUsed with its own reports. Leave it uncalled if none did.`
 
-export const brief = (t: Ticket, board: Ticket[] = [], instructions = '', files: AttachmentRef[] = [], memories: MemoryRef[] = [], from: Served | null = null, design: Design | null = null, reviewBudget: number | null = null, reviewRounds = 0, rules: string[] = []): string => {
+/** What the take did to the checkout (TCM-237), said in the brief and to the person who took the ticket. */
+export const checkoutLine = (c: BranchCheckout): string =>
+  'why' in c
+    ? `tick-it checked out no branch when ${c.ticket} was taken: ${c.why}.`
+    : `When ${c.ticket} was taken, tick-it ${c.created ? `created the branch ${c.branch} from origin's default branch and checked it out` : `checked out its branch ${c.branch}`}: build on it and create no other branch.${c.pullRequest === undefined ? '' : ` It has open pull request #${c.pullRequest}: push to it and do not open a new one.`}`
+
+export const brief = (t: Ticket, board: Ticket[] = [], instructions = '', files: AttachmentRef[] = [], memories: MemoryRef[] = [], from: Served | null = null, design: Design | null = null, reviewBudget: number | null = null, reviewRounds = 0, rules: string[] = [], checkout: BranchCheckout | null = null): string => {
   const lines = from !== null && from.ticket === t.id ? from.briefLines : null
   return [
     `You are working on ticket ${t.id}: ${t.title} (epic: ${t.epic}).`,
@@ -227,7 +233,9 @@ export const brief = (t: Ticket, board: Ticket[] = [], instructions = '', files:
     ...RECHECK_LINES,
     ...(lines?.addToTicket.map(l => (l.includes('ToolSearch') ? TOOLS_LINE : l)) ?? addToTicketLines(t.id)),
     OTHER_REPOSITORY_LINE,
-    lines?.branch ?? branchLine(t.id),
+    // The instruction stays unless the take checked the branch out.
+    ...(checkout === null ? [] : [checkoutLine(checkout)]),
+    ...(checkout !== null && 'branch' in checkout ? [] : [lines?.branch ?? branchLine(t.id)]),
     lines?.done ?? DONE_LINE,
     ...memoryLines(memories),
     lines?.memoryTools ??

@@ -297,6 +297,9 @@ export type PendingStop = { repository: string; session: string; args: Record<st
 /** What Tick-it's record_runs answer said of a round (roundVerdict, next): `skills` are the reviewers an `incomplete` round names. */
 export type TickitRound = { ticket: string; round: number; verdict: 'clean' | 'blocked' | 'incomplete' | 'running'; skills: string[]; next?: string }
 
+/** What the last take did to the checkout: the branch it checked out, or why it checked out none (hooks/work.ts). */
+export type BranchCheckout = { ticket: string } & ({ branch: string; created: boolean; pullRequest?: number } | { why: string })
+
 /** What a resumed session keeps, stored beside the started session (hooks/resume.ts). */
 export type ResumeState = {
   /** The Claude Code session and the repository it belongs to: another session, or another repository, restores none of it. */
@@ -343,6 +346,8 @@ declare module 'claude-code' {
       started: StartedSession | null
       /** The Tick-it session this Claude Code session has per ticket (`owner/name#KEY`, owner/name in lower case): what a take of it names. */
       takeSessions: Record<string, string>
+      /** What the last take did to the checkout; null before one, and after a resume. */
+      branchCheckout: BranchCheckout | null
       /** The commit the current ticket was taken at; null when not known. */
       baseCommit: string | null
       /** Whether the current ticket was taken with the default branch checked out. */

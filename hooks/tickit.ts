@@ -1,6 +1,6 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, ProcessRunInit, ProcessRunResult } from 'claude-code'
-import type { AttachmentRef, MemoryRef, Ticket, TicketSize } from '../types'
+import type { BranchCheckout, AttachmentRef, MemoryRef, Ticket, TicketSize } from '../types'
 
 import { heardHalt, setLimits } from './backstops'
 import { sendReport } from './starting-context'
@@ -13,6 +13,7 @@ import { measureDiff } from './work'
 import { MOD_VERSION, MOD_VERSION_TEST_KEY, REPORT_TOOL, TICKIT_SERVER, TICKIT_CONNECTORS, DEFAULT_ROUNDS, MAX_ROUND_LIMIT, RAISED_ROUND_LIMIT, SIZES, sizeOfLines } from './state'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
+const branchCheckout = atom({ plugin: 'tick-it', key: 'branchCheckout' } as const, null as BranchCheckout | null)
 const tickets = atom({ plugin: 'tick-it', key: 'tickets' } as const, [])
 /** The repository's instructions for every brief, fetched when a ticket is taken and read locally after. */
 const instructions = atom({ plugin: 'tick-it', key: 'instructions' } as const, '')
@@ -481,10 +482,15 @@ export async function hasModLimits($: EngineInterface, ticket: string): Promise<
   return (await heldLimits($, ticket)) !== undefined
 }
 
+/** What the take of the ticket in hand did to the checkout; null when no take has said. */
+export async function checkoutOf($: EngineInterface): Promise<BranchCheckout | null> {
+  return read($, branchCheckout)
+}
+
 /** A ticket's brief with the repository's instructions, as of the last fetch. */
 export async function briefOf($: EngineInterface, t: Ticket): Promise<string> {
   const held = await read($, attachments)
-  return brief(t, await read($, tickets), await read($, instructions), held.ticket === t.id ? held.files : [], held.ticket === t.id ? held.memories : [], await servedConfig($), await heldDesign($), await reviewBudgetOf($, t.id), await roundLimit($, t.size, t.id), await rulesOf($, t))
+  return brief(t, await read($, tickets), await read($, instructions), held.ticket === t.id ? held.files : [], held.ticket === t.id ? held.memories : [], await servedConfig($), await heldDesign($), await reviewBudgetOf($, t.id), await roundLimit($, t.size, t.id), await rulesOf($, t), await checkoutOf($))
 }
 
 /** The review skills' build rules for the brief (TCK-100); none when the skills cannot be read. */
