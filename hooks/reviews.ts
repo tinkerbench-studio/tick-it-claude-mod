@@ -750,6 +750,29 @@ const isTestsReviewer = ({ folder, skill }: { folder: string; skill: ReviewSkill
 
 type HeldReviewer = NonNullable<Steward['ciWait']>['held'][number]
 
+/** The links of the GitHub Actions runs on `head` that ended as `ci` did, the newest run of each workflow, at most 3; none when gh cannot say. */
+async function runLinks($: EngineInterface, head: string, ci: 'success' | 'failure'): Promise<string[]> {
+  try {
+    const listed = await runThere($, ['gh', 'run', 'list', '--commit', head, '--limit', '50', '--json', 'headSha,workflowName,conclusion,url'], { timeoutMs: 15_000 })
+    if (listed.exitCode !== 0) return []
+    const runs = (JSON.parse(listed.stdout) as { headSha?: unknown; workflowName?: unknown; conclusion?: unknown; url?: unknown }[]).filter(r => r.headSha === head)
+    // Newest first: the first run of a workflow is the one that stands.
+    const newest = runs.filter((r, i) => runs.findIndex(o => o.workflowName === r.workflowName) === i && r.conclusion === ci)
+    return newest.flatMap(r => (typeof r.url === 'string' && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+$/.test(r.url) ? [r.url] : [])).slice(0, 3)
+  } catch {
+    return []
+  }
+}
+
+/** What the tests reviewer's prompt says of CI: its result on `head`, the commit under review, and the runs' links. Nothing while CI on that commit is not known to have finished. */
+async function ciLines($: EngineInterface, head: string | undefined): Promise<string> {
+  const pr = await read($, pullRequest)
+  if (head === undefined || pr === null || pr.headSha !== head || (pr.ci !== 'success' && pr.ci !== 'failure')) return ''
+  if ((await read($, pullRequestError)) !== null) return ''
+  const result = `CI on head commit ${head} of pull request #${pr.number}, as Tick-it reports it: ${pr.ci === 'success' ? 'green (success)' : 'red (failure)'}.`
+  return ['', '', result, ...(await runLinks($, head, pr.ci)).map(url => `Run: ${url}`)].join('\n')
+}
+
 /** The short name Claude Code takes for a model in a full id, `haiku` for `claude-haiku-5-5`; undefined for a name with no family in it. */
 const modelAlias = (model: string): string | undefined => /^claude-(fable|opus|sonnet|haiku)-/.exec(model)?.[1]
 
@@ -880,8 +903,9 @@ async function checkCiWait($: EngineInterface): Promise<void> {
   const started: ReviewRun[] = []
   const failed: ReviewRun[] = []
   const refused: string[] = []
+  const ciResult = await ciLines($, head)
   for (const one of held) {
-    const made = await spawnReviewer($, t, s.round, head, one)
+    const made = await spawnReviewer($, t, s.round, head, { ...one, prompt: `${one.prompt}${ciResult}` })
     if (made.refused === undefined) started.push(made.run)
     else {
       failed.push(made.run)
@@ -1584,6 +1608,8 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   const context = await reviewContext($, t.id)
   const checked = await preReviewLines($, t.id, head)
   const forChanges: string[] = []
+  // CI that has already finished on the head is told to the reviewer that reads it; a held one is told when it starts (checkCiWait).
+  const ciResult = waitOn === undefined && skills.some(isTestsReviewer) ? await ciLines($, head) : ''
   for (const { folder, skill } of skills) {
     const earlier = blockersOf(folder)
     const mine = changesFor(skill.changes, touched, paths)
@@ -1594,7 +1620,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     const pictures = isUxReviewer(folder, skill) ? await pictureHashes($, t.id) : undefined
     const summary = isUxReviewer(folder, skill) ? await changeSummaryLines($, head) : []
     const prompt = reviewPrompt({ ...t, size }, skill, round, earlier, head, change, base, context, [...checked, ...summary, ...pictureLines(earlierRuns, t.id, folder, round, pictures)])
-    const one: HeldReviewer = { skill: folder, ...(skill.model === undefined ? {} : { model: skill.model }), prompt, description, ...(earlier.length === 0 ? {} : { earlier }), ...(isTestsReviewer({ folder, skill }) ? { limitMs: TESTS_TIME_BOX_MS } : {}), ...(pictures === undefined ? {} : { pictures }) }
+    const one: HeldReviewer = { skill: folder, ...(skill.model === undefined ? {} : { model: skill.model }), prompt: isTestsReviewer({ folder, skill }) ? `${prompt}${ciResult}` : prompt, description, ...(earlier.length === 0 ? {} : { earlier }), ...(isTestsReviewer({ folder, skill }) ? { limitMs: TESTS_TIME_BOX_MS } : {}), ...(pictures === undefined ? {} : { pictures }) }
     if (waitOn !== undefined && isTestsReviewer({ folder, skill })) {
       held.push(one)
       continue
