@@ -153,7 +153,7 @@ export const addToTicketLines = (key: string): string[] => [
 
 /** Tells a session to take the branch name from Tick-it and reuse an existing branch or open pull request (TCK-756). The start message words it the same (branchLine in apps/mcp/src/sessions.ts), and a test keeps them in step. */
 export const branchLine = (key: string) =>
-  `Before you create a branch for ${key}, ask Tick-it for its name with get_branch_name (key ${key}) and look at what it reports: if use names a branch, check it out (git fetch origin <use>, git checkout <use>) and continue on it, and do not open a new pull request when it has an open one; also run git ls-remote --heads origin <branch> and reuse the branch if it exists. Only when there is none, create the branch with the name given. Pass force only for genuinely separate work, such as after a pull request was closed unmerged. Do not invent a branch name.`
+  `Before you create a branch for ${key}, ask Tick-it for its name with get_branch_name (key ${key}) and look at what it reports: if use names a branch, check it out (git fetch origin refs/heads/<use>, git checkout <use>) and continue on it, and do not open a new pull request when it has an open one; also run git ls-remote --heads origin <branch> and reuse the branch if it exists. Only when there is none, create the branch with the name given. Pass force only for genuinely separate work, such as after a pull request was closed unmerged. Do not invent a branch name.`
 
 /** How a session finishes: the tool, which works with or without the mod, so it never reads a missing /tick-it done as a problem. The start message words it the same (DONE_LINE in apps/mcp/src/sessions.ts), and a test keeps them in step. */
 export const DONE_LINE =
