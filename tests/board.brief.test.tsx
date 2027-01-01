@@ -250,6 +250,9 @@ test('the brief tells Claude to ask Tick-it for the branch name and reuse an exi
   // apps/mcp/test/sessions.test.ts asserts the same words against the start message (branchLine in apps/mcp/src/sessions.ts).
   const text = brief({ id: 'TCK-2', title: 'Two', epic: 'E', size: 'XS' as const, status: 'Ready' as const, acceptance: ['a'] })
   for (const word of ['get_branch_name', 'do not open a new pull request', 'git ls-remote --heads origin', 'Do not invent a branch name']) expect(text.includes(word), `the brief (mod/hooks/board.ts) no longer says "${word}"; branchLine in apps/mcp/src/sessions.ts uses it, so change both together`).toBe(true)
+  // By its full ref: a bare name can be a tag or a pull ref of origin (TCM-245).
+  expect(text).toContain('(git fetch origin refs/heads/<use>, git checkout <use>)')
+  expect(text).not.toContain('git fetch origin <use>')
 })
 
 // The mod leaves these out on purpose (TCM-236): the five budget phrases tick-it's apps/mcp/test/sessions.test.ts ('says the budget words with a budget set', its withBudget loop)
