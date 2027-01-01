@@ -172,7 +172,7 @@ export const RECHECK_LINES = [
 /** How a session names another repository's ticket or pull request in text it writes: a bare key or #n always means the text's own repository (TCK-32). */
 export const OTHER_REPOSITORY_LINE = "In any text you write into a ticket or a pull request (a description, comment or note), name another repository's ticket as owner/name#KEY and its pull request as owner/name#n, never a bare key or #n: a bare one always means this repository, and repositories can share a prefix."
 
-/** A url whose host is this machine (localhost, 127.0.0.0/8, ::1) means nothing to a reader of a pull request, so the brief asks for the key and title with no link (as linkLines in apps/mcp/src/sessions.ts of tinkerbench-studio/tick-it does). */
+/** A url whose host is this machine (localhost, 127.0.0.0/8, ::1) means nothing to a reader of a pull request, so its link line is the key and title with no link (as linkLines in apps/mcp/src/sessions.ts of tinkerbench-studio/tick-it words it). */
 const isLoopback = (url: string): boolean => {
   try {
     const host = new URL(url).hostname.toLowerCase()
@@ -181,6 +181,9 @@ const isLoopback = (url: string): boolean => {
     return false
   }
 }
+
+/** The line a pull request's body carries for its ticket, which the mod adds when it records the pull request (recordPullRequest, TCM-238); undefined when Tick-it gave the ticket no url. */
+export const linkLine = (t: Ticket): string | undefined => (t.url === undefined ? undefined : isLoopback(t.url) ? `${t.id} ${t.title}` : `[${t.id} ${t.title}](${t.url})`)
 
 /** The model the Haiku preflight subagent runs on. The cloud start message words the step the same (PREFLIGHT_MODEL and PREFLIGHT_LINES in tinkerbench-studio/tick-it apps/mcp/src/sessions.ts, TCK-2592), and tests/board.brief.test.tsx keeps the words in step. The too-big line differs at its end: there a session without the mod reports itself stopped, here the mod reports it (TCK-146). */
 export const PREFLIGHT_MODEL = 'claude-haiku-5-5'
@@ -212,7 +215,6 @@ export const brief = (t: Ticket, board: Ticket[] = [], instructions = '', files:
     ...(heldUntil(t) === undefined ? [] : [`Held: ${t.id} is waiting until ${heldUntil(t)} (its notBefore). Do not start work on it before then.`]),
     ...((t.blockedBy ?? []).length > 0 ? [`Builds on: ${named(t.blockedBy ?? [], board)}.`] : []),
     ...((t.blocks ?? []).length > 0 ? [`Blocks: ${named(t.blocks ?? [], board)}: they wait on this ticket, so keep what they need from it stable.`] : []),
-    ...(t.url === undefined ? [] : [isLoopback(t.url) ? `Put the ticket's key and title, as plain text with no link, in the description of every pull request you open for ${t.id}: ${t.id} ${t.title}` : `Put this line in the description of every pull request you open for ${t.id}: [${t.id} ${t.title}](${t.url})`, 'A pull request that carries several tickets links each one, a line each.', 'If a pull request was opened without it, add the line in the next review round or stewarding pass instead of failing; keep the description as it is and add the line only once.']),
     ...PREFLIGHT_LINES,
     ...rules,
     'Each acceptance line is a checkable item with its own id (get_ticket lists them in acceptanceItems). Tick each one you have met with set_criterion_checked, each with a note on how it is met (add_criterion_note); a round is read as clean only while every criterion is ticked (one flagged after-deploy is left out), and when a round is clean with one still unticked the mod asks you to tick the ones you have met, then asks a person (leaving the ticket In review) if one still is. Where a screenshot or other file proves a criterion, add a note on it with add_criterion_note and attach the file to that note with add_attachment as evidence.',
