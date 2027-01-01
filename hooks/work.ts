@@ -1075,8 +1075,8 @@ async function takeHere($: EngineInterface, id: string): Promise<Ticket | string
 }
 
 /**
- * Checks out the ticket's branch as a take (TCM-237): the one get_branch_name names, else the one of its name on origin or
- * here, and only when there is none a new one from origin's default branch. What it did, or why it did nothing, is kept for
+ * Checks out the ticket's branch as a take (TCM-237): the name get_branch_name gives (`use`, else `branch`), from origin or
+ * else here, and only when it is in neither a new one from origin's default branch, never that branch itself. What it did, or why it did nothing, is kept for
  * the brief. It never asks get_branch_name for force, and never throws: the take stands whatever happens here.
  */
 async function checkOutTicketBranch($: EngineInterface, ticket: string): Promise<void> {
@@ -1101,37 +1101,46 @@ async function ticketBranch($: EngineInterface, repository: string, ticket: stri
   const open = known.find(b => b?.name === name && b.pullRequest?.state === 'open')?.pullRequest?.number
   const git = (...argv: string[]) => runThere($, ['git', ...argv])
   const failed = (what: string, out: { stderr: string }) => ({ why: `${what} failed${out.stderr.trim() === '' ? '' : `: ${out.stderr.trim().split('\n')[0]?.slice(0, 200)}`}` })
+  // A file git ignores (a local .env) that the branch tracks is not overwritten: the checkout fails instead.
+  const checkout = (...argv: string[]) => git('checkout', '--no-overwrite-ignore', ...argv)
   const done = (created: boolean) => ({ branch: name, created, ...(typeof open === 'number' ? { pullRequest: open } : {}) })
 
   const status = await git('status', '--porcelain')
   if (status.exitCode !== 0) return failed('git status', status)
   if (status.stdout.trim() !== '') return { why: 'the working tree has uncommitted changes' }
+  // One listing of origin: its default branch, the branch of that name and, with an open pull request, that one's head. A name Tick-it gives need not be on origin.
+  const pull = typeof open === 'number' && Number.isInteger(open) ? `refs/pull/${open}/head` : undefined
+  const listed = await git('ls-remote', '--symref', 'origin', 'HEAD', `refs/heads/${name}`, ...(pull === undefined ? [] : [pull]))
+  if (listed.exitCode !== 0) return failed('git ls-remote', listed)
+  const lines = listed.stdout.split('\n').map(line => line.split('\t'))
+  const at = (ref: string) => lines.find(([, of]) => of === ref)?.[0]
+  const main = lines.find(([what, of]) => of === 'HEAD' && what?.startsWith('ref: refs/heads/') === true)?.[0]?.slice('ref: refs/heads/'.length)
+  if (main === undefined) return { why: "origin's default branch could not be read" }
+  // An outside pull request's branch can be named as ours: the default branch is never a ticket's, and a pull request is its only when its head is the branch on origin.
+  if (name === main) return { why: `Tick-it names ${name}, which is origin's default branch` }
+  const head = at(`refs/heads/${name}`)
+  if (pull !== undefined && (head === undefined || at(pull) !== head)) return { why: `pull request #${open} is not at the head of a branch ${name} on origin, as one from a fork is not` }
+  const remote = head !== undefined
   const local = (await git('rev-parse', '--verify', '--quiet', `refs/heads/${name}`)).exitCode === 0
-  // A branch Tick-it names is fetched as it is; its default name may not be on origin yet.
-  let remote = used !== undefined
-  if (!remote) {
-    const listed = await git('ls-remote', '--heads', 'origin', `refs/heads/${name}`)
-    if (listed.exitCode !== 0) return failed('git ls-remote', listed)
-    remote = listed.stdout.split('\n').some(line => line.endsWith(`\trefs/heads/${name}`))
-  }
   if (!remote && local) {
-    const switched = await git('checkout', name)
+    const switched = await checkout(name)
     return switched.exitCode === 0 ? done(false) : failed('git checkout', switched)
   }
   // With no such branch anywhere, the new one starts at the head of origin's default branch.
-  const fetched = await git('fetch', 'origin', remote ? name : 'HEAD')
+  // The full ref, so a name can reach no other ref of origin (pull/9/head) and no tag.
+  const fetched = await git('fetch', 'origin', remote ? `refs/heads/${name}` : 'HEAD')
   if (fetched.exitCode !== 0) return failed('git fetch', fetched)
-  let argv = ['checkout', ...(remote && local ? ['-B', name] : ['-b', name]), '--no-track', 'FETCH_HEAD']
+  let argv = [...(remote && local ? ['-B', name] : ['-b', name]), '--no-track', 'FETCH_HEAD']
   if (remote && local) {
     // -B moves the local branch, so only a fast-forward: commits origin does not have stay.
     const behind = (await git('merge-base', '--is-ancestor', `refs/heads/${name}`, 'FETCH_HEAD')).exitCode === 0
     if (!behind) {
       const ahead = (await git('merge-base', '--is-ancestor', 'FETCH_HEAD', `refs/heads/${name}`)).exitCode === 0
       if (!ahead) return { why: `the local branch ${name} and origin's have each commits the other has not` }
-      argv = ['checkout', name]
+      argv = [name]
     }
   }
-  const switched = await git(...argv)
+  const switched = await checkout(...argv)
   return switched.exitCode === 0 ? done(!remote) : failed('git checkout', switched)
 }
 
