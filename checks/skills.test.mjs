@@ -151,7 +151,8 @@ test('the plugin ships a base review skill for each role, with nothing left to f
 test('each sample names its base, keeps only the repository’s own rules and leaves the rest of the front matter to the base', () => {
   for (const role of ROLES) {
     const sample = read(`skills/review-agents/samples/${role}/SKILL.md`)
-    assert.equal(frontMatter(sample), `name: ${role}\nbase: ${role}`, `${role} sample's front matter`)
+    // `paths` is the repository's own, never the base's: only the ux-evidence sample has one to fill.
+    assert.equal(frontMatter(sample), `name: ${role}\nbase: ${role}${role === 'ux-evidence' ? '\npaths: [[design.uiPaths]]' : ''}`, `${role} sample's front matter`)
     assert.ok(existsSync(new URL(`../skills/review-agents/bases/${role}/SKILL.md`, import.meta.url)), `${role} sample names a base that is not shipped`)
     assert.ok(/\[[^\]]+\]/.test(sample), `${role} sample has nothing to fit to the repository`)
     const base = read(`skills/review-agents/bases/${role}/SKILL.md`)
@@ -391,6 +392,14 @@ test('upload-screenshots skill tells a session to use the upload_pictures tool, 
 test('the ux-evidence sample says pictures go up with the upload_pictures tool, or the skill’s steps without the mod', () => {
   const sample = read('skills/review-agents/samples/ux-evidence/SKILL.md')
   for (const words of ['the `mcp__tick-it__upload_pictures` tool', 'without the mod, follow the four steps of the `tick-it:upload-screenshots` skill']) expect(sample).toContain(words)
+})
+
+test('the ux-evidence sample carries a paths line, and review-agents fills it from design.uiPaths or leaves it out and says so', () => {
+  const sample = read('skills/review-agents/samples/ux-evidence/SKILL.md')
+  // The doubled brackets matter: left unfilled, the entry is a glob that can match nothing and is left out, so the reviewer runs on every change.
+  expect(sample.split('---')[1]).toContain('\npaths: [[design.uiPaths]]\n')
+  const skill = read('skills/review-agents/SKILL.md')
+  for (const words of ['Fill it from `design.uiPaths` in `.tick-it/config.json`', 'the same globs on one line, separated by commas', 'written as `?`', 'With no `design.uiPaths`', 'leave the `paths` line out and tell the person that the `ux-evidence` reviewer will run on every change']) expect(skill).toContain(words, `review-agents no longer says "${words}"`)
 })
 
 test('the review-gaps skill reads each finding, checks what the builder is told, and asks before it writes anything', () => {
