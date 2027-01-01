@@ -28,10 +28,10 @@ test('a checkout that is not the pull request head starts no reviewer, records n
 })
 
 test('a clean checkout on another commit checks out the pull request head itself and starts the reviewers', async ($, on) => {
-  const seen = engine(on, { lines: 10, changed: ['hooks/a.ts'], remoteHead: OTHER }, true, SKILLS, { pullRequests: [pr({ headSha: OTHER, branch: 'tck-143-picker' })] })
+  const seen = engine(on, { lines: 10, changed: ['hooks/a.ts'], remoteHead: OTHER, remoteBranches: { 'tck-143-picker': OTHER } }, true, SKILLS, { pullRequests: [pr({ headSha: OTHER, branch: 'tck-143-picker' })] })
   const out = await run($)
   expect(out.text ?? '').not.toContain('No review started')
-  expect(seen.processes).toContain('git fetch origin tck-143-picker')
+  expect(seen.processes).toContain('git fetch origin refs/heads/tck-143-picker')
   expect(seen.processes).toContain('git checkout -B tck-143-picker FETCH_HEAD')
   expect(seen.spawned.length).toBeGreaterThan(0)
   expect(seen.toasts.some(t => t.includes(`Checked out pull request #12's head ${OTHER.slice(0, 12)}`))).toBe(true)
@@ -42,11 +42,16 @@ for (const [what, extra, prExtra] of [
   ['unpushed commits on HEAD', { unpushed: true }, {}],
   ['unpushed commits on the local branch of that name', { localAhead: true }, {}],
   ['a fetch that fails', { failFetch: true }, {}],
+  // The fake's fetch answers any name, as origin does for a tag or pull ref of that name: only the list of branches refuses these.
+  ['a branch that is not a branch of origin', { remoteBranches: {} }, {}],
+  ['a branch named like a pull ref that origin has no branch of', {}, { branch: 'pull/9/head' }],
+  ['the branch of origin at another commit', { remoteBranches: { 'tck-143-picker': 'ef56'.repeat(10) } }, {}],
+  ['a remote that cannot be listed', { remoteBranches: 'throws' }, {}],
   ['origin at another commit than Tick-it names', { remoteHead: 'ef56'.repeat(10) }, {}],
   ['a branch name git would read as an option', {}, { branch: '-upload-pack=x' }],
 ] as const) {
   test(`with ${what} the checkout is left as it was and no reviewer starts`, async ($, on) => {
-    const seen = engine(on, { lines: 10, changed: ['hooks/a.ts'], remoteHead: OTHER, ...extra }, true, SKILLS, { pullRequests: [pr({ headSha: OTHER, branch: 'tck-143-picker', ...prExtra })] })
+    const seen = engine(on, { lines: 10, changed: ['hooks/a.ts'], remoteHead: OTHER, remoteBranches: { 'tck-143-picker': OTHER }, ...extra }, true, SKILLS, { pullRequests: [pr({ headSha: OTHER, branch: 'tck-143-picker', ...prExtra })] })
     const out = await run($)
     expect(out.text).toContain(`the checkout is at ${HEAD}`)
     expect(seen.processes.some(p => p.startsWith('git checkout'))).toBe(false)
