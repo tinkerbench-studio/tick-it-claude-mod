@@ -6,7 +6,7 @@ import type { StopCode } from './state'
 import { callTickit, fetchInstructions, fetchModConfig, hasModLimits, hasRepositoryRounds, boundLimit, madeHere, repositoryHere, reviewBudgetOf, roundLimit, actualSizeOf, checkoutDir, noCheckoutText, runThere } from './tickit'
 import { stoppedBy } from './backstops'
 import { setStatus, showStatus, statusOnTickit, refreshPullRequest, failingChecksText, servedConfig, RECHECK_LINES } from './board'
-import { report, submitPrompt, changedContent, mergeBaseOfDefault, defaultBase, releaseOtherHold, holdStewarded, moveOnFromQuestion, questionOpen, finish, recordPullRequest } from './work'
+import { report, submitPrompt, changedContent, linesSince, mergeBaseOfDefault, defaultBase, releaseOtherHold, holdStewarded, moveOnFromQuestion, questionOpen, finish, recordPullRequest } from './work'
 import type { StopReport } from './work'
 import { queue, flush, plural } from './outbox'
 import { AREA_SKILL_DIR, AREA_NAMES, areaSkill, changesFor, parseChanges, touchedAreas, touchedLine, unknownChanges } from './security-areas'
@@ -63,6 +63,8 @@ export type ReviewSkill = {
   model?: string
   sizes?: TicketSize[]
   paths?: string[]
+  /** A clean run carries forward while at most this many lines changed since it (front matter `carryLines`). */
+  carryLines?: number
   /** The kinds of change that run it on a ticket of any size (front matter `changes`): security areas and the repository's own globs. */
   changes?: Changes
   /** The `changes` entries that name no area and are no glob. */
@@ -125,7 +127,7 @@ const expandBraces = (glob: string): string[] => {
 /** A glob no path glob can be: one with a bracket, a brace left unexpanded, a quote, or a leading !. */
 const unusableGlob = (glob: string): boolean => /[[\]{}"']/.test(glob) || glob.startsWith('!')
 
-/** Reads a SKILL.md: its front matter (name, description, model, sizes, paths, changes) and its body. */
+/** Reads a SKILL.md: its front matter (name, description, model, sizes, paths, carryLines, changes) and its body. */
 export const parseSkill = (folder: string, text: string): ReviewSkill => {
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text)
   const fields = new Map<string, string>()
@@ -158,6 +160,8 @@ export const parseSkill = (folder: string, text: string): ReviewSkill => {
   const paths = globs?.filter(glob => !unusableGlob(glob))
   const unknownPaths = globs?.filter(unusableGlob)
   const changesText = list('changes')?.join(',')
+  // A whole number of lines, with or without a comment after it; anything else is no limit.
+  const carryLines = /^(\d+)(\s+#.*)?$/.exec(fields.get('carryLines') ?? '')?.[1]
 
   return {
     name: fields.get('name') || folder,
@@ -165,6 +169,7 @@ export const parseSkill = (folder: string, text: string): ReviewSkill => {
     model: fields.get('model') || undefined,
     sizes: sizes !== undefined && sizes.length > 0 ? sizes : undefined,
     paths: paths !== undefined && paths.length > 0 ? paths : undefined,
+    ...(carryLines === undefined ? {} : { carryLines: Number(carryLines) }),
     ...(parseChanges(changesText) === undefined ? {} : { changes: parseChanges(changesText) }),
     ...(unknownChanges(changesText).length === 0 ? {} : { unknownChanges: unknownChanges(changesText) }),
     ...(unknownPaths === undefined || unknownPaths.length === 0 ? {} : { unknownPaths }),
@@ -175,13 +180,14 @@ export const parseSkill = (folder: string, text: string): ReviewSkill => {
 
 /**
  * A repository's skill on its base: the base's body goes before the skill's own rules, and the description, model,
- * sizes and changes the skill leaves out are the base's. Its name and paths stay its own.
+ * sizes, carryLines and changes the skill leaves out are the base's. Its name and paths stay its own.
  */
 export const withBase = (skill: ReviewSkill, base: ReviewSkill): ReviewSkill => ({
   ...skill,
   description: skill.description || base.description,
   model: skill.model ?? base.model,
   sizes: skill.sizes ?? base.sizes,
+  ...((skill.carryLines ?? base.carryLines) === undefined ? {} : { carryLines: skill.carryLines ?? base.carryLines }),
   ...((skill.changes ?? base.changes) === undefined ? {} : { changes: skill.changes ?? base.changes }),
   baseBody: base.body,
 })
@@ -1443,13 +1449,16 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   const eligible = only === undefined ? applicable : all.filter(f => f.folder === only)
   // From round 2 a reviewer runs only with work left: a blocking finding still open, or a changed file that matches its paths (any file, for a reviewer with no paths) since the head of its own last run.
   // One that reviewed the ticket clean and finds none carries its clean verdict forward. A round 1 (a fresh steward run) runs every applicable reviewer; files that cannot be listed run them too.
+  // A skill with carryLines that was clean also carries forward while at most that many lines changed since that run, whatever files they are in; lines that cannot be counted run it.
   // Its own run's head, not the previous round's: a rerun of one reviewer, a stop or a restart leaves rounds the others never saw.
   const lastRun = (folder: string) => earlierRuns.filter(r => r.ticket === t.id && r.skill === folder && r.round < round && r.notApplicable === undefined).sort((a, b) => a.round - b.round || a.startedAt - b.startedAt).at(-1)
   const changedFrom = new Map<string, string[] | null>()
+  const linesFrom = new Map<string, number | null>()
   if (!first && only === undefined) {
-    for (const { folder } of eligible) {
+    for (const { folder, skill } of eligible) {
       const at = lastRun(folder)?.headSha
       if (at !== undefined && !changedFrom.has(at)) changedFrom.set(at, await changedSince($, at).catch(() => null))
+      if (at !== undefined && skill.carryLines !== undefined && !linesFrom.has(at)) linesFrom.set(at, await linesSince($, at))
     }
   }
   const sinceOwnRun = (folder: string) => changedFrom.get(lastRun(folder)?.headSha ?? '') ?? null
@@ -1469,7 +1478,16 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
   // The round after a clean rerun also takes what Tick-it records as clean on this head, whichever session ran it: that run stands. Judged as unmetReviewers judges it, so it runs only what that left unmet.
   const cover = trigger === 'rerun-unmet' ? { recorded: await recordedReviews($, t.id), findings: await ticketFindings($, t.id), head: await checkedOut($) } : undefined
   const stands = (folder: string) => cover?.recorded !== undefined && cover.findings !== undefined && cover.head !== undefined && reviewedClean(cover.recorded, folder, cover.head, acceptedOf(cover.findings))
-  const unchanged = ({ folder, skill }: (typeof eligible)[number]) => reviewedBefore(folder) && sinceOwnRun(folder)?.some(f => skill.paths === undefined || skill.paths.some(g => globMatches(g, f))) === false
+  const linesSinceOwnRun = (folder: string) => linesFrom.get(lastRun(folder)?.headSha ?? '') ?? null
+  const fewLines = ({ folder, skill }: (typeof eligible)[number]) => {
+    const lines = linesSinceOwnRun(folder)
+    return skill.carryLines !== undefined && lines !== null && lines <= skill.carryLines
+  }
+  const unchanged = (f: (typeof eligible)[number]) => {
+    const { folder, skill } = f
+    if (!reviewedBefore(folder) || (skill.carryLines !== undefined && linesSinceOwnRun(folder) === null)) return false
+    return fewLines(f) || sinceOwnRun(folder)?.some(file => skill.paths === undefined || skill.paths.some(g => globMatches(g, file))) === false
+  }
   const forwarded = eligible.filter(f => only === undefined && !movedOn && blockersOf(f.folder).length === 0 && (stands(f.folder) || unchanged(f)))
   const skills = eligible.filter(f => !forwarded.includes(f) && !kept.has(f.folder))
   const skipped = only !== undefined ? [] : all.filter(f => !skills.includes(f) && !kept.has(f.folder) && (sized.includes(f) || forwarded.includes(f)))
@@ -1492,7 +1510,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
       startedAt: now,
       status: 'done',
       durationMs: 0,
-      notApplicable: (forwarded.some(c => c.folder === folder) && stands(folder) ? 'Clean on this head in a recorded run: its clean verdict carries forward.' : forwarded.some(c => c.folder === folder) ? `Clean before and no changed file since its last run matches its paths (${(skill.paths ?? []).join(', ') || 'every file'}): its clean verdict carries forward.` : `No changed file matches its paths (${(skill.paths ?? []).join(', ')}).`).slice(0, 300),
+      notApplicable: (forwarded.some(c => c.folder === folder) && stands(folder) ? 'Clean on this head in a recorded run: its clean verdict carries forward.' : forwarded.some(c => c.folder === folder && fewLines(c)) ? `Clean before and ${plural(linesSinceOwnRun(folder) ?? 0, 'line')} changed since its last run, at most its carryLines of ${skill.carryLines}: its clean verdict carries forward.` : forwarded.some(c => c.folder === folder) ? `Clean before and no changed file since its last run matches its paths (${(skill.paths ?? []).join(', ') || 'every file'}): its clean verdict carries forward.` : `No changed file matches its paths (${(skill.paths ?? []).join(', ')}).`).slice(0, 300),
     }))
     await queue($, runs)
     await flush($).catch(() => undefined)

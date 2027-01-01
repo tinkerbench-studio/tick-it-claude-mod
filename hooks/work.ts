@@ -323,6 +323,36 @@ export const numstatFiles = (out: string): Map<string, number> => {
   return files
 }
 
+/**
+ * Lines added plus removed since a commit (the working tree against it, untracked files included), or null when they
+ * cannot be counted: a commit HEAD no longer holds (a rewritten history), a binary file, or a git call or read that failed.
+ * Never throws.
+ */
+export async function linesSince($: EngineInterface, sha: string): Promise<number | null> {
+  try {
+    if (!(await isAncestor($, sha, 'HEAD'))) return null
+    const diff = await runThere($, ['git', 'diff', '--numstat', '--no-renames', '-z', sha])
+    if (diff.exitCode !== 0 || diff.isStdoutTruncated) return null
+    const others = await runThere($, ['git', 'ls-files', '--others', '--exclude-standard', '-z', '--', ':/'])
+    if (others.exitCode !== 0 || others.isStdoutTruncated) return null
+    let total = 0
+    for (const row of diff.stdout.split('\0').filter(r => r !== '')) {
+      // A binary file's row counts `-` for both.
+      const counts = /^(\d+)\t(\d+)\t/.exec(row)
+      if (counts === null) return null
+      total += Number(counts[1]) + Number(counts[2])
+    }
+    for (const file of others.stdout.split('\0').filter(f => f !== '')) {
+      const text = await $.fs.read(await pathThere($, file))
+      if (typeof text !== 'string' || text.includes('\0')) return null
+      total += lineCount(text)
+    }
+    return total
+  } catch {
+    return null
+  }
+}
+
 /** The untracked files, or null when git cannot list them. */
 export async function untrackedFiles($: EngineInterface): Promise<string[] | null> {
   const others = await runThere($, ['git', 'ls-files', '--others', '--exclude-standard', '-z'])
