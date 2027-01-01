@@ -776,6 +776,32 @@ const isTestsReviewer = ({ folder, skill }: { folder: string; skill: ReviewSkill
 
 type HeldReviewer = NonNullable<Steward['ciWait']>['held'][number]
 
+/** The links of the GitHub Actions runs on `head` that ended as `ci` did, the newest run of each workflow, at most 3; none when gh cannot say. */
+async function runLinks($: EngineInterface, head: string, ci: 'success' | 'failure'): Promise<string[]> {
+  try {
+    const listed = await runThere($, ['gh', 'run', 'list', '--commit', head, '--limit', '50', '--json', 'headSha,workflowName,conclusion,url'], { timeoutMs: 15_000 })
+    if (listed.exitCode !== 0) return []
+    const runs = (JSON.parse(listed.stdout) as { headSha?: unknown; workflowName?: unknown; conclusion?: unknown; url?: unknown }[]).filter(r => r.headSha === head)
+    // Newest first: the first run of a workflow is the one that stands.
+    const newest = runs.filter((r, i) => runs.findIndex(o => o.workflowName === r.workflowName) === i && r.conclusion === ci)
+    return newest.flatMap(r => (typeof r.url === 'string' && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+$/.test(r.url) ? [r.url] : [])).slice(0, 3)
+  } catch {
+    return []
+  }
+}
+
+/** What the tests reviewer's prompt says of CI: its result on `head`, the commit under review, and the runs' links. Nothing while CI on that commit is not known to have finished. */
+async function ciLines($: EngineInterface, head: string | undefined): Promise<string> {
+  const pr = await read($, pullRequest)
+  if (head === undefined || pr === null || pr.headSha !== head || (pr.ci !== 'success' && pr.ci !== 'failure')) return ''
+  if ((await read($, pullRequestError)) !== null) return ''
+  const result = `CI on head commit ${head} of pull request #${pr.number}, as Tick-it reports it: ${pr.ci === 'success' ? 'green (success)' : 'red (failure)'}.`
+  return [result, ...(await runLinks($, head, pr.ci)).map(url => `Run: ${url}`)].join('\n')
+}
+
+/** The prompt with CI's lines first: no text of the ticket or the pull request comes before them, so the tests base takes the result from the first line alone. */
+const withCi = (ci: string, prompt: string): string => (ci === '' ? prompt : `${ci}\n\n${prompt}`)
+
 /** The short name Claude Code takes for a model in a full id, `haiku` for `claude-haiku-5-5`; undefined for a name with no family in it. */
 const modelAlias = (model: string): string | undefined => /^claude-(fable|opus|sonnet|haiku)-/.exec(model)?.[1]
 
@@ -903,12 +929,14 @@ async function checkCiWait($: EngineInterface): Promise<void> {
     return
   }
   const t = (await read($, tickets)).find(one => one.id === s.ticket)
+  // Read before the last look at a stop: gh can take seconds.
+  const ciResult = await ciLines($, head)
   if (t === undefined || (await checkoutDir($)) === null || !(await waiting())) return
   const started: ReviewRun[] = []
   const failed: ReviewRun[] = []
   const refused: string[] = []
   for (const one of held) {
-    const made = await spawnReviewer($, t, s.round, head, one)
+    const made = await spawnReviewer($, t, s.round, head, { ...one, prompt: withCi(ciResult, one.prompt) })
     if (made.refused === undefined) started.push(made.run)
     else {
       failed.push(made.run)
@@ -1609,6 +1637,8 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     await settleRound($, steward)
     return `${t.id}: round ${last} already reviewed this head with nothing blocking, so no reviewer starts; settling from the pull request and the acceptance checks.`
   }
+  // CI that has already finished on the head is told to the reviewer that reads it; a held one is told when it starts (checkCiWait). Read before the last look at a stop: gh can take seconds.
+  const ciResult = waitOn === undefined && skills.some(isTestsReviewer) ? await ciLines($, head) : ''
   const pressed = await stoppedMeanwhile(round)
   if (pressed !== undefined) return pressed
   if (pastBound) {
@@ -1646,7 +1676,7 @@ export async function startRound($: EngineInterface, t: Ticket, fromRound: numbe
     // Why it runs, when it is outside its sizes or paths: Tick-it then counts its runs whatever its sizes. One kept on by an open finding or an earlier review
     // (or run by name) says what its last run said, else `change`: the ticket's change is what it is still reviewing.
     const startedBy = bySize(skill) && pathsMatch(skill) ? undefined : mine.length > 0 ? ('change' as const) : labelled(skill) ? ('label' as const) : (lastTrigger(folder) ?? ('change' as const))
-    const one: HeldReviewer = { skill: folder, ...(startedBy === undefined ? {} : { trigger: startedBy }), ...(skill.model === undefined ? {} : { model: skill.model }), prompt, description, ...(earlier.length === 0 ? {} : { earlier }), ...(isTestsReviewer({ folder, skill }) ? { limitMs: TESTS_TIME_BOX_MS } : {}), ...(pictures === undefined ? {} : { pictures }) }
+    const one: HeldReviewer = { skill: folder, ...(startedBy === undefined ? {} : { trigger: startedBy }), ...(skill.model === undefined ? {} : { model: skill.model }), prompt: isTestsReviewer({ folder, skill }) ? withCi(ciResult, prompt) : prompt, description, ...(earlier.length === 0 ? {} : { earlier }), ...(isTestsReviewer({ folder, skill }) ? { limitMs: TESTS_TIME_BOX_MS } : {}), ...(pictures === undefined ? {} : { pictures }) }
     if (waitOn !== undefined && isTestsReviewer({ folder, skill })) {
       held.push(one)
       continue
