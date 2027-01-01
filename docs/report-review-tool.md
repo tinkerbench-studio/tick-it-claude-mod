@@ -58,7 +58,7 @@ Name `report_review`, listed as `mcp__tick-it__report_review`. It carries what t
 The mod refuses, with the reason, and records nothing:
 
 - input that does not fit the shape or a limit above;
-- a call from the main session, or from an agent that is not a running reviewer run. A run that has ended is not running, so the reason tells it to write its report as `BLOCKING:` and `VERDICT:` lines.
+- a call from the main session, or from an agent that is not a running reviewer run. A run that has ended is not running, so the reason tells it to write its report as `BLOCKING:`, `FINDING:` and `VERDICT:` lines.
 
 An accepted call is kept on the run (in `$.state`, not a module variable, which a reload clears), and a second one replaces it. The rules a text report meets today still apply to it: it counts only when the turn ends with an answer, optional findings are dropped from round 2, and a checkout that is not the pull request's head voids it.
 
