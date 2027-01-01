@@ -122,8 +122,10 @@ export function checkCall(input: { findings?: unknown; earlier?: unknown }, earl
       if (number > earlier) refuse(`${at}.number is no earlier finding the prompt gave (it gave ${earlier})`)
       if (seen.has(number)) refuse(`${at}.number is given twice`)
       seen.add(number)
-      const impact = impactOf(v.impact, `${at}.impact`)
-      return { number, verdict: oneOf(v.verdict, `${at}.verdict`, ['fixed', 'open', 'gone'] as const), ...(v.reason === undefined ? {} : { reason: lineOf(v.reason, `${at}.reason`, MAX_VERDICT_REASON) }), ...(impact === undefined ? {} : { impact }) }
+      // As for a finding's text: the marker a FINDING line ends with is read from the reason too, and left out of it.
+      const marked = v.reason === undefined ? undefined : readImpact(lineOf(v.reason, `${at}.reason`, MAX_VERDICT_REASON))
+      const impact = impactOf(v.impact, `${at}.impact`) ?? marked?.impact
+      return { number, verdict: oneOf(v.verdict, `${at}.verdict`, ['fixed', 'open', 'gone'] as const), ...(marked === undefined || marked.text === '' ? {} : { reason: marked.text }), ...(impact === undefined ? {} : { impact }) }
     })
     return { call: { findings, earlier: verdicts } }
   } catch (error) {
@@ -166,7 +168,7 @@ const readCall = (run: ReviewRun, call: ReportCall): Reading => {
   const optional = said.filter(f => f.severity === 'optional')
   const named = call.earlier.flatMap(v => {
     const f = run.earlier?.[v.number - 1]
-    return f === undefined ? [] : [{ ...(f.id === undefined ? {} : { finding: f.id }), ...(f.file === undefined ? {} : { file: f.file }), text: f.text, verdict: v.verdict, reason: readImpact(v.reason ?? '').text || v.verdict, ...(v.impact === undefined ? {} : { impact: v.impact }) }]
+    return f === undefined ? [] : [{ ...(f.id === undefined ? {} : { finding: f.id }), ...(f.file === undefined ? {} : { file: f.file }), text: f.text, verdict: v.verdict, reason: v.reason ?? v.verdict, ...(v.impact === undefined ? {} : { impact: v.impact }) }]
   })
   const earlier = run.kept === undefined || run.earlier === undefined ? [] : readVerdicts(run.kept, run.earlier).filter(k => !named.some(n => n.file === k.file && n.text === k.text))
   const verdicts = [...named, ...earlier]
