@@ -25,6 +25,8 @@ const pullRequest = atom({ plugin: 'tick-it', key: 'pullRequest' } as const, nul
 const takenIn = atom({ plugin: 'tick-it', key: 'takenIn' } as const, null as { ticket: string; repository: string; local?: string } | null)
 const reviews = atom({ plugin: 'tick-it', key: 'reviews' } as const, [])
 const steward = atom({ plugin: 'tick-it', key: 'steward' } as const, null)
+/** The subagents started during a fix that asked for a helper (steward.fixHelper), by agent id, with the ticket and round their turns are recorded on. */
+const fixHelpers = atom({ plugin: 'tick-it', key: 'fixHelpers' } as const, {} as Record<string, { ticket: string; round: number }>)
 /** The last UI-evidence refusal told to Claude at a turn end: the same one is not sent again, so a session that cannot fix it is not woken every turn. */
 const lastUiRefusal = atom({ plugin: 'tick-it', key: 'lastUiRefusal' } as const, null as string | null)
 const diffLines = atom({ plugin: 'tick-it', key: 'diffLines' } as const, null)
@@ -282,6 +284,20 @@ export const registerTurn: Register = on => {
     return next(e)
   })
 
+  // With steward.fixHelper, a subagent the main conversation starts during a fix is its helper (TCM-229), and so is one a helper starts: their turns are recorded
+  // as the fix's. The helper runs in the foreground, whatever the call says: a background one lets the main turn end early, and the round would start on the unfixed head.
+  on('agent.spawn', async ($, e, next) => {
+    const s = await read($, steward)
+    const parent = e.parentAgentId === undefined ? undefined : (await read($, fixHelpers))[e.parentAgentId]
+    const fixing = e.parentAgentId === undefined && s?.phase === 'fixing' && s.helper === true && s.heldAsk === undefined && !e.description.startsWith('tick-it review:')
+    const fix = fixing ? { ticket: s.ticket, round: s.round } : parent
+    if (fix === undefined) return next(e)
+    const started = await next(fixing ? { ...e, background: false } : e)
+    const { agentId } = started as { agentId?: string }
+    if (agentId !== undefined) await update($, fixHelpers, held => ({ ...held, [agentId]: fix }))
+    return started
+  }).catch(($, e, next) => next(e))
+
   // A subagent on a Claude Code that offers it sends its report as this call's message and ends: the message is kept for its turn's end, once the call went through.
   on('tool.call', { tool: 'SubagentHandback' }, async ($, e, next) => {
     const ran = await next(e)
@@ -525,6 +541,28 @@ export const registerTurn: Register = on => {
     const answer = e.answer.trim() === '' ? (handed ?? '') : e.answer
     const run = (await read($, reviews)).find(r => r.agentId === e.agentId)
     if (run === undefined) {
+      // A fix helper's turn (TCM-229) is spend of the fix, which only main-loop turns would otherwise record.
+      const helped = (await read($, fixHelpers))[e.agentId]
+      if (helped !== undefined) {
+        await addSpend($, turnCost)
+        if (e.usage === undefined) return done
+        await queue($, [
+          {
+            agentId: `turn-${e.agentId}-${e.turnId}`,
+            ticket: helped.ticket,
+            kind: 'fix',
+            round: helped.round,
+            model: e.usage.model,
+            status: e.reason === 'answer' ? 'done' : 'failed',
+            durationMs: e.durationMs,
+            startedAt: (await $.clock.now()) - e.durationMs,
+            usage: usageOf(e.usage),
+            ...(turnCost === undefined ? {} : { costUsd: turnCost }),
+          },
+        ])
+        await flush($).catch(() => undefined)
+        return done
+      }
       // A review report from an agent the mod did not start (Claude's own Agent call) is not recorded: Claude is told so, with what to do.
       if (e.reason !== 'answer' || readVerdict(answer) === undefined) return done
       const ticket = await ticketHere($)

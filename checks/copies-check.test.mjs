@@ -15,7 +15,7 @@ const BASE = {
   'hooks/trail.ts': "if (first.toLowerCase() === 'why') return\n",
   'hooks/session-hooks.ts': "await $.tool\n  .register({\n    name: 'rerun_reviewer',\n  })\n",
   'hooks/ui-evidence.ts': 'export type PictureRule = { when: string; name: string; why?: string }\nexport type RequiredPictures = { command: string }\nexport type Design = { uiPaths: string; checklist: string; requiredPictures?: RequiredPictures }\n',
-  'hooks/upload-reports.ts': "export async function stewardSetting($: E, repository: string, key: 'uploadReports' | 'quiet'): Promise<boolean> {}\n",
+  'hooks/upload-reports.ts': "export async function stewardSetting($: E, repository: string, key: 'uploadReports' | 'quiet' | 'fixHelper'): Promise<boolean> {}\n",
   'skills/retro/SKILL.md': '# Retro\n',
   'README.md': [
     '# Mod',

@@ -247,6 +247,8 @@ export type Steward = {
   queued?: { behind: string | null; line: string }
   /** A fix, ticking or commit prompt not sent because a question was open (TCK-169): the first turn's end that finds the session no longer waiting on it sends it, and so does `r` with no turn running. */
   heldAsk?: { text: string; kind: 'fix-round' | 'ticking' }
+  /** The fix prompt asked for one helper to do the round's fixes (steward.fixHelper): a subagent the main conversation starts during that fix is recorded as the fix's cost. */
+  helper?: boolean
   /** Stopped while a fix turn was running: that turn has not ended yet. */
   fixing?: boolean
   /** Claude has been asked, in this round's turn, to tick the acceptance checks it has met: a clean round that still has one unticked asks a person. */
@@ -361,6 +363,8 @@ declare module 'claude-code' {
       reportedRuns: string[]
       /** The reviewers whose last turn ended with the agent still working: the report that follows is a waiting note, consumed without counting as their one report. */
       noteDue: string[]
+      /** The subagents of a fix that asked for a helper (steward.fixHelper), by agent id: their turns are recorded as that round's fix. */
+      fixHelpers: Record<string, { ticket: string; round: number }>
       /** What each subagent sent with SubagentHandback, by agent id, until its turn ends. */
       handedBack: Record<string, string>
       /** What Tick-it asked of the session (resolving a merge conflict), handed to Claude when the turn ends. */
