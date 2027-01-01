@@ -156,3 +156,74 @@ test('done without gh still records the branch', async ($, on) => {
   await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
   expect(seen.ticketCalls.find(c => c.tool === 'link_pull_request')?.args).toEqual({ repository: 'acme/web-app', key: 'TCK-143', branch: 'tck-151-picker' })
 })
+
+const PAGE = 'https://app.example.dev/r/acme/web-app/t/TCK-143'
+const LOCAL_PAGE = 'http://localhost:3000/r/acme/web-app/t/TCK-143'
+const LINE = `[TCK-143 Persist checkout step in session](${PAGE})`
+const PLAIN = 'TCK-143 Persist checkout step in session'
+
+/** Takes TCK-143, which Tick-it gave `url`, and finishes it on a branch whose open pull request has `body`; `patch` fails the edit. */
+const finishWithBody = async ($: Parameters<typeof start>[0], on: Parameters<typeof engine>[0], body: string | null, o: { url?: string | null; pr?: number; patch?: 'refused' | 'throws' } = {}) => {
+  const pull = { body, edits: [] as unknown[] }
+  const gh = (argv: string[], stdin?: string) => {
+    if (argv[1] !== 'api') return undefined
+    if (argv[3] === 'GET') return { exitCode: 0, stdout: JSON.stringify([{ number: 42, body: pull.body }]), stderr: '' }
+    const sent = JSON.parse(stdin ?? '{}') as { body: string }
+    pull.edits.push({ path: argv[4], ...sent })
+    if (o.patch === 'throws') throw new Error('gh api failed to start')
+    if (o.patch === 'refused') return { exitCode: 1, stdout: '', stderr: 'HTTP 422' }
+    pull.body = sent.body
+    return { exitCode: 0, stdout: '{}', stderr: '' }
+  }
+  const seen = engine(on, { lines: 10, gh, ...(o.pr === undefined ? {} : { pr: o.pr }) })
+  const ticket = seen.server.find(t => t.key === 'TCK-143') as { url?: string }
+  if (o.url !== null) ticket.url = o.url ?? PAGE
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  return { seen, pull }
+}
+const linked = (seen: { ticketCalls: { tool: string; args: unknown }[] }) => seen.ticketCalls.find(c => c.tool === 'link_pull_request')?.args
+
+test("a recorded pull request without the ticket's link line gets it once, after the rest of the body", async ($, on) => {
+  const { seen, pull } = await finishWithBody($, on, 'Summary\r\n\r\n- one  ')
+  expect(pull.edits).toEqual([{ path: 'repos/acme/web-app/pulls/42', body: `Summary\r\n\r\n- one  \n\n${LINE}` }])
+  expect(seen.processes).toContain('gh api -X GET repos/acme/web-app/pulls -f head=acme:tck-151-picker -f state=open')
+  // With no number from gh pr view (a cloud session refuses it), the one read here still names the pull request.
+  expect(linked(seen)).toMatchObject({ number: 42 })
+})
+
+for (const [what, body, expected] of [['an empty body becomes the link line alone', null, LINE], ['a body ending in a newline gets one blank line before the link line', 'Summary\n', `Summary\n\n${LINE}`]] as const) {
+  test(what, async ($, on) => {
+    const { pull } = await finishWithBody($, on, body, { pr: 42 })
+    expect(pull.edits).toEqual([{ path: 'repos/acme/web-app/pulls/42', body: expected }])
+  })
+}
+
+for (const [what, url, line] of [['linked', PAGE, LINE], ['plain, for a loopback url,', LOCAL_PAGE, PLAIN]] as const) {
+  test(`a body that already has the ${what} line is not edited`, async ($, on) => {
+    const { seen, pull } = await finishWithBody($, on, `Summary\n\n${line}\n`, { url })
+    expect(pull.edits).toEqual([])
+    expect(linked(seen)).toMatchObject({ number: 42 })
+  })
+}
+
+test('a loopback url adds the key and title with no link', async ($, on) => {
+  const { pull } = await finishWithBody($, on, 'Summary', { url: LOCAL_PAGE })
+  expect(pull.edits).toEqual([{ path: 'repos/acme/web-app/pulls/42', body: `Summary\n\n${PLAIN}` }])
+})
+
+test('a ticket with no url leaves the body alone', async ($, on) => {
+  const { pull } = await finishWithBody($, on, 'Summary', { url: null })
+  expect(pull.edits).toEqual([])
+})
+
+for (const patch of ['refused', 'throws'] as const) {
+  test(`an edit that is ${patch} leaves the body as it was, and the ticket still goes to review`, async ($, on) => {
+    const { seen, pull } = await finishWithBody($, on, 'Summary', { patch })
+    expect(pull.edits).toHaveLength(1)
+    expect(pull.body).toBe('Summary')
+    expect(seen.ticketCalls.some(c => c.tool === 'update_ticket' && (c.args as { status?: string }).status === 'In review')).toBe(true)
+    expect(linked(seen)).toMatchObject({ branch: 'tck-151-picker', number: 42 })
+  })
+}

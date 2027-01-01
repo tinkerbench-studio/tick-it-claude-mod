@@ -82,7 +82,7 @@ async function noSkillsOnDefault($: EngineInterface): Promise<boolean> {
 
 /**
  * Tells Tick-it which review agents the repository defines: each skill in .tick-it/skills with its
- * name, description, model, sizes, path globs and carryLines. Tick-it replaces what it held, so a skill removed from the
+ * name, description, model, sizes, path globs, labels and carryLines. Tick-it replaces what it held, so a skill removed from the
  * repository is gone at the next report. An empty list replaces it only with `clear`, sent when the default
  * branch has no skills either, so a checkout of a branch older than them clears nothing. Failing to reach it is not an error: the next session sends them again.
  */
@@ -96,6 +96,7 @@ export async function reportAgents($: EngineInterface): Promise<void> {
     ...(skill.model === undefined ? {} : { model: skill.model.slice(0, 100) }),
     sizes: skill.sizes ?? [],
     paths: (skill.paths ?? []).slice(0, 20).map(glob => glob.slice(0, 200)),
+    ...(skill.labels === undefined ? {} : { labels: skill.labels }),
     ...(skill.carryLines === undefined ? {} : { carryLines: skill.carryLines }),
   }))
   const clear = agents.length === 0 && (await noSkillsOnDefault($))
@@ -103,8 +104,8 @@ export async function reportAgents($: EngineInterface): Promise<void> {
 }
 
 /** A run as Tick-it takes it: its findings are its items, without an earlier blocker verified open (Tick-it adds those to the blocking count itself, from the run's verdicts). */
-export const sendable = ({ epic: _epic, repository: _repository, claudeSession: _session, prompt: _prompt, description: _description, retry: _retry, voided: _voided, report: _report, pictures: _pictures, ...run }: OutboxRun & { claudeSession?: string; prompt?: string; description?: string; retry?: true; voided?: string; report?: string; pictures?: unknown }) => {
-  // The epic's title stays here: Tick-it knows the ticket's epic, and no title goes to its tools. The repository is the call's own field, not each run's. Nor does the Claude Code session a run was spawned in, or the prompt, description, retry marker and picture hashes kept in the session.
+export const sendable = ({ epic: _epic, repository: _repository, claudeSession: _session, prompt: _prompt, description: _description, retry: _retry, kept: _kept, voided: _voided, report: _report, pictures: _pictures, ...run }: OutboxRun & { claudeSession?: string; prompt?: string; description?: string; retry?: true; kept?: string; voided?: string; report?: string; pictures?: unknown }) => {
+  // The epic's title stays here: Tick-it knows the ticket's epic, and no title goes to its tools. The repository is the call's own field, not each run's. Nor does the Claude Code session a run was spawned in, or the prompt, description, retry marker, kept lines and picture hashes kept in the session.
   if (!('findings' in run || 'items' in run)) return run
   const { findings: _findings, items, ...rest } = run as typeof run & { items?: { open?: true }[]; blocking?: number }
   if (items === undefined) return rest
