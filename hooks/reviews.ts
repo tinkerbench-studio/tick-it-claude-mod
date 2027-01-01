@@ -12,7 +12,7 @@ import { queue, flush, plural } from './outbox'
 import { AREA_SKILL_DIR, AREA_NAMES, areaSkill, changesFor, parseChanges, touchedAreas, touchedLine, unknownChanges } from './security-areas'
 import type { Changes, Touched } from './security-areas'
 import { log, quote, redact } from './log'
-import { uploadReports } from './upload-reports'
+import { uploadReports, repositoryOfTicket, stewardSetting } from './upload-reports'
 import { saveResume } from './resume'
 import { postNotice, recommendationLine, stopTodo } from './notice'
 import { preReviewLines } from './pre-checks'
@@ -1172,7 +1172,7 @@ export async function checkoutProblem($: EngineInterface, reviewed?: string): Pr
 async function awaitCommit($: EngineInterface, s: Steward, problem: string, asked?: (what: Asked) => Promise<void>): Promise<string> {
   const note = `Round ${s.round + 1} waits for the fix to be committed and pushed: ${problem}.`
   const ask = `tick-it: round ${s.round + 1} of ${s.ticket} does not start yet: ${problem}. Finish the fix, commit it and push, then stop; tick-it reviews again when you finish. Do not discard or restore a change you did not make: say so and stop instead.`
-  const waiting: Steward = { ...s, phase: 'fixing', fixing: false, note }
+  const waiting: Steward = { ...s, phase: 'fixing', fixing: false, helper: false, note }
   const stored = await read($, steward)
   if (stored?.note === note) {
     const why = `Round ${s.round + 1} did not start: ${problem}, still so after Claude was asked to commit and push. r tries again.`
@@ -1798,12 +1798,15 @@ export async function reviewAgain($: EngineInterface, byTickit = false): Promise
   const idle = parked || (s.phase !== 'fixing' && s.fixing !== true)
   const note = `Round ${s.round + 1} starts when this turn ends.`
   await update($, lastDecision, () => null)
+  // A held prompt already says whether it asks for a helper; findings a stop left unsent are decided here.
+  const ticket = (await read($, tickets)).find(one => one.id === s.ticket)
+  const helper = s.heldAsk !== undefined ? s.helper === true : s.unfixed !== undefined && ticket !== undefined && (await wantsHelper($, s.ticket, await actualSizeOf($, ticket)))
   // With no turn running a held prompt (TCK-169) goes now; with one running it stays, and that turn's end sends it.
-  await setSteward($, { ...withoutStopMarks(s), heldAsk: idle ? undefined : s.heldAsk, phase: 'fixing', ticking: false, maxRounds: Math.max(s.maxRounds, s.round + 1), note })
+  await setSteward($, { ...withoutStopMarks(s), heldAsk: idle ? undefined : s.heldAsk, phase: 'fixing', ticking: false, helper, maxRounds: Math.max(s.maxRounds, s.round + 1), note })
   // With no fix turn running, nothing would end: a turn of nothing to fix carries the next round in.
   // Findings a stop left unsent (the CI wait's limit, TCK-157) are fixed first.
   const reports = s.unfixed === undefined ? [] : reportLines((await hereRuns($)).filter(r => r.ticket === s.ticket && r.round === s.round))
-  const ask = s.heldAsk !== undefined ? s.heldAsk.text : s.unfixed === undefined ? `tick-it: ${s.ticket} is reviewed again. There is nothing to fix; stop, and round ${s.round + 1} starts when you finish.` : [`tick-it: ${s.ticket} is reviewed again. Fix each of these blocking findings within the ticket, then stop; round ${s.round + 1} starts when you finish. ${ONE_PUSH}`, ...s.unfixed.map(line => `- ${line}`), ...reports].join('\n')
+  const ask = s.heldAsk !== undefined ? s.heldAsk.text : s.unfixed === undefined ? `tick-it: ${s.ticket} is reviewed again. There is nothing to fix; stop, and round ${s.round + 1} starts when you finish.` : [`tick-it: ${s.ticket} is reviewed again. Fix each of these blocking findings within the ticket, then stop; round ${s.round + 1} starts when you finish. ${ONE_PUSH}`, ...s.unfixed.map(line => `- ${line}`), ...reports, ...(helper ? [FIX_HELPER] : [])].join('\n')
   if (idle) await submitPrompt($, ask, byTickit ? { kind: 'fix-round', bounded: true } : { kind: 'pane-r', person: true })
 
   return `tick-it: ${note}`
@@ -1911,6 +1914,16 @@ export const needsBaseMerge = (pr: PullRequestView): boolean => !pr.queued && (p
  */
 /** One push for a round of fixes (TCK-121). From "Commit a round" to "on its own." it is tinkerbench-studio/tick-it#TCK-1924's ONE_PUSH_LINE (apps/mcp/src/sessions.ts) word for word, so a session reads one rule. */
 export const ONE_PUSH = 'Fix every finding of the round and run the repository\'s checks once. Commit a round of review fixes as you make them and push once, after the repository’s checks pass locally; a push that resolves a merge conflict, and one that fixes a failing check, may go on its own. A push is never held back to wait for anything (the next round reviews the pushed head), and a commit is never amended or force-pushed.'
+
+/** With steward.fixHelper, the fix prompt of an M or L change ends with this (TCM-229): a fresh helper starts with far less context than the session. */
+export const FIX_HELPER = 'Have one helper do this round\'s fixes: start one general-purpose subagent with the Agent tool, with run_in_background false. Give it this whole message, the ticket key and your Tick-it session id, and have it fix the findings, run the repository\'s checks, commit, push, and record on the ticket what a finding or a met criterion needs. Do not fix them in this session as well. When it returns, check with git that the fixes are committed and pushed, do what it left undone, then stop.'
+
+/** Whether this ticket's fix prompt asks for a helper: the change is M or L and its repository has steward.fixHelper. */
+async function wantsHelper($: EngineInterface, ticket: string, size: TicketSize): Promise<boolean> {
+  if (size !== 'M' && size !== 'L') return false
+  const repository = await repositoryOfTicket($, ticket)
+  return repository !== undefined && (await stewardSetting($, repository, 'fixHelper'))
+}
 
 export const pullRequestFindings = (pr: PullRequestView | null, here: string | undefined): string[] => {
   if (pr === null || pr.state !== 'open') return []
@@ -2397,8 +2410,9 @@ async function settle($: EngineInterface, s: Steward, withoutReviewers: boolean)
   const readOnly = pullRequestOnly && (over !== undefined || beyondLimit)
   const served = await servedConfig($)
   const afterFix = served !== null && served.ticket === t.id ? served.briefLines.afterFix : undefined
-  const ask = [`Round ${s.round} review of ${t.id} found ${blocking.length} blocking finding${blocking.length === 1 ? '' : 's'}. ` + (readOnly ? `Fix each one within the ticket, then stop. No reviewer round is left (${beyondLimit ? 'the round limit is passed' : 'the review budget has no room'}), so tick-it reads the pull request again when you finish: it is clean when CI passes and the branch is not conflicting or behind its base (a branch that is only behind is left to the merge queue where it is on).` : 'Fix each one within the ticket, then stop. tick-it reviews again when you finish.') + ` ${ONE_PUSH}` + (pastLimit && !readOnly ? ` The next review, round ${s.round + 1}, is the last: ${limit} rounds are the limit and it goes past it.` : ''), ...blocking.map(line => `- ${line}`), ...reportLines(reviewed.length > 0 ? runs : []), ...repeatedLines(repeated), ...(afterFix === undefined ? [] : [afterFix])].join('\n')
-  const asked = await askForTurn($, { ...s, phase: 'fixing', ticking: false, ...(readOnly ? { pullRequestOnly: true } : {}), ...(pastLimit && !readOnly ? { maxRounds: s.round + 1, note: `Still blocking after ${s.round} rounds; round ${s.round + 1} goes past the limit.` } : {}) }, ask, 'fix-round')
+  const helper = await wantsHelper($, t.id, size)
+  const ask = [`Round ${s.round} review of ${t.id} found ${blocking.length} blocking finding${blocking.length === 1 ? '' : 's'}. ` + (readOnly ? `Fix each one within the ticket, then stop. No reviewer round is left (${beyondLimit ? 'the round limit is passed' : 'the review budget has no room'}), so tick-it reads the pull request again when you finish: it is clean when CI passes and the branch is not conflicting or behind its base (a branch that is only behind is left to the merge queue where it is on).` : 'Fix each one within the ticket, then stop. tick-it reviews again when you finish.') + ` ${ONE_PUSH}` + (pastLimit && !readOnly ? ` The next review, round ${s.round + 1}, is the last: ${limit} rounds are the limit and it goes past it.` : ''), ...blocking.map(line => `- ${line}`), ...reportLines(reviewed.length > 0 ? runs : []), ...repeatedLines(repeated), ...(afterFix === undefined ? [] : [afterFix]), ...(helper ? [FIX_HELPER] : [])].join('\n')
+  const asked = await askForTurn($, { ...s, phase: 'fixing', ticking: false, helper, ...(readOnly ? { pullRequestOnly: true } : {}), ...(pastLimit && !readOnly ? { maxRounds: s.round + 1, note: `Still blocking after ${s.round} rounds; round ${s.round + 1} goes past the limit.` } : {}) }, ask, 'fix-round')
   await tellAsked($, t.id, s.round, 'fixes asked for', asked, blocking.length)
 }
 

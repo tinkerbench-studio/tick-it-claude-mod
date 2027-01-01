@@ -56,6 +56,8 @@ export type Seen = {
   claudeSession?: string
   origin?: string
   spawned: { prompt: string; model?: string; agentId: string; description: string; cwd?: string }[]
+  /** Whether each spawn, by its agent id, ran in the background, as it reached the engine. */
+  background: Record<string, boolean | undefined>
   /** The tools the mod registered for Claude. */
   tools: { name: string; inputSchema?: unknown }[]
   submitted: string[]
@@ -206,7 +208,7 @@ export const engine = (
 ): Seen => {
   let lastKey = 'TCK-143'
   let attached = 0
-  const seen: Seen = { attachments: [], audit: auditStore(), written: [], spawned: [], tools: [], submitted: [], contexts: [], toasts: [], notices: [], statuses: [], opened: [], advance: () => undefined, recorded: [], server: SAMPLE(), ticketCalls: [], processes: [] }
+  const seen: Seen = { attachments: [], audit: auditStore(), written: [], spawned: [], background: {}, tools: [], submitted: [], contexts: [], toasts: [], notices: [], statuses: [], opened: [], advance: () => undefined, recorded: [], server: SAMPLE(), ticketCalls: [], processes: [] }
   const answer = (value: Record<string, unknown>) => ({
     // As $.mcp.call hands a plugin a reply: the content blocks only, never structuredContent.
     value: { isError: false, content: [{ type: 'text', text: JSON.stringify(value) }] },
@@ -459,6 +461,7 @@ export const engine = (
     const refused = diff.refuse?.(e.model, e.description)
     if (refused !== undefined) return { deny: refused }
     const agentId = `agent-${seen.spawned.length + 1}`
+    seen.background[agentId] = (e as { background?: boolean }).background
     seen.spawned.push({ prompt: e.prompt, model: e.model, agentId, description: e.description, ...(e.cwd === undefined ? {} : { cwd: e.cwd }) })
     return { model: e.model ?? 'claude-opus-5-5', agentId }
   })

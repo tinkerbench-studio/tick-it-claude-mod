@@ -303,6 +303,21 @@ It is off unless that value is `true`, and is read from the ticket's checkout wh
 - **What a report's turn did besides:** once the round is over and no turn is running, the mod does it itself: it checks in with Tick-it, and hands Claude what was held for it while the round ran (a prompt, so a turn, only when there is something to hand over).
 - A reviewer that fails or gives no verdict is run again and settled as without the setting. A Claude Code that does not raise `agent.report` delivers every report as before.
 
+### A fresh helper for the review fixes
+
+Each request of a long session reads its whole conversation again, and the fix of a review round comes at the end of one. A repository can have the fixes of its larger tickets done by a helper that starts with less, with this in `.tick-it/config.json`:
+
+```json
+{ "steward": { "fixHelper": true } }
+```
+
+It is off unless that value is `true`, is read from the ticket's checkout when the fix is asked for, and is a trial (TCM-229).
+
+- **Which fixes:** those of a change that is M or L by its changed lines (see "Review spend budget and the stopping rule"). The prompt that asks for a round's fixes (also the one `r` sends for findings a stop left unsent) then ends by asking Claude to start one subagent, in the foreground, to fix the findings, run the checks, commit, push and record on the ticket, and to check its commits are pushed. An XS or S change gets the prompt as before, and so do the prompts to commit a fix or to tick the acceptance checks.
+- **Foreground:** while such a fix is under way, the mod starts a subagent the main conversation asks for in the foreground, whatever the call says: a background one would let the turn end, and the next round start, before the fix is made.
+- **Cost:** each turn of that subagent, and of any it starts, is recorded as a `fix` run of the round and added to the unattended spend, so it counts toward the review budget as the session's own fix turns do. The mod's own reviewers are not counted twice.
+- **What is not changed:** Claude decides whether to start the helper; the next round starts when the main turn ends, as for any fix, and reviews the head it finds.
+
 ### Attaching the reports and the audit file
 
 The audit file and the reviewers' reports are on the machine the session runs on, so a cloud session loses them with its container. A repository can have them attached to the ticket, with this in `.tick-it/config.json`:
@@ -560,7 +575,7 @@ The mod's steward applies both. Once a round has blocking findings and the round
 
 What `/tick-it done` does, how it differs from `report_session` with `done`, and how a session finishes the same way with `update_ticket` is written in [Finish a session](https://github.com/tinkerbench-studio/tick-it/blob/main/docs/cloud-sessions.md#finish-a-session-tick-it-done); the brief points to it.
 
-Tick-it is an MCP server, and this mod lists it in `.claude-plugin/plugin.json` as `tickit`. Each finished run goes to its `record_runs` tool as soon as the run lands: every review agent, and every main-loop turn spent on a ticket, as a build turn while the ticket is taken, a fix turn while a review round's findings are being fixed, or else a wake turn (`wake`). A wake turn is one started by a peer message (a reviewer's report) or a task notification (CI, comments) while the ticket is under review: the ticket being stewarded is In review and its pull request is not known to have merged. It carries the round. Where the engine says a prompt came from decides it, so a typed prompt never starts one, and a notice delivered into a turn already running adds no run of its own. That way a ticket's cost covers building, reviewing, fixing and being woken. A cloud session's container, and the mod's store with it, is thrown away when the session ends, which is why runs aren't held until later.
+Tick-it is an MCP server, and this mod lists it in `.claude-plugin/plugin.json` as `tickit`. Each finished run goes to its `record_runs` tool as soon as the run lands: every review agent, and every main-loop turn spent on a ticket, as a build turn while the ticket is taken, a fix turn while a review round's findings are being fixed, or else a wake turn (`wake`). With `steward.fixHelper`, the turns of a fix's helper are sent as fix turns too (see "A fresh helper for the review fixes"). A wake turn is one started by a peer message (a reviewer's report) or a task notification (CI, comments) while the ticket is under review: the ticket being stewarded is In review and its pull request is not known to have merged. It carries the round. Where the engine says a prompt came from decides it, so a typed prompt never starts one, and a notice delivered into a turn already running adds no run of its own. That way a ticket's cost covers building, reviewing, fixing and being woken. A cloud session's container, and the mod's store with it, is thrown away when the session ends, which is why runs aren't held until later.
 
 - **Signing in:** the mod holds no token; the call uses the session's own MCP connection.
   - On your machine, sign in once with `/mcp`.

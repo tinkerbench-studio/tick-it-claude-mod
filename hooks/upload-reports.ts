@@ -27,7 +27,7 @@ export async function fileToAttach($: EngineInterface, path: string): Promise<{ 
 }
 
 /** The repository the ticket belongs to, wherever the shell is now (a finished stewarding no longer holds it for repositoryHere). */
-async function repositoryOfTicket($: EngineInterface, ticket: string): Promise<string | undefined> {
+export async function repositoryOfTicket($: EngineInterface, ticket: string): Promise<string | undefined> {
   const held = await read($, takenIn)
   if (held?.ticket === ticket) return held.repository
   const started = await read($, startedSession)
@@ -35,7 +35,7 @@ async function repositoryOfTicket($: EngineInterface, ticket: string): Promise<s
 }
 
 /** Whether `steward.<key>` is true in .tick-it/config.json of the ticket's checkout (not of its base branch). Off when there is no checkout, no file, or it is not JSON. */
-export async function stewardSetting($: EngineInterface, repository: string, key: 'uploadReports' | 'quiet'): Promise<boolean> {
+export async function stewardSetting($: EngineInterface, repository: string, key: 'uploadReports' | 'quiet' | 'fixHelper'): Promise<boolean> {
   try {
     const top = (await $.process.run(['git', 'rev-parse', '--show-toplevel'])).stdout.trim()
     const root = sameRepository(await originHere($), repository) ? top : ((await checkoutBeside($, repository)) ?? (await read($, takenIn))?.local)
