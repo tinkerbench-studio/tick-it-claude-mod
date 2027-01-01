@@ -1174,18 +1174,22 @@ async function git($: EngineInterface, argv: string[]): Promise<string | undefin
 
 /**
  * Checks out the open pull request's head when the checkout is elsewhere: only when the working tree is clean, nothing on HEAD or on a local branch of that name is
- * unpushed, and what origin gives for the branch is the head Tick-it names. Answers whether HEAD is now that head; anything else leaves the checkout as it was.
+ * unpushed, and the branch is a branch of origin at the head Tick-it names, fetched by its full ref. Answers whether HEAD is now that head; anything else leaves the checkout as it was.
  */
 export async function checkOutHead($: EngineInterface, pr: PullRequestView): Promise<boolean> {
   if (pr.headSha === undefined || pr.branch === undefined || !SAFE_BRANCH.test(pr.branch)) return false
   const status = await git($, ['status', '--porcelain'])
   if (status === undefined || status.trim() !== '') return false
-  if ((await git($, ['fetch', 'origin', pr.branch])) === undefined) return false
+  // A bare name can resolve to a tag or another ref of origin, and so can refs/heads/<name> when origin has no such branch (a tag named that), so the branches are asked first.
+  const ref = `refs/heads/${pr.branch}`
+  const listed = await git($, ['ls-remote', '--heads', 'origin', ref])
+  if (listed?.split('\n').includes(`${pr.headSha}\t${ref}`) !== true) return false
+  if ((await git($, ['fetch', 'origin', ref])) === undefined) return false
   if ((await git($, ['rev-parse', 'FETCH_HEAD']))?.trim() !== pr.headSha) return false
   // Unpushed commits on HEAD, or on a local branch the checkout would reset, are someone's work: they stay, and the round stops as before.
   const unpushed = await git($, ['rev-list', 'HEAD', '--not', '--remotes'])
   if (unpushed === undefined || unpushed.trim() !== '') return false
-  const local = await runThere($, ['git', 'rev-list', `refs/heads/${pr.branch}`, '--not', '--remotes']).catch(() => undefined)
+  const local = await runThere($, ['git', 'rev-list', ref, '--not', '--remotes']).catch(() => undefined)
   if (local === undefined || (local.exitCode === 0 && local.stdout.trim() !== '')) return false
   if ((await git($, ['checkout', '-B', pr.branch, 'FETCH_HEAD'])) === undefined) return false
   return (await git($, ['rev-parse', 'HEAD']))?.trim() === pr.headSha
