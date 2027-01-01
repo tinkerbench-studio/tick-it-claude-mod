@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { brief } from '../hooks/register'
-import { MEMORIES_LINE, PREFLIGHT_LINES } from '../hooks/board'
+import { MEMORIES_LINE, PREFLIGHT_LINES, linkLine } from '../hooks/board'
 import { RUN, COMPOSE, DESIGN_CHECKLIST, engine, start, reports } from './helpers'
 import type { Net } from './helpers'
 
@@ -23,13 +23,13 @@ test('taking a ticket Tick-it gave a description puts it in the brief, and a nul
   expect(other.context?.[0] ?? '').not.toContain('Description:')
 })
 
-test('taking a ticket whose url Tick-it gave puts the link in its brief', async ($, on) => {
+test('taking a ticket whose url Tick-it gave puts the ticket page in its brief', async ($, on) => {
   const seen = engine(on, { lines: 12 })
   const ticket = seen.server.find(t => t.key === 'TCK-143')!
   Object.assign(ticket, { url: 'https://app.example.dev/r/acme/web-app/t/TCK-143' })
   await start($)
   const taken = await $.command.run({ ...RUN, command: 'tick-it', args: 'take tck-143' })
-  expect(taken.context?.[0]).toContain(`[TCK-143 ${ticket.title}](https://app.example.dev/r/acme/web-app/t/TCK-143)`)
+  expect(taken.context?.[0]).toContain('link to the request on the ticket page (https://app.example.dev/r/acme/web-app/t/TCK-143)')
 })
 
 test('the brief carries the ticket description above the acceptance, and nothing when there is none', () => {
@@ -132,16 +132,11 @@ test('the brief lists the memories recalled for the ticket, with the same words 
   expect(none).toContain('Call recall before guessing')
 })
 
-// Several tickets in one pull request are an instruction to Claude, not behaviour of this code: the tests pin the wording.
-test('the brief tells Claude to link the ticket page in every pull request, with the same words as the start message', () => {
-  // apps/mcp/test/sessions.test.ts asserts the same words against the start message (linkLines in apps/mcp/src/sessions.ts).
-  const t = { id: 'TCK-2', title: 'Two', epic: 'E', size: 'XS' as const, status: 'Ready' as const, acceptance: ['a'], url: 'https://app.example.dev/r/o/r/t/TCK-2' }
-  const text = brief(t)
-  expect(text).toContain('[TCK-2 Two](https://app.example.dev/r/o/r/t/TCK-2)')
-  for (const word of ['every pull request you open for TCK-2', 'several tickets links each one', 'in the next review round or stewarding pass', 'add the line only once']) {
-    expect(text.includes(word), `the brief (mod/hooks/board.ts) no longer says "${word}"; linkLines in apps/mcp/src/sessions.ts uses it, so change both together`).toBe(true)
+test('the brief no longer asks Claude to put the ticket link in a pull request: the mod adds it', () => {
+  for (const url of ['https://app.example.dev/r/o/r/t/TCK-2', 'http://localhost:3000/r/o/r/t/TCK-2']) {
+    const text = brief({ id: 'TCK-2', title: 'Two', epic: 'E', size: 'XS' as const, status: 'Ready' as const, acceptance: ['a'], url })
+    expect(text).not.toMatch(/Put this line|Put the ticket's key and title|several tickets links each one|add the line only once/)
   }
-  expect(brief({ ...t, url: undefined })).not.toContain('Put this line')
 })
 
 test('the brief tells Claude the acceptance lines are checkable items to tick after a clean round, with evidence in a note', () => {
@@ -255,6 +250,9 @@ test('the brief tells Claude to ask Tick-it for the branch name and reuse an exi
   // apps/mcp/test/sessions.test.ts asserts the same words against the start message (branchLine in apps/mcp/src/sessions.ts).
   const text = brief({ id: 'TCK-2', title: 'Two', epic: 'E', size: 'XS' as const, status: 'Ready' as const, acceptance: ['a'] })
   for (const word of ['get_branch_name', 'do not open a new pull request', 'git ls-remote --heads origin', 'Do not invent a branch name']) expect(text.includes(word), `the brief (mod/hooks/board.ts) no longer says "${word}"; branchLine in apps/mcp/src/sessions.ts uses it, so change both together`).toBe(true)
+  // By its full ref: a bare name can be a tag or a pull ref of origin (TCM-245).
+  expect(text).toContain('(git fetch origin refs/heads/<use>, git checkout <use>)')
+  expect(text).not.toContain('git fetch origin <use>')
 })
 
 // The mod leaves these out on purpose (TCM-236): the five budget phrases tick-it's apps/mcp/test/sessions.test.ts ('says the budget words with a budget set', its withBudget loop)
@@ -335,17 +333,11 @@ test('the brief tells Claude to push, then request_review naming each item, and 
   expect(brief({ ...t, url: undefined })).toContain('link to the request on the ticket page, where')
 })
 
-test('a loopback url makes the brief ask for the key and title as plain text, and any other url keeps the link', () => {
+test('the link line is the key and title with no link for a loopback url, a link for any other, and nothing with no url', () => {
   const t = { id: 'TCK-2', title: 'Two', epic: 'E', size: 'XS' as const, status: 'Ready' as const, acceptance: ['a'] }
-  for (const url of ['http://localhost:3000/r/o/r/t/TCK-2', 'http://127.0.0.1/t/TCK-2', 'http://127.8.0.3:8080/t/TCK-2', 'http://[::1]:3000/t/TCK-2']) {
-    const text = brief({ ...t, url })
-    expect(text).toContain('Put the ticket\'s key and title, as plain text with no link, in the description of every pull request you open for TCK-2: TCK-2 Two')
-    expect(text).not.toContain('[TCK-2 Two]')
-    expect(text).toContain('several tickets links each one')
-  }
-  const other = brief({ ...t, url: 'https://app.example.dev/r/o/r/t/TCK-2' })
-  expect(other).toContain('Put this line in the description of every pull request you open for TCK-2: [TCK-2 Two](https://app.example.dev/r/o/r/t/TCK-2)')
-  expect(brief({ ...t, url: 'https://localhost.example.dev/t/TCK-2' })).toContain('[TCK-2 Two](')
+  for (const url of ['http://localhost:3000/r/o/r/t/TCK-2', 'http://127.0.0.1/t/TCK-2', 'http://127.8.0.3:8080/t/TCK-2', 'http://[::1]:3000/t/TCK-2']) expect(linkLine({ ...t, url })).toBe('TCK-2 Two')
+  for (const url of ['https://app.example.dev/r/o/r/t/TCK-2', 'https://localhost.example.dev/t/TCK-2']) expect(linkLine({ ...t, url })).toBe(`[TCK-2 Two](${url})`)
+  expect(linkLine(t)).toBeUndefined()
 })
 
 test('the brief says the size is an estimate for the retro, not a limit: no line count to keep under and no refusal', () => {

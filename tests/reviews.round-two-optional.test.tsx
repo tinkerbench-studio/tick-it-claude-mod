@@ -51,6 +51,14 @@ test('a round 2 answer with no findings and VERDICT: clean is a clean review', a
   expect(seen.server.find(t => t.key === 'TCK-143')?.status).toBe('Done')
 })
 
+test('a clean corrected answer in round 2 keeps the earlier FINDING verdict and stores no OPTIONAL line', async ($, on) => {
+  const seen = await toRoundTwo($ as never, on as never, 'BLOCKING: hooks/a.ts:1 wrong\nVERDICT: changes')
+  await $.turn.complete(finishTurn('agent-2', 'FINDING: 1 fixed the check is there\nOPTIONAL: hooks/b.ts:3 rename this\nVERDICT: changes'))
+  await $.turn.complete(finishTurn('agent-3', 'VERDICT: clean'))
+  const run = seen.recorded.flatMap(r => r.args.runs).filter(r => r.round === 2).at(-1) as { agentId: string; optional: number; verdicts: { verdict: string }[] }
+  expect(run).toMatchObject({ agentId: 'agent-3', optional: 0, verdicts: [{ verdict: 'fixed' }] })
+})
+
 test('a round 2 answer with only an OPTIONAL line and VERDICT: changes is still asked again with the correction', async ($, on) => {
   const seen = await toRoundTwo($ as never, on as never, 'BLOCKING: hooks/a.ts:1 wrong\nVERDICT: changes')
   await $.turn.complete(finishTurn('agent-2', 'OPTIONAL: hooks/b.ts:3 rename this\nVERDICT: changes'))

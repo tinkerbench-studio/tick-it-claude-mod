@@ -184,7 +184,7 @@ for (const [why, blocking, done] of [
 test('the rerun tool reads the pull request head, not the commit checked out before it', async ($, on) => {
   timers(on)
   const pullRequests = [{ number: 12, state: 'open', draft: false, ci: 'success', headSha: OTHER_HEAD, branch: 'tck-143' }]
-  const seen = engine(on, { lines: 10, changed: ['hooks/a.ts'], remoteHead: OTHER_HEAD }, true, TWO, net(round2(agent('security', { headSha: OTHER_HEAD })), { pullRequests }))
+  const seen = engine(on, { lines: 10, changed: ['hooks/a.ts'], remoteHead: OTHER_HEAD, remoteBranches: { 'tck-143': OTHER_HEAD } }, true, TWO, net(round2(agent('security', { headSha: OTHER_HEAD })), { pullRequests }))
   await take($, seen)
   const out = await rerun($, 'security')
   expect(out.result).toContain('already reviewed this head (cd34cd3)')

@@ -1,6 +1,7 @@
 ---
 name: security
 base: security
+labels: security
 changes: input, secrets, agents, access-control, dependencies, infrastructure
 ---
 
