@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { PANE, PRINCIPAL, RUN, SKILLS, engine, finishTurn, start } from './helpers'
+import { PANE, PRINCIPAL, RUN, SKILLS, engine, finishTurn, start, typed } from './helpers'
 import type { Net } from './helpers'
 
 // TCM-241: a reviewer reports through the report_review tool, and one that does not is read from its answer.
@@ -149,6 +149,7 @@ for (const [why, input, reason] of [
   ['a finding with another field', { findings: [{ ...BUG, note: 'x' }], earlier: [] }, 'findings[0] takes only'],
   ['a severity of another word', { findings: [{ ...BUG, severity: 'major' }], earlier: [] }, 'findings[0].severity must be one of blocking, optional'],
   ['an empty text', { findings: [{ ...BUG, text: ' ' }], earlier: [] }, 'findings[0].text is empty'],
+  ['a text that is only an impact marker', { findings: [{ ...BUG, text: '[low impact]' }], earlier: [] }, 'findings[0].text is empty'],
   ['a text over the limit', { findings: [{ ...BUG, text: 'x'.repeat(2001) }], earlier: [] }, 'findings[0].text is over 2000 characters'],
   ['a line of 0', { findings: [{ ...BUG, line: 0 }], earlier: [] }, 'findings[0].line must be a whole number from 1'],
   ['a line with no file', { findings: [{ severity: 'blocking', line: 3, text: 'x' }], earlier: [] }, 'findings[0].line needs findings[0].file'],
@@ -161,6 +162,70 @@ for (const [why, input, reason] of [
     expect((await call($, 'agent-1', input)).text).toContain(reason)
   })
 }
+
+/** Round 1's finding raised and fixed: agent-2 is the round 2 reviewer, given it as an earlier finding. */
+const secondRound = async ($: Ctx, seen: Seen) => {
+  await call($, 'agent-1', { findings: [BUG], earlier: [] })
+  await $.turn.complete(finishTurn('agent-1', 'Checked.'))
+  await $.turn.complete(finishTurn(undefined, 'Fixed it.'))
+  expect(seen.spawned).toHaveLength(2)
+}
+
+test('a call that gives a verdict on the same earlier finding twice is refused and records nothing', async ($, on) => {
+  const seen = await done($, on)
+  await secondRound($, seen)
+  const sent = seen.recorded.length
+  const out = await call($, 'agent-2', { findings: [], earlier: [{ number: 1, verdict: 'fixed' }, { number: 1, verdict: 'open' }] })
+  expect(out.text).toContain('earlier[1].number is given twice')
+  expect(seen.recorded).toHaveLength(sent)
+  await $.turn.complete(finishTurn('agent-2', 'FINDING: 1 fixed\nVERDICT: clean'))
+  expect(runOf(seen, 'agent-2')).toMatchObject({ blocking: 0, verdicts: [{ verdict: 'fixed' }] })
+})
+
+test('the prompt asks a call for blocking findings only from round 2', async ($, on) => {
+  const seen = await done($, on)
+  await secondRound($, seen)
+  expect(seen.spawned[0]?.prompt).toContain('with "findings" (each blocking or optional)')
+  expect(seen.spawned[1]?.prompt).toContain('with "findings" (blocking ones only)')
+})
+
+test("an optional finding's impact and question are not kept", async ($, on) => {
+  const seen = await done($, on)
+  await call($, 'agent-1', { findings: [{ ...NIT, text: 'Rename it [low impact]', impact: 'impacting', question: QUESTION }], earlier: [] })
+  await $.turn.complete(finishTurn('agent-1', 'Checked.'))
+  expect(runOf(seen, 'agent-1')?.findings).toEqual([NIT])
+})
+
+test("a call is taken once: a second answer of the same run is read from its text alone", async ($, on) => {
+  const seen = await done($, on)
+  await call($, 'agent-1', { findings: [BUG], earlier: [] })
+  await $.turn.complete(finishTurn('agent-1', 'Checked.'))
+  await $.turn.complete(finishTurn('agent-1', 'Nothing more.'))
+  const path = seen.audit.paths().find(p => p.endsWith('TCK-143-r1-principal-2.md')) ?? ''
+  expect(seen.audit.files.get(path)?.text).toBe('Nothing more.')
+})
+
+test("a call of a time-boxed run that is no longer recorded is saved to its report file, and Claude is told", async ($, on) => {
+  const waits: (() => void)[] = []
+  on('clock.every', () => new Promise<{ value: undefined }>(resolve => void waits.push(() => resolve({ value: undefined }))) as never)
+  on('env.get', (_$, e) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
+  const diff = { lines: 10, dirty: false }
+  const seen = engine(on, diff, true, PRINCIPAL)
+  await start($)
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'take TCK-143' })
+  await $.command.run({ ...RUN, command: 'tick-it', args: 'done' })
+  await call($, 'agent-1', { findings: [BUG], earlier: [] })
+  seen.advance(11 * 60_000)
+  for (const one of waits.splice(0)) one()
+  await new Promise(resolve => setTimeout(resolve, 30))
+  // Uncommitted changes: the late report is no longer taken.
+  diff.dirty = true
+  await $.turn.complete(finishTurn('agent-1', 'Checked.'))
+  await $.prompt.submit(typed('carry on'))
+  expect(seen.contexts.join('\n')).toContain('had already ended')
+  const path = seen.audit.paths().find(p => p.endsWith('TCK-143-r1-principal.md')) ?? ''
+  expect(seen.audit.files.get(path)?.text).toBe('Checked.\n\nReported with report_review:\nBLOCKING: src/a.ts:12 Off by one\nVERDICT: changes')
+})
 
 test('a call from a run that has ended is refused with the reason and records nothing', async ($, on) => {
   const seen = await done($, on, TWO)
@@ -208,6 +273,7 @@ for (const [name, lines, findings] of [
   ['a file with no line, and text with no file', 'BLOCKING: src/a.ts Off by one\nBLOCKING: The build fails\nVERDICT: changes', [{ severity: 'blocking', file: 'src/a.ts', text: 'Off by one' }, { severity: 'blocking', text: 'The build fails' }]],
   ['optional findings', 'OPTIONAL: src/b.ts Rename it\nVERDICT: clean', [NIT]],
   ['an impact on a blocking finding', 'BLOCKING: src/a.ts:12 Off by one [low impact]\nVERDICT: changes', [{ ...BUG, impact: 'low' }]],
+  ['an impact marker in the text of a finding', 'BLOCKING: src/a.ts:12 Off by one [low impact]\nVERDICT: changes', [{ ...BUG, text: 'Off by one [low impact]' }]],
   ['a question', `BLOCKING: src/a.ts:12 Off by one\n${QUESTION_LINES}\nVERDICT: changes`, [{ ...BUG, question: QUESTION }]],
 ] as const) {
   test(`record_runs gets the same from a text report and a call: ${name}`, async ($, on) => {
@@ -318,7 +384,7 @@ test("a call's verdict on a corrected run stands over the earlier answer's", asy
 })
 
 for (const [why, findings, kept] of [
-  ['nothing blocking keeps the optional lines of the earlier answer', [], { blocking: 0, findings: [NIT] }],
+  ['nothing blocking keeps the optional lines of the earlier answer', [], { blocking: 0, optional: 1, findings: [NIT] }],
   ['a blocking finding keeps its own optional findings', [BUG], { blocking: 1, findings: [BUG] }],
 ] as const) {
   test(`a call on a corrected run with ${why}`, async ($, on) => {
