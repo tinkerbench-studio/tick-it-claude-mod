@@ -1,9 +1,9 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, ToolCallInput, ToolCallResult } from 'claude-code'
-import type { PendingLink, PendingStop, StartedSession, Ticket, TicketStatus } from '../types'
+import type { BranchCheckout, PendingLink, PendingStop, StartedSession, Ticket, TicketStatus } from '../types'
 import { patchFiles } from './security-areas'
 import type { ChangedFile } from './security-areas'
-import { BREAKDOWN_SUGGESTION, STARTED_KEY, REPORT_EVERY_MS, answeredIds, REPORT_TOOL, APPROVAL_MESSAGE, QUESTION_ANSWER, SKILLS_DIR, EMPTY_TREE, UNLINKED_KEY, STOPS_KEY, FILE_TYPES, MAX_FILES, MAX_PATH, MAX_FILE_LINES, STOP_CODES, MAX_MEMORIES_USED, memoriesKey } from './state'
+import { BREAKDOWN_SUGGESTION, STARTED_KEY, REPORT_EVERY_MS, answeredIds, REPORT_TOOL, APPROVAL_MESSAGE, QUESTION_ANSWER, SKILLS_DIR, EMPTY_TREE, UNLINKED_KEY, STOPS_KEY, FILE_TYPES, MAX_FILES, MAX_PATH, MAX_FILE_LINES, STOP_CODES, MAX_MEMORIES_USED, memoriesKey, SAFE_BRANCH } from './state'
 import type { StopCode } from './state'
 import { sendTickit, callTickit, boundLimit, repositoryHere, originHere, checkoutBelow, sameRepository, checkoutDir, noCheckoutText, pathThere, runThere } from './tickit'
 import type { Called } from './tickit'
@@ -31,6 +31,7 @@ const startedSession = atom({ plugin: 'tick-it', key: 'started' } as const, null
 /** The Tick-it session this Claude Code session has per ticket, by takeSlot: from a start or continue line, and from each take Tick-it answered. */
 const takeSessions = atom({ plugin: 'tick-it', key: 'takeSessions' } as const, {} as Record<string, string>)
 const breakdownSession = atom({ plugin: 'tick-it', key: 'breakdown' } as const, null)
+const branchCheckout = atom({ plugin: 'tick-it', key: 'branchCheckout' } as const, null as BranchCheckout | null)
 /** The commit the current ticket was taken at; what measureBase makes of it is where the change starts. */
 const baseCommit = atom({ plugin: 'tick-it', key: 'baseCommit' } as const, null)
 /** Whether it was taken with the default branch checked out: its change then starts at the taken commit, not at the merge base. */
@@ -1085,12 +1086,85 @@ async function takeHere($: EngineInterface, id: string): Promise<Ticket | string
   await holdRepository($, wanted)
   await update($, pullRequest, () => null)
   await update($, pullRequestError, () => null)
+  // Before the base is recorded, which is read from what is checked out.
+  await checkOutTicketBranch($, wanted)
   if (was !== wanted) await recordBase($)
   await saveResume($)
   await refreshDiff($)
   await reportAgentsThere($)
 
   return (await read($, tickets)).find(one => one.id === wanted) ?? `No ticket ${id}.`
+}
+
+/**
+ * Checks out the ticket's branch as a take (TCM-237): the name get_branch_name gives (`use`, else `branch`), from origin or
+ * else here, and only when it is in neither a new one from origin's default branch, never that branch itself. What it did, or why it did nothing, is kept for
+ * the brief. It never asks get_branch_name for force, and never throws: the take stands whatever happens here.
+ */
+async function checkOutTicketBranch($: EngineInterface, ticket: string): Promise<void> {
+  await update($, branchCheckout, () => null)
+  const repository = await repositoryHere($)
+  if (repository === undefined) return
+  const done = await ticketBranch($, repository, ticket).catch(error => ({ why: error instanceof Error ? error.message : String(error) }))
+  await update($, branchCheckout, () => ({ ticket, ...done }))
+}
+
+async function ticketBranch($: EngineInterface, repository: string, ticket: string): Promise<{ branch: string; created: boolean; pullRequest?: number } | { why: string }> {
+  // Reviewers read the working tree, so it does not move under a review.
+  const phase = (await read($, steward))?.phase
+  if (phase === 'reviewing' || phase === 'fixing' || (await read($, reviewNext)) !== null) return { why: 'a review is under way in this checkout' }
+  const asked = await callTickit($, 'get_branch_name', { repository, key: ticket })
+  if (!asked.ok) return { why: `the branch name could not be looked up: ${asked.why}` }
+  const answer = asked.value as { branch?: unknown; use?: unknown; branches?: unknown }
+  const used = typeof answer.use === 'string' && answer.use !== '' ? answer.use : undefined
+  const name = used ?? answer.branch
+  if (typeof name !== 'string' || !SAFE_BRANCH.test(name)) return { why: 'the branch name could not be looked up: Tick-it named no usable branch' }
+  const known = Array.isArray(answer.branches) ? (answer.branches as { name?: unknown; pullRequest?: { number?: unknown; state?: unknown } }[]) : []
+  const open = known.find(b => b?.name === name && b.pullRequest?.state === 'open')?.pullRequest?.number
+  const git = (...argv: string[]) => runThere($, ['git', ...argv])
+  const failed = (what: string, out: { stderr: string }) => ({ why: `${what} failed${out.stderr.trim() === '' ? '' : `: ${out.stderr.trim().split('\n')[0]?.slice(0, 200)}`}` })
+  // A file git ignores (a local .env) that the branch tracks is not overwritten: the checkout fails instead.
+  const checkout = (...argv: string[]) => git('checkout', '--no-overwrite-ignore', ...argv)
+  const done = (created: boolean) => ({ branch: name, created, ...(typeof open === 'number' ? { pullRequest: open } : {}) })
+
+  const status = await git('status', '--porcelain')
+  if (status.exitCode !== 0) return failed('git status', status)
+  if (status.stdout.trim() !== '') return { why: 'the working tree has uncommitted changes' }
+  // One listing of origin: its default branch, the branch of that name and, with an open pull request, that one's head. A name Tick-it gives need not be on origin.
+  const pull = typeof open === 'number' && Number.isInteger(open) ? `refs/pull/${open}/head` : undefined
+  const listed = await git('ls-remote', '--symref', 'origin', 'HEAD', `refs/heads/${name}`, ...(pull === undefined ? [] : [pull]))
+  if (listed.exitCode !== 0) return failed('git ls-remote', listed)
+  const lines = listed.stdout.split('\n').map(line => line.split('\t'))
+  const at = (ref: string) => lines.find(([, of]) => of === ref)?.[0]
+  const main = lines.find(([what, of]) => of === 'HEAD' && what?.startsWith('ref: refs/heads/') === true)?.[0]?.slice('ref: refs/heads/'.length)
+  if (main === undefined) return { why: "origin's default branch could not be read" }
+  // An outside pull request's branch can be named as ours: the default branch is never a ticket's, and a pull request is its only when its head is the branch on origin.
+  if (name === main) return { why: `Tick-it names ${name}, which is origin's default branch` }
+  const head = at(`refs/heads/${name}`)
+  if (pull !== undefined && (head === undefined || at(pull) !== head)) return { why: `pull request #${open} is not at the head of a branch ${name} on origin, as one from a fork is not` }
+  const remote = head !== undefined
+  const local = (await git('rev-parse', '--verify', '--quiet', `refs/heads/${name}`)).exitCode === 0
+  if (!remote && local) {
+    const switched = await checkout(name)
+    return switched.exitCode === 0 ? done(false) : failed('git checkout', switched)
+  }
+  // With no such branch anywhere, the new one starts at the head of origin's default branch.
+  // The full ref, so a name can reach no other ref of origin (pull/9/head) and no tag.
+  // A new branch's base is fetched by name too: fetching HEAD would leave origin/<default> behind, and the change is measured from it.
+  const fetched = await git('fetch', 'origin', `refs/heads/${remote ? name : main}`)
+  if (fetched.exitCode !== 0) return failed('git fetch', fetched)
+  let argv = [...(remote && local ? ['-B', name] : ['-b', name]), '--no-track', 'FETCH_HEAD']
+  if (remote && local) {
+    // -B moves the local branch, so only a fast-forward: commits origin does not have stay.
+    const behind = (await git('merge-base', '--is-ancestor', `refs/heads/${name}`, 'FETCH_HEAD')).exitCode === 0
+    if (!behind) {
+      const ahead = (await git('merge-base', '--is-ancestor', 'FETCH_HEAD', `refs/heads/${name}`)).exitCode === 0
+      if (!ahead) return { why: `the local branch ${name} and origin's have each commits the other has not` }
+      argv = [name]
+    }
+  }
+  const switched = await checkout(...argv)
+  return switched.exitCode === 0 ? done(!remote) : failed('git checkout', switched)
 }
 
 /** Keeps the repository the ticket in hand was taken in (repositoryHere), so its Tick-it calls and checkout stay with it when the shell moves. */
@@ -1120,6 +1194,8 @@ export async function resume($: EngineInterface, id: string): Promise<Ticket | s
   const was = await read($, current)
   await update($, current, () => wanted)
   await holdRepository($, wanted)
+  // A resume checks nothing out, so what an earlier take did says nothing of the checkout now.
+  await update($, branchCheckout, () => null)
   await update($, pullRequest, () => null)
   await update($, pullRequestError, () => null)
   if (was !== wanted) await recordBase($)

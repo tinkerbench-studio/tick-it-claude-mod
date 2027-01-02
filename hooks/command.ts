@@ -2,8 +2,8 @@ import { atom, read } from 'claude-code'
 import type { EngineInterface, PromptOrigin, Register } from 'claude-code'
 import type { TicketSize } from '../types'
 import { PANE, groupsOf, SIZES, USAGE } from './state'
-import { callTickit, repositoryHere, briefOf, freshBriefOf } from './tickit'
-import { findCurrent, save, fromRemote, refreshBoard, setStatus, readTicket } from './board'
+import { callTickit, repositoryHere, briefOf, freshBriefOf, checkoutOf } from './tickit'
+import { checkoutLine, findCurrent, save, fromRemote, refreshBoard, setStatus, readTicket } from './board'
 import type { RemoteTicket } from './board'
 import { attachFile, uploadPictures, recordPullRequest, take, finish, letGo, releaseOtherHold, uiRefusal, copiesGate } from './work'
 import { startRound, reviewReport } from './reviews'
@@ -75,7 +75,8 @@ export const registerCommand: Register = on => {
         const t = await take($, rest[0])
         if (typeof t === 'string') return { text: t }
         const fresh = await freshBriefOf($, t)
-        const lines = [`◆ ${t.id} ${t.title} · ${t.size} · ${t.epic}`, ...t.acceptance.map(a => `  [ ] ${a}`), `  Estimate ${t.size}. The brief is in Claude's system prompt.`]
+        const checkout = await checkoutOf($)
+        const lines = [`◆ ${t.id} ${t.title} · ${t.size} · ${t.epic}`, ...t.acceptance.map(a => `  [ ] ${a}`), ...(checkout === null ? [] : [`  ${checkoutLine(checkout)}`]), `  Estimate ${t.size}. The brief is in Claude's system prompt.`]
         return { text: lines.join('\n'), context: [fresh] }
       }
       case 'done': {
