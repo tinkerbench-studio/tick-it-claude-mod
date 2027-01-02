@@ -46,7 +46,7 @@ test('a branch already on origin under the ticket’s name is reused', async ($,
 test('with no branch anywhere, the take creates it from origin’s default branch', async ($, on) => {
   const seen = engine(on, { lines: 0, remoteBranches: {} }, true, {}, { branchName: named })
   const { brief } = await taken($)
-  expect(git(seen).slice(2)).toEqual(['git fetch origin HEAD', `git checkout --no-overwrite-ignore -b ${NAME} --no-track FETCH_HEAD`])
+  expect(git(seen).slice(2)).toEqual(['git fetch origin refs/heads/main', `git checkout --no-overwrite-ignore -b ${NAME} --no-track FETCH_HEAD`])
   expect(brief).toContain(`created the branch ${NAME}`)
   expect(brief.includes(INSTRUCTION)).toBe(false)
 })
@@ -221,7 +221,7 @@ test('a branch Tick-it names that was never pushed is checked out from here', as
 test('a branch Tick-it names that is in neither place is created', async ($, on) => {
   const seen = engine(on, { lines: 0, remoteBranches: {} }, true, {}, { branchName: differs })
   const { brief } = await taken($)
-  expect(git(seen).slice(2)).toEqual(['git fetch origin HEAD', `git checkout --no-overwrite-ignore -b ${CONTINUE} --no-track FETCH_HEAD`])
+  expect(git(seen).slice(2)).toEqual(['git fetch origin refs/heads/main', `git checkout --no-overwrite-ignore -b ${CONTINUE} --no-track FETCH_HEAD`])
   expect(brief).toContain(`created the branch ${CONTINUE}`)
 })
 

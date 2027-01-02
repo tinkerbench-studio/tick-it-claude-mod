@@ -1150,7 +1150,8 @@ async function ticketBranch($: EngineInterface, repository: string, ticket: stri
   }
   // With no such branch anywhere, the new one starts at the head of origin's default branch.
   // The full ref, so a name can reach no other ref of origin (pull/9/head) and no tag.
-  const fetched = await git('fetch', 'origin', remote ? `refs/heads/${name}` : 'HEAD')
+  // A new branch's base is fetched by name too: fetching HEAD would leave origin/<default> behind, and the change is measured from it.
+  const fetched = await git('fetch', 'origin', `refs/heads/${remote ? name : main}`)
   if (fetched.exitCode !== 0) return failed('git fetch', fetched)
   let argv = [...(remote && local ? ['-B', name] : ['-b', name]), '--no-track', 'FETCH_HEAD']
   if (remote && local) {
