@@ -129,6 +129,8 @@ export type Net = {
   reviewBudgets?: Record<string, number | null>
   /** What get_mod_config answers; 'unreachable' makes the call fail, and absent leaves it unanswered (the mod keeps its own copies). */
   modConfig?: Record<string, unknown> | 'unreachable'
+  /** What get_branch_name answers; 'unreachable' makes the call fail, and absent refuses it. */
+  branchName?: { branch: string; use: string | null; branches?: unknown[] } | 'unreachable'
   /** The reviewSpend get_ticket answers with (null when costs cannot be seen); absent leaves it out of the ticket. */
   reviewSpend?: Record<string, unknown> | null
   /** The reviewRecommendation get_ticket answers with once a stop has been reported, as Tick-it recommends only for an ended review; absent leaves it out. 'unreadable' fails the first get_ticket after the stop, the read of it. */
@@ -205,7 +207,7 @@ export type Net = {
 /** The engine beneath the mod: a store, a repo whose diff is `diff.lines` lines, and quiet UI calls. */
 export const engine = (
   on: On,
-  diff: { lines: number; /** The head's commit time in seconds, as `git log -1 --format=%ct` answers it. */ committed?: number; /** What $.fs.stat answers by path, any other path missing; absent leaves it unfaked. */ stats?: Record<string, { kind: 'file' | 'dir'; mtimeMs: number; isLink?: boolean }>; merged?: boolean; byCommit?: Record<string, { lines?: number; numstatZ?: string; patch?: string }>; failDiff?: boolean; branch?: string; /** HEAD no longer holds the taken commit: another branch was checked out. */ leftTaken?: boolean; defaultBranch?: string; branchThrows?: boolean; /** `git rev-parse HEAD` throws while this is true. */ headThrows?: boolean; siblings?: Record<string, string> | 'unlistable'; pr?: number; origin?: string | null; noCommit?: boolean; numstatZ?: string; failFiles?: boolean; changed?: string[] | null; since?: string[] | null; /** Files changed since a given commit, by its sha: each reviewer's own head answers for itself. */ sinceBy?: Record<string, string[]>; failUntracked?: boolean; truncateNames?: boolean; bases?: string[]; failNames?: 'exit' | 'throw'; subdir?: string; stored?: Record<string, unknown>; kept?: Map<string, unknown>; refuse?: (model: string | undefined, description: string) => string | undefined; patch?: string; dirty?: boolean; /** `git status` lists an untracked file (not under --untracked-files=no). */ untrackedOnly?: boolean; untracked?: Record<string, string>; binary?: Record<string, string>; gh?: (argv: string[], stdin?: string) => { exitCode: number; stdout: string; stderr: string } | undefined; pictures?: { key: string; name: string; hash?: string }[] | 'unreachable' | 'throws' | 'odd' | /** The text Claude Code passes on in place of a long answer. */ { note: string }; copies?: { exitCode: number; stdout: string; stderr: string } | 'hang' | 'throw'; required?: { exitCode: number; stdout: string; stderr: string } | 'hang'; ran?: { argv: string[]; stdin: unknown; timeoutMs?: unknown }[]; files?: Record<string, string>; base?: Record<string, string>; ignored?: string[]; throwShow?: boolean; remoteHead?: string; /** What `git ls-tree` lists of the review skills per ref of the remote's default branch; a ref left out does not exist. Left out: origin/HEAD with none. */ defaultTree?: Record<string, string>; failFetch?: boolean; /** What `git ls-remote` gives for each branch of origin; left out, or `throws`, the remote cannot be read. */ remoteBranches?: Record<string, string> | 'throws'; unpushed?: boolean; localAhead?: boolean; headNow?: string; workspace?: Workspace; /** Runs before a command the mod runs is answered, and the answer waits for it. */ during?: (argv: string[]) => Promise<unknown> | undefined; /** Another repository the fake Tick-it serves the same tickets for. */ alsoServes?: string },
+  diff: { lines: number; /** The head's commit time in seconds, as `git log -1 --format=%ct` answers it. */ committed?: number; /** What $.fs.stat answers by path, any other path missing; absent leaves it unfaked. */ stats?: Record<string, { kind: 'file' | 'dir'; mtimeMs: number; isLink?: boolean }>; merged?: boolean; byCommit?: Record<string, { lines?: number; numstatZ?: string; patch?: string }>; failDiff?: boolean; branch?: string; /** HEAD no longer holds the taken commit: another branch was checked out. */ leftTaken?: boolean; defaultBranch?: string; branchThrows?: boolean; /** `git rev-parse HEAD` throws while this is true. */ headThrows?: boolean; siblings?: Record<string, string> | 'unlistable'; pr?: number; origin?: string | null; noCommit?: boolean; numstatZ?: string; failFiles?: boolean; changed?: string[] | null; since?: string[] | null; /** Files changed since a given commit, by its sha: each reviewer's own head answers for itself. */ sinceBy?: Record<string, string[]>; failUntracked?: boolean; truncateNames?: boolean; bases?: string[]; failNames?: 'exit' | 'throw'; subdir?: string; stored?: Record<string, unknown>; kept?: Map<string, unknown>; refuse?: (model: string | undefined, description: string) => string | undefined; patch?: string; dirty?: boolean; /** `git status` lists an untracked file (not under --untracked-files=no). */ untrackedOnly?: boolean; untracked?: Record<string, string>; binary?: Record<string, string>; gh?: (argv: string[], stdin?: string) => { exitCode: number; stdout: string; stderr: string } | undefined; pictures?: { key: string; name: string; hash?: string }[] | 'unreachable' | 'throws' | 'odd' | /** The text Claude Code passes on in place of a long answer. */ { note: string }; copies?: { exitCode: number; stdout: string; stderr: string } | 'hang' | 'throw'; required?: { exitCode: number; stdout: string; stderr: string } | 'hang'; ran?: { argv: string[]; stdin: unknown; timeoutMs?: unknown }[]; files?: Record<string, string>; base?: Record<string, string>; ignored?: string[]; throwShow?: boolean; remoteHead?: string; /** What `git ls-tree` lists of the review skills per ref of the remote's default branch; a ref left out does not exist. Left out: origin/HEAD with none. */ defaultTree?: Record<string, string>; failFetch?: boolean; failCheckout?: boolean; failStatus?: boolean; /** Each pull request's head on origin, by number. */ remotePulls?: Record<number, string>; /** `ls-remote --symref` names no default branch. */ noSymref?: boolean; /** A local branch of a ticket's name, by how it stands to origin's; left out, `rev-parse --verify` finds none. */ localBranch?: Record<string, 'behind' | 'ahead' | 'diverged'>; /** What `git ls-remote` gives for each branch of origin; left out, or `throws`, the remote cannot be read. */ remoteBranches?: Record<string, string> | 'throws'; unpushed?: boolean; localAhead?: boolean; headNow?: string; workspace?: Workspace; /** Runs before a command the mod runs is answered, and the answer waits for it. */ during?: (argv: string[]) => Promise<unknown> | undefined; /** Another repository the fake Tick-it serves the same tickets for. */ alsoServes?: string },
   isPlaced = true,
   skills: Record<string, string> = {},
   net: Net = {},
@@ -246,6 +248,7 @@ export const engine = (
         throw new Error('fetch failed')
       }
       if (e.tool === 'get_mod_config') return net.modConfig === undefined ? refuse('No such tool') : net.modConfig === 'unreachable' ? refuseOr('unreachable') : answer(net.modConfig)
+      if (e.tool === 'get_branch_name') return net.branchName === undefined ? refuse('No such tool') : net.branchName === 'unreachable' ? refuseOr('unreachable') : answer(net.branchName)
       if (a.repository !== 'acme/web-app' && a.repository !== diff.alsoServes) return refuse(`No tickets in ${String(a.repository)} yet. create_ticket adds the first one.`)
       if (e.tool === net.tooLarge) return tooLarge()
       if (e.tool === 'list_tickets') {
@@ -539,13 +542,28 @@ export const engine = (
     if (cmd === 'git' && sub === 'ls-remote') {
       if (diff.remoteBranches === 'throws') throw new Error('git ls-remote failed')
       if (diff.remoteBranches === undefined) return ok('', 128)
+      if (e.argv[2] === '--symref') {
+        const found = e.argv.slice(4).flatMap(ref => {
+          const sha = ref === 'HEAD' ? 'cd34'.repeat(10) : ref.startsWith('refs/heads/') ? diff.remoteBranches === 'throws' ? undefined : diff.remoteBranches?.[ref.slice('refs/heads/'.length)] : diff.remotePulls?.[Number(ref.split('/')[2])]
+          return sha === undefined ? [] : [`${sha}\t${ref}\n`]
+        })
+        return ok(`${diff.noSymref === true ? '' : `ref: refs/heads/${diff.defaultBranch ?? 'main'}\tHEAD\n`}${found.join('')}`)
+      }
       const ref = e.argv.at(-1) ?? ''
       const sha = diff.remoteBranches[ref.replace(/^refs\/heads\//, '')]
       return ok(sha === undefined ? '' : `${sha}\t${ref}\n`)
     }
     if (cmd === 'git' && sub === 'rev-parse' && e.argv.at(-1) === 'FETCH_HEAD') return ok(`${diff.remoteHead ?? 'ab12'.repeat(10)}\n`)
+    if (cmd === 'git' && sub === 'rev-parse' && e.argv[2] === '--verify' && e.argv.at(-1)?.startsWith('refs/heads/') === true) return ok('', diff.localBranch?.[e.argv.at(-1)!.slice('refs/heads/'.length)] === undefined ? 1 : 0)
+    if (cmd === 'git' && sub === 'merge-base' && e.argv[2] === '--is-ancestor' && (e.argv[3]?.startsWith('refs/heads/') === true || e.argv[4]?.startsWith('refs/heads/') === true)) {
+      const behind = e.argv[3] !== 'FETCH_HEAD'
+      const stands = diff.localBranch?.[(behind ? e.argv[3]! : e.argv[4]!).slice('refs/heads/'.length)]
+      return ok('', stands === (behind ? 'behind' : 'ahead') ? 0 : 1)
+    }
+    if (cmd === 'git' && sub === 'status' && diff.failStatus === true) return ok('', 128)
     if (cmd === 'git' && sub === 'rev-list') return e.argv[2]?.startsWith('refs/heads/') ? ok(diff.localAhead === true ? 'ee55\n' : '') : ok(diff.unpushed === true ? 'ff66\n' : '')
     if (cmd === 'git' && sub === 'checkout') {
+      if (diff.failCheckout === true) return { value: { exitCode: 1, stdout: '', stderr: 'error: untracked files would be overwritten\nAborting', isStdoutTruncated: false, isStderrTruncated: false } }
       head = diff.remoteHead ?? head
       return ok()
     }

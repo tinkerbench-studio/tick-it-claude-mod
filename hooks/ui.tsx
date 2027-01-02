@@ -2,12 +2,12 @@ import type { MilestoneView, TicketStatus } from '../types'
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import { PANE, TICKET_PANE, groupsOf, COLOR } from './state'
-import { linkTickets, boardStops, heldUntil, nextToTake, pickMilestone, nextMilestone, milestoneLine, milestoneOf, findCurrent, readTicket, itemCounts, waitedFor, pullRequestLine, startSession, fixCi, rerunFailed, openPullRequest } from './board'
+import { checkoutLine, linkTickets, boardStops, heldUntil, nextToTake, pickMilestone, nextMilestone, milestoneLine, milestoneOf, findCurrent, readTicket, itemCounts, waitedFor, pullRequestLine, startSession, fixCi, rerunFailed, openPullRequest } from './board'
 import { progressOf } from './progress'
 import type { Progress } from './progress'
 import { take, submitPrompt } from './work'
 import { backstopLine } from './backstops'
-import { madeHere, repositoryHere } from './tickit'
+import { madeHere, repositoryHere, checkoutOf } from './tickit'
 import { hereRuns, reviewAgain, stopStewarding, summarise, reviewLine, findingRows, keptSpendPart, keptAfterMergeLine } from './reviews'
 
 // Declared in this file: the engine reads an atom only where it is written (a module cannot use one imported from state.ts).
@@ -258,7 +258,8 @@ export const registerUi: Register = on => {
                       plain
                       onPress={async () => {
                         const took = await take($, t.id, (await read($, listedIn)) ?? undefined)
-                        $.ui.toast(typeof took === 'string' ? `tick-it: ${took}` : `tick-it: took ${took.id}. Its brief is with Claude.`)
+                        const checkout = typeof took === 'string' ? null : await checkoutOf($)
+                        $.ui.toast(typeof took === 'string' ? `tick-it: ${took}` : `tick-it: took ${took.id}. ${checkout !== null && 'why' in checkout ? `${checkoutLine(checkout)} ` : ''}Its brief is with Claude.`)
                       }}
                     >
                       {t.title}

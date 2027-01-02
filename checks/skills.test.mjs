@@ -424,3 +424,45 @@ test('every review base tells its reviewer to report with report_review, and to 
     expect(base).toContain('Without it, or when it refuses you and says so, write the lines.', `${role} keeps the lines as the fallback`)
   }
 })
+
+test('draft-ticket holds the five complexity questions with what 0, 1 and 2 mean for each', () => {
+  const draft = read('skills/draft-ticket/SKILL.md')
+  for (const row of [
+    '| Approach | `approach` | the change is spelled out | some working out | the cause or approach must be investigated first |',
+    '| Design choices | `designChoices` | none | minor | real options to weigh |',
+    '| Places that must agree | `places` | one | two or three | many |',
+    '| Order or timing | `orderTiming` | cannot break it | possibly | concurrency, retries, partial failure or state machines are central |',
+    '| Proof | `proof` | a simple test or reading | several cases | new test setup, flaky or timing behaviour, outside services |',
+    '| Question | `complexity` key | 0 | 1 | 2 |',
+    'Then rate each ticket ("Rate complexity" below)',
+  ]) expect(draft).toContain(row, `draft-ticket no longer says "${row}"`)
+})
+
+test('plan-epic points to draft-ticket for the complexity questions and keeps no copy of them', () => {
+  const plan = read('skills/plan-epic/SKILL.md')
+  for (const words of ['"Rate complexity" section of `../draft-ticket/SKILL.md`', 'Read that section and follow it']) expect(plan).toContain(words, `plan-epic no longer says "${words}"`)
+  assert.ok(existsSync(new URL('../skills/plan-epic/../draft-ticket/SKILL.md', import.meta.url)))
+  assert.match(read('skills/draft-ticket/SKILL.md'), /^## Rate complexity$/m)
+  assert.ok(!plan.includes('the change is spelled out'), 'plan-epic holds a second copy of the questions')
+})
+
+test('draft-ticket and plan-epic rate after reading the code and before any work on the ticket', () => {
+  expect(read('skills/draft-ticket/SKILL.md')).toContain('First read the code it touches (step 1), then rate from what you read, not from the title, and do it before any work on the ticket')
+  expect(read('skills/plan-epic/SKILL.md')).toContain('after reading the code it touches (step 1) and before any work on the ticket')
+})
+
+test('draft-ticket and plan-epic show the person the five complexity answers', () => {
+  expect(read('skills/draft-ticket/SKILL.md')).toContain('the acceptance checks, the five complexity answers (each question with its 0, 1 or 2, or not rated)')
+  expect(read('skills/plan-epic/SKILL.md')).toContain('the tickets with their keys, sizes and five complexity answers (each question with its 0, 1 or 2, or not rated)')
+})
+
+test('draft-ticket and plan-epic send the complexity answers when a ticket is created', () => {
+  const draft = read('skills/draft-ticket/SKILL.md')
+  for (const words of ['each with its `repository` and its `complexity` answers', 'as `complexity: { approach, designChoices, places, orderTiming, proof }`', 'make the call again without it']) expect(draft).toContain(words, `draft-ticket no longer says "${words}"`)
+  const plan = read('skills/plan-epic/SKILL.md')
+  for (const words of ['every ticket with its `labels` and its `complexity` answers', '(each with its `repository`), giving its `complexity` answers too, only if they ask']) expect(plan).toContain(words, `plan-epic no longer says "${words}"`)
+})
+
+test('the README says the complexity score is recorded in shadow', () => {
+  expect(read('README.md')).toContain('The score is recorded in shadow: nothing decides anything with it.')
+})
