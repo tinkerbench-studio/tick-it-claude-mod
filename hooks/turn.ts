@@ -113,13 +113,15 @@ async function unrecorded($: EngineInterface, agentId: string, ticket: string | 
 
 /**
  * The end of a turn that is not a reviewer's report yet: it ran a command in the background and waits to be woken, so its turn holds no verdict and no
- * finding, nothing was handed back and its agent is still working. Read after next(e): only then does the agent list say a finished agent completed.
+ * finding, it made no report_review call, nothing was handed back and its agent is still working. Read after next(e): only then does the agent list say a finished agent completed.
  * A list that cannot be read, or does not name the agent, leaves the turn's answer as the report.
  */
 async function interimTurn($: EngineInterface, agentId: string, answer: string, reason: string): Promise<boolean> {
   if (reason !== 'answer' || readVerdict(answer) !== undefined) return false
   const found = readFindings(answer)
   if (found.blocking.length + found.optional.length > 0) return false
+  // A report_review call is the report too, and its answer is told to hold none of those lines (TCM-241).
+  if ((await read($, reviewCalls))[agentId] !== undefined) return false
   const listed = await $.agent.list().catch(() => undefined)
   return listed?.some(a => a.id === agentId && stillWorking(a.status)) === true
 }

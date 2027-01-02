@@ -99,6 +99,15 @@ test('optional findings of a call are dropped from round 2', async ($, on) => {
   expect(runOf(seen, 'agent-2')).toMatchObject({ optional: 0, findings: [] })
 })
 
+// Its answer holds no VERDICT or finding line, which alone would read as a turn that only waits.
+test("a call counts when the reviewer's turn ends while its agent still waits on a background command", async ($, on) => {
+  const seen = await done($, on)
+  seen.waiting = ['agent-1']
+  await call($, 'agent-1', { findings: [BUG], earlier: [] })
+  await $.turn.complete(finishTurn('agent-1', 'Checked.'))
+  expect(runOf(seen, 'agent-1')).toMatchObject({ status: 'done', blocking: 1, findings: [BUG] })
+})
+
 test('a second call of a run replaces the first', async ($, on) => {
   const seen = await done($, on)
   await call($, 'agent-1', { findings: [BUG], earlier: [] })
