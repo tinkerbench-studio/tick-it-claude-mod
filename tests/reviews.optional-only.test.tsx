@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { AUDIT_DIR } from '../hooks/log'
-import { gaveVerdict, optionalOnly, readFindings } from '../hooks/reviews'
+import { gaveVerdict, optionalOnly, readFindings, readVerdict } from '../hooks/reviews'
 import { RUN, SKILLS, engine, finishTurn, reports, start, type Net } from './helpers'
 
 const PRINCIPAL = { '.tick-it/skills/principal/SKILL.md': SKILLS['.tick-it/skills/principal/SKILL.md'] ?? '' }
@@ -149,8 +149,8 @@ test('the answer end in the audit log is clipped and leaves a credential-shaped 
 test('"BLOCKING: none found." with VERDICT: clean is a clean review with no blocking line, and with VERDICT: changes and an OPTIONAL finding it is asked again once', () => {
   const none = 'BLOCKING: none found.'
   expect(readFindings(none).blocking).toHaveLength(0)
-  expect(gaveVerdict(`${none}\nVERDICT: clean`, 'answer', readFindings(none).blocking.length)).toBe(true)
+  expect(gaveVerdict(readVerdict(`${none}\nVERDICT: clean`), 'answer', readFindings(none).blocking.length)).toBe(true)
   const changes = `${none}\n${ONLY_OPTIONAL}\nVERDICT: changes`
-  expect(gaveVerdict(changes, 'answer', 0)).toBe(false)
+  expect(gaveVerdict(readVerdict(changes), 'answer', 0)).toBe(false)
   expect(optionalOnly(changes, 'answer', readFindings(changes).blocking.length)).toBe(true)
 })

@@ -417,6 +417,14 @@ test('the tests base does not rerun a suite the prompt reports green on the head
   assert.match(base, /Still judge for each acceptance criterion whether it has a test that can fail/)
 })
 
+test('every review base tells its reviewer to report with report_review, and to write lines without it', () => {
+  for (const role of ['acceptance', 'principal', 'security', 'tests', 'ux-evidence']) {
+    const base = read(`skills/review-agents/bases/${role}/SKILL.md`)
+    expect(base).toContain('When you have the `mcp__tick-it__report_review` tool, report with it', `${role} names the tool`)
+    expect(base).toContain('Without it, or when it refuses you and says so, write the lines.', `${role} keeps the lines as the fallback`)
+  }
+})
+
 test('draft-ticket holds the five complexity questions with what 0, 1 and 2 mean for each', () => {
   const draft = read('skills/draft-ticket/SKILL.md')
   for (const row of [

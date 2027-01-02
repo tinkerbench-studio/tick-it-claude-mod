@@ -1,6 +1,6 @@
 # A `report_review` tool for reviewers (spike, TCM-240)
 
-Nothing here is built. The mod registers no `report_review` tool; TCM-241 is the ticket that would add it.
+The record of the spike. TCM-241 built the tool; how it behaves now is in the README ("Reporting with `report_review`") and `hooks/report-review.ts`.
 
 ## What the probe found
 
@@ -74,7 +74,7 @@ One guard: if a call derives clean but the answer has a written blocker, read th
 - It removes two kinds of extra reviewer run (the verdict-line ask and the optional-only correction) for reviewers that call it, and a malformed report is fixed inside the run instead of by another one. How often those happen today was not measured, so no saving is claimed.
 - The parser stays as the fallback, so this adds code before it removes any.
 
-What TCM-241 needs from this:
+What TCM-241 took from this:
 
 1. Register with `isDeferred: false`, as the mod's other tools are, so a reviewer spends no turn on `ToolSearch`. The cost is the schema in every session's prompt.
 2. In `tool.check`, for this tool: deny a call with no `agentId` of a running reviewer run; turn `ask` into `allow` for one that has it; never override a `deny`.
